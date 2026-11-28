@@ -215,6 +215,7 @@ CREATE TABLE section (
     xid         SERIAL PRIMARY KEY,
     pid         INTEGER NOT NULL REFERENCES poster(pid) ON DELETE CASCADE,
     which       section_which NOT NULL,
+    alias       TEXT,
     content     TEXT NOT NULL,
     updated     TIMESTAMPTZ NOT NULL,
     search_vector tsvector,

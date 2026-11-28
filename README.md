@@ -79,6 +79,7 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-image-cl
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/auto-fit.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-complexity.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-dpi.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-alias.sql
 ```
 
 ### Poster dimensions
@@ -95,6 +96,9 @@ Return to save it and proceed.
 
 The editor balances authors across the available header lines when the layout or
 author font size changes.
+
+Section headings can be renamed in content review or the layout editor. Names
+are saved per poster, must not be blank, and appear in poster previews.
 
 ### Poster auto-fit
 

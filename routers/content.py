@@ -3,6 +3,7 @@
 import base64
 import json
 import logging
+from html import escape
 import os
 import re
 from dataclasses import asdict
@@ -549,6 +550,7 @@ async def review_page(request: Request) -> Response:
     try:
         uid, pid = await selected_draft(request)
         saved, _ = await posters.store().content(uid, pid)
+        aliases = await posters.store().section_aliases(uid, pid)
         graphics = await content.store().graphic_sources(uid, pid)
         await common.resume(request)
     except STORAGE_ERRORS:
@@ -571,7 +573,7 @@ async def review_page(request: Request) -> Response:
         graphics=graphics,
         graphics_data=[asdict(graphic) for graphic in graphics],
         sections=[
-            (which, label, Markup(poster_graphics.clean_section(values.get(which, ""))))
+            (which, aliases.get(which) or label, Markup(poster_graphics.clean_section(values.get(which, ""))))
             for which, label in REVIEW_SECTIONS
         ],
     )
@@ -579,10 +581,11 @@ async def review_page(request: Request) -> Response:
     return response
 
 
-def review_section(message: str) -> str | None:
-    aliases = {name: name for name, _ in REVIEW_SECTIONS} | REVIEW_ALIASES
+def review_section(message: str, section_aliases: dict[str, str] | None = None) -> str | None:
+    aliases = list(({name: name for name, _ in REVIEW_SECTIONS} | REVIEW_ALIASES).items())
+    aliases.extend((alias, which) for which, alias in (section_aliases or {}).items() if alias)
     matches = {
-        target for alias, target in aliases.items()
+        target for alias, target in aliases
         if re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", message, re.IGNORECASE)
     }
     return next(iter(matches)) if len(matches) == 1 else None
@@ -613,19 +616,21 @@ async def rewrite_section(which: str, original: str, feedback: str) -> str:
 async def review_workflow(bot: Chatbot) -> None:
     while True:
         feedback = await bot.request_response(remind=False)
-        which = review_section(feedback)
-        if which is None:
-            await bot.send({"say": "<p>Please name exactly one section in your feedback.</p>"})
-            continue
         uid = getattr(bot.websocket.state, "user_id", None)
         pid = getattr(bot.websocket.state, "poster_id", None)
         if type(uid) is not int or type(pid) is not int:
             await bot.send({"say": "<p>Please sign in and open your poster before requesting changes.</p>"})
             continue
+        which = None
         try:
             poster = await posters.store().get(uid, pid)
             if poster is None or poster.purchased:
                 await bot.send({"say": "<p>This poster is no longer available for editing.</p>"})
+                continue
+            aliases = await posters.store().section_aliases(uid, pid)
+            which = review_section(feedback, aliases)
+            if which is None:
+                await bot.send({"say": "<p>Please name exactly one section in your feedback.</p>"})
                 continue
             sections, _ = await posters.store().content(uid, pid)
             expected = dict(sections).get(which)
@@ -636,7 +641,7 @@ async def review_workflow(bot: Chatbot) -> None:
                 continue
             original = elucidation.clean_html(expected or "")
             await bot.send({
-                "say": f"<p>I&rsquo;ll revise the {which} section.</p>",
+                "say": f"<p>I&rsquo;ll revise the {escape(aliases.get(which) or which)} section.</p>",
                 "command": {"does": "review-start", "payload": {"pid": pid}},
             })
             revised = await rewrite_section(which, original, feedback)

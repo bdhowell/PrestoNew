@@ -123,6 +123,7 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
     if poster is None:
         raise HTTPException(404, "Poster not found")
     sections, authors = await posters.store().content(uid, pid)
+    aliases = await posters.store().section_aliases(uid, pid)
     values = {which: graphics.clean_section(value) for which, value in sections}
     values["authors"] = ", ".join(
         '<span class="poster-author">'
@@ -193,8 +194,13 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
                             "{{user.username}}", identity.display_name(request),
                         )
                     ))
-                heading = etree.SubElement(section, "div", attrib={"class": "header"})
-                heading.text = {
+                heading = etree.SubElement(section, "div", attrib={
+                    "class": "header", "contenteditable": "plaintext-only",
+                    "role": "textbox", "aria-label": "Section name",
+                    "title": "Edit section name",
+                    "data-section-alias": which,
+                })
+                heading.text = aliases.get(which) or {
                     "methods": "Materials and Methods",
                     "citations": "Literature Cited",
                     "information": "Additional Information",
@@ -503,6 +509,28 @@ async def update_content(request: Request) -> JSONResponse:
         raise HTTPException(409, "The section changed or this poster can no longer be edited. "
                                 "Copy your edits and reload before trying again.")
     return JSONResponse({"ok": True, "content": cleaned}, headers=PRIVATE)
+
+
+@router.post("/section-alias")
+async def update_section_alias(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    which, alias, pid = data.get("section"), data.get("alias"), data.get("pid")
+    if not isinstance(which, str) or which not in SECTION_WHICH:
+        raise HTTPException(422, "Choose a valid poster section.")
+    if not isinstance(alias, str) or not alias.strip() or len(alias.strip()) > 200:
+        raise HTTPException(422, "Section names must contain 1 to 200 characters.")
+    if pid is not None and (type(pid) is not int or pid <= 0):
+        raise HTTPException(422, "Choose a valid poster.")
+    alias = alias.strip()
+    try:
+        poster = await owned(request, pid, draft=True)
+        saved = await posters.store().save_section_alias(uid_for(request), poster.pid, which, alias)
+    except STORAGE_ERRORS:
+        logger.exception("Could not save poster section name %s", which)
+        raise HTTPException(503, "Your section name could not be saved.") from None
+    if not saved:
+        raise HTTPException(409, "This poster can no longer be edited.")
+    return JSONResponse({"ok": True, "alias": alias}, headers=PRIVATE)
 
 
 @router.post("/font-sizing")

@@ -200,6 +200,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
         )
         store = AsyncMock()
         store.get.return_value = poster
+        store.section_aliases.return_value = {}
         store.content.return_value = ([
             ("title", "Customized poster"),
             ("introduction", "<p>Introduction text.</p>"),
