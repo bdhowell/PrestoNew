@@ -1073,10 +1073,24 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         for stylesheet in ("main.css", "layout.css", "router.css"):
             await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/wikkit.js"))
-        await self.page.evaluate("""async () => {
-            window.wikkit = connect(() => {});
-            await wikkit.execute({does: 'hide-chat'});
-        }""")
+        await self.page.evaluate("window.wikkit = connect(() => {})")
+        for height in ("4rem", "8rem"):
+            await self.page.locator("#controls").evaluate(
+                "(el, height) => el.style.height = height", height,
+            )
+            await self.page.wait_for_function("""() =>
+                Math.abs(document.querySelector('#chatbot').getBoundingClientRect().bottom
+                    - document.querySelector('#controls').getBoundingClientRect().top) < 1
+            """)
+            self.assertLessEqual(
+                await self.page.locator("#chatlog").evaluate(
+                    "el => el.getBoundingClientRect().bottom",
+                ),
+                await self.page.locator("#controls").evaluate(
+                    "el => el.getBoundingClientRect().top",
+                ),
+            )
+        await self.page.evaluate("wikkit.execute({does: 'hide-chat'})")
         launcher = self.page.locator(".chatbot-launcher")
         for height in ("4rem", "8rem"):
             await self.page.locator("#controls").evaluate(
@@ -1093,7 +1107,7 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
                 - document.querySelector('#controls').getBoundingClientRect().top) < 1
         """)
 
-    async def test_editor_viewport_and_controls_track_chatbot(self) -> None:
+    async def test_editor_viewport_tracks_chatbot_and_controls_remain_full_width(self) -> None:
         await self.page.goto("https://presto.test/layout")
         await self.page.set_content(
             '<body data-wikkit-offline="true"><nav class="basic-menu">Menu</nav>'
@@ -1142,7 +1156,7 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(len(frames), 2)
             for frame in frames:
                 self.assertAlmostEqual(frame["panelLeft"], frame["viewportRight"], delta=1)
-                self.assertAlmostEqual(frame["panelLeft"], frame["controlsRight"], delta=1)
+                self.assertAlmostEqual(frame["controlsRight"], self.page.viewport_size["width"], delta=1)
         self.assertAlmostEqual(samples[0][-1]["viewportRight"], self.page.viewport_size["width"], delta=1)
         self.assertAlmostEqual(samples[1][-1]["viewportRight"], self.page.viewport_size["width"] - 256, delta=1)
         await self.page.set_viewport_size({"width": 200, "height": 600})
@@ -1154,7 +1168,7 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         })""")
         self.assertAlmostEqual(sizes["panelLeft"], 0, delta=1)
         self.assertAlmostEqual(sizes["panelLeft"], sizes["viewportRight"], delta=1)
-        self.assertAlmostEqual(sizes["panelLeft"], sizes["controlsRight"], delta=1)
+        self.assertAlmostEqual(sizes["controlsRight"], self.page.viewport_size["width"], delta=1)
 
 
 class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
