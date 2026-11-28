@@ -13,6 +13,7 @@
     let selected = null;
     let overlay = null;
     let operation = null;
+    let draggedGraphic = null;
     const directions = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
     const placementControls = [
         ["graphics-left", "left", "left-middle"],
@@ -85,6 +86,7 @@
         const copy = document.createElement("span");
         copy.className = "graphic";
         copy.contentEditable = "false";
+        copy.draggable = true;
         copy.dataset.sid = graphic.dataset.sid;
         copy.dataset.type = graphic.dataset.type;
         copy.dataset.placement = "free";
@@ -107,6 +109,7 @@
             const image = document.createElement("img");
             image.src = `/layout/source?sid=${copy.dataset.sid}`;
             image.alt = graphic.querySelector("img")?.alt || "Poster graphic";
+            image.draggable = false;
             copy.append(image);
         }
         if (!editor.isConnected || !editor.contains(range.startContainer) || !editor.contains(range.endContainer)) {
@@ -218,15 +221,15 @@
         say(`${document.body.dataset.userName || "Your"}${document.body.dataset.userName ? ", your" : ""} graphic is likely to be blurry to most viewers.`);
     }
 
-    function drop(event) {
+    function drop(event, graphic) {
         const destination = document.elementFromPoint(event.clientX, event.clientY)
             ?.closest(".content[contenteditable='true'][data-section]");
         if (!destination || !layout.contains(destination)) return;
-        if (!canPlace(selected, destination)) {
+        if (!canPlace(graphic, destination)) {
             say("That graphic cannot be placed in this poster section.");
             return;
         }
-        const original = editorFor(selected);
+        const original = editorFor(graphic);
         if (destination !== original
             && !window.posterGraphicSectionAvailable(destination)) return;
         const bounds = destination.getBoundingClientRect();
@@ -237,17 +240,17 @@
         const placement = vertical === "middle"
             ? horizontal === "center" ? "free" : `${horizontal}-middle`
             : `${vertical}-${horizontal}`;
-        selected.dataset.placement = placement;
-        if (vertical === "top") destination.prepend(selected);
-        else if (vertical === "bottom") destination.append(selected);
+        graphic.dataset.placement = placement;
+        if (vertical === "top") destination.prepend(graphic);
+        else if (vertical === "bottom") destination.append(graphic);
         else {
             const range = document.caretRangeFromPoint(event.clientX, event.clientY);
             if (range && destination.contains(range.startContainer)
-                && !selected.contains(range.startContainer)) {
+                && !graphic.contains(range.startContainer)) {
                 range.collapse(true);
-                range.insertNode(selected);
+                range.insertNode(graphic);
             } else if (original !== destination) {
-                destination.append(selected);
+                destination.append(graphic);
             }
         }
         if (original && original !== destination) original.dispatchEvent(new Event("input", {bubbles: true}));
@@ -319,7 +322,7 @@
                 updateOverlay();
                 return;
             }
-            if (direction === "move") drop(endEvent);
+            if (direction === "move") drop(endEvent, graphic);
             else {
                 editorFor(graphic)?.dispatchEvent(new Event("input", {bubbles: true}));
                 resized();
@@ -330,6 +333,26 @@
         window.addEventListener("pointerup", end);
         window.addEventListener("pointercancel", end);
     }
+
+    layout.addEventListener("dragstart", event => {
+        const graphic = event.target instanceof Element ? event.target.closest(".graphic[data-sid]") : null;
+        if (!graphic || !editorFor(graphic)) return;
+        draggedGraphic = graphic;
+        deselect();
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", graphic.querySelector("img")?.alt || "Poster graphic");
+    });
+    document.addEventListener("dragover", event => {
+        if (!draggedGraphic) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+    });
+    document.addEventListener("drop", event => {
+        if (!draggedGraphic) return;
+        event.preventDefault();
+        drop(event, draggedGraphic);
+    });
+    document.addEventListener("dragend", () => { draggedGraphic = null; });
 
     layout.addEventListener("click", event => {
         const graphic = event.target instanceof Element ? event.target.closest(".graphic[data-sid]") : null;

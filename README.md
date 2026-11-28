@@ -242,9 +242,10 @@ Acknowledgements do not accept graphics. Additional Information accepts a
 single locally generated QR code; replacing it updates the stored source and
 section together.
 
-Click an inserted graphic to show its resize handles and Move control. Drag
-near a section edge to select a snap placement, or into the text for free
-placement. Placements use document flow and floats, so bottom and middle snap
+Click an inserted graphic to show its resize handles and Move control. Drag the
+graphic itself or its Move control near a section edge to select a snap
+placement, or into the text for free placement. Placements use document flow
+and floats, so bottom and middle snap
 positions follow the surrounding text rather than anchoring to the physical
 section boundary. Raster graphics warn when their effective resolution drops
 below 150 DPI. Selected graphics can be cut or copied and pasted into another

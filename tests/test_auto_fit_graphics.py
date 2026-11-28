@@ -19,9 +19,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def graphic(placement="left-middle", width=100, src="/layout/source?sid=5"):
     return (
-        f'<span class="graphic" contenteditable="false" data-sid="5" data-type="png" '
+        f'<span class="graphic" contenteditable="false" draggable="true" data-sid="5" data-type="png" '
         f'data-placement="{placement}" data-width="{width}" style="width:{width}px">'
-        f'<img src="{src}" alt="Figure"></span>'
+        f'<img src="{src}" alt="Figure" draggable="false"></span>'
     )
 
 
