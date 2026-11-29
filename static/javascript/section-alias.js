@@ -89,16 +89,18 @@
 
     window.sectionAliases = {
         async flush() {
-            for (const [element, state] of states) {
-                clearTimeout(state.timer);
-                state.timer = null;
-                if (!await save(element)) {
-                    element.focus();
-                    throw new Error(element.getAttribute("aria-invalid") === "true"
-                        ? "Section names must contain 1 to 200 characters."
-                        : "Your section name could not be saved. Please try again.");
+            do {
+                for (const [element, state] of states) {
+                    clearTimeout(state.timer);
+                    state.timer = null;
+                    if (!await save(element)) {
+                        element.focus();
+                        throw new Error(element.getAttribute("aria-invalid") === "true"
+                            ? "Section names must contain 1 to 200 characters."
+                            : "Your section name could not be saved. Please try again.");
+                    }
                 }
-            }
+            } while ([...states.values()].some(state => state.dirty || state.saving));
         },
     };
     window.addEventListener("beforeunload", event => {
