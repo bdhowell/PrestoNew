@@ -1,0 +1,11 @@
+
+/posters/list	
+/conferences/query (2x)
+/layout/dimensions			#dimensions
+/layout/template?from=dimensions	#template
+/content/upload?from=template		
+/content/extract?from=template  
+/content/elucidate?from=template
+/content/evaluate?from=template
+/content/review?from=template
+/layout/edit
