@@ -203,7 +203,23 @@ class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await change(100), [3, 3])
         self.assertEqual(await change(150), [2, 2, 2])
-        self.assertEqual(await change(50), [1, 1, 1, 1, 1, 1])
+        self.assertEqual(await change(125), [3, 3])
+        self.assertEqual(await change(100), [3, 3])
+        self.assertEqual(await change(75), [3, 3])
+        self.assertEqual(await change(50), [6])
+        self.assertEqual(await change(150), [2, 2, 2])
+        await self.page.locator("#poster-header").evaluate(
+            "header => header.style.minHeight = '300px'",
+        )
+        self.assertEqual(await change(100), [3, 3])
+        self.assertEqual(await change(50), [6])
+        await self.page.locator("#authors").evaluate("""element => {
+            const names = ["A", "B", "C", "D", "E", "ABCDEFGHIJKLMNOPQRSTUVWXY"];
+            element.innerHTML = names.map(name =>
+                `<span class="poster-author">${name}</span>`).join(", ");
+        }""")
+        await change(150)
+        self.assertEqual(await change(100), [5, 1])
 
     async def test_independent_sizes_line_spacing_and_restored_slider_values(self) -> None:
         await self.load_controls(title=1.2)

@@ -249,7 +249,9 @@
         const current = local === state.savedLocal && state.savedContent !== null
             ? state.savedContent
             : displayed(local) === displayed(original) ? result.sizings[name].expected_text : local;
-        const changed = displayed(current) !== displayed(original);
+        const displayedCurrent = local === state.savedLocal && state.savedContent !== null
+            ? state.savedContent : local;
+        const changed = displayed(displayedCurrent) !== displayed(original);
         if (changed && !window.confirm(`The ${name} section has changed. Overwrite your edits with the auto-fit suggestion?`)) return;
         let saved;
         try {

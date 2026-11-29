@@ -98,7 +98,7 @@ class GraphicsSelectionTests(unittest.TestCase):
         source = content.GraphicSource(21, '<chart>.png')
         value = (
             '<p>Before</p><span class="graphic" data-sid="21" data-type="png" '
-            'data-width="320" data-placement="top-left"><img src="https://evil.test/image" '
+            'data-width="320" data-placement="left"><img src="https://evil.test/image" '
             'onerror="alert(1)"></span><p>After</p>'
         )
         result = graphics.clean_section(value, sources=[source], section="results")
@@ -106,10 +106,18 @@ class GraphicsSelectionTests(unittest.TestCase):
         self.assertIn('alt="&lt;chart&gt;.png"', result)
         self.assertIn('contenteditable="false" draggable="true"', result)
         self.assertIn('draggable="false"></span>', result)
-        self.assertIn('data-placement="top-left"', result)
+        self.assertIn('data-placement="left"', result)
         self.assertNotIn("evil.test", result)
         self.assertNotIn("onerror", result)
         self.assertEqual(graphics.clean_section(result), result)
+
+    def test_legacy_placements_are_rejected(self) -> None:
+        for placement in ("free", "top-left", "left-middle", "bottom-right"):
+            with self.subTest(placement=placement), self.assertRaises(ValueError):
+                graphics.clean_section(
+                    f'<span class="graphic" data-sid="21" data-type="png" '
+                    f'data-placement="{placement}"></span>'
+                )
 
     def test_editor_divs_around_graphic_remain_blocks_without_attributes(self) -> None:
         source = content.GraphicSource(21, "chart.png")

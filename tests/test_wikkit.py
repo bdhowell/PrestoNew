@@ -480,10 +480,10 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await route.fallback()
                 return
             posted.append(route.request.post_data_json)
-            await route.fulfill(json={"ok": True, "redirect": "/layout/template?from=dimensions"})
+            await route.fulfill(json={"ok": True, "redirect": "/layout/edit"})
 
         await self.page.route("**/layout/dimensions", dimensions)
-        await self.page.route("**/layout/template*", lambda route: route.fulfill(body="Templates"))
+        await self.page.route("**/layout/edit", lambda route: route.fulfill(body="Poster"))
         await self.page.goto("http://wikkit.test/layout/dimensions?from=editor")
         await expect(self.page.locator('[data-orientation="square"]')).to_have_class("current-dimension")
         await expect(self.page.get_by_role("button", name="100 by 100 cm, width by height")).to_have_attribute(
@@ -491,9 +491,9 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.page.get_by_role("button", name="100 by 100 cm, width by height").click()
         self.assertEqual(posted, [])
-        await expect(self.page.locator("#dimension-selection-continue")).to_have_text("Continue to template selection")
+        await expect(self.page.locator("#dimension-selection-continue")).to_have_text("Return to poster layout")
         await self.page.locator("#dimension-selection-continue").click()
-        await self.page.wait_for_url("**/layout/template?from=dimensions")
+        await self.page.wait_for_url("**/layout/edit")
         self.assertEqual(posted, [{"dimensions": "100 cm x 100 cm", "from_editor": True}])
         self.current_poster = posters.Poster(11, "Poster", None, 101.5, 97, None, None, False, None, units="cm")
         await self.page.goto("http://wikkit.test/layout/dimensions?from=editor")

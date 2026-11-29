@@ -68,12 +68,13 @@
         const value = Number(slider.value) / 100;
         const headerHeight = name === "authors"
             ? document.getElementById("poster-header").getBoundingClientRect().height : null;
+        const shrinking = value < sizing[name];
         sizing[name] = value;
         canvas.style.setProperty(`--${name}-font-scale`, value);
         if (name === "title") {
             document.getElementById("title").style.width = "100%";
         } else if (name === "authors") {
-            window.balancePosterAuthors(document.getElementById("authors"), headerHeight);
+            window.balancePosterAuthors(document.getElementById("authors"), headerHeight, shrinking);
         }
         canvas.dispatchEvent(new Event("poster-font-size"));
         dirty.set(name, value);

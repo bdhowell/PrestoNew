@@ -16,10 +16,10 @@
     let draggedGraphic = null;
     const directions = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
     const placementControls = [
-        ["graphics-left", "left", "left-middle"],
-        ["graphics-center", "none", "free"],
-        ["graphics-right", "right", "right-middle"],
-    ].map(([id, mode, placement]) => [document.getElementById(id), mode, placement])
+        ["graphics-left", "left"],
+        ["graphics-center", "center"],
+        ["graphics-right", "right"],
+    ].map(([id, placement]) => [document.getElementById(id), placement])
         .filter(([button]) => button);
 
     function say(text) {
@@ -46,13 +46,10 @@
     }
 
     function updatePlacementControls() {
-        const placement = selected?.dataset.placement || "free";
-        const mode = placement === "left-middle" || placement.endsWith("-left")
-            ? "left"
-            : placement === "right-middle" || placement.endsWith("-right") ? "right" : "none";
+        const placement = selected?.dataset.placement || "center";
         for (const [button, controlMode] of placementControls) {
             button.disabled = !selected?.isConnected;
-            button.setAttribute("aria-pressed", String(Boolean(selected?.isConnected && mode === controlMode)));
+            button.setAttribute("aria-pressed", String(Boolean(selected?.isConnected && placement === controlMode)));
         }
     }
 
@@ -89,7 +86,7 @@
         copy.draggable = true;
         copy.dataset.sid = graphic.dataset.sid;
         copy.dataset.type = graphic.dataset.type;
-        copy.dataset.placement = "free";
+        copy.dataset.placement = "center";
         const width = Number(graphic.dataset.width);
         const height = Number(graphic.dataset.height);
         copy.dataset.width = String(Number.isInteger(width) && width >= 1 && width <= 10000 ? width : 240);
@@ -237,10 +234,7 @@
         const y = (event.clientY - bounds.top) / bounds.height;
         const horizontal = x < 0.28 ? "left" : x > 0.72 ? "right" : "center";
         const vertical = y < 0.18 ? "top" : y > 0.82 ? "bottom" : "middle";
-        const placement = vertical === "middle"
-            ? horizontal === "center" ? "free" : `${horizontal}-middle`
-            : `${vertical}-${horizontal}`;
-        graphic.dataset.placement = placement;
+        graphic.dataset.placement = horizontal;
         if (vertical === "top") destination.prepend(graphic);
         else if (vertical === "bottom") destination.append(graphic);
         else {
@@ -363,7 +357,7 @@
             deselect();
         }
     });
-    for (const [button, , placement] of placementControls) {
+    for (const [button, placement] of placementControls) {
         button.addEventListener("click", () => {
             if (!selected?.isConnected) {
                 deselect();

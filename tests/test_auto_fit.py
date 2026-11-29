@@ -556,6 +556,39 @@ class AutoFitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[2]["body"]["sections"], ["results"])
         self.assertEqual(await self.page.locator("#content-save-status").text_content(), "Auto-fitted text saved.")
 
+    async def test_suggestion_applies_when_stored_graphic_markup_differs_from_rendered_markup(self):
+        await self.page.evaluate("""() => {
+            const element = document.querySelector(".content");
+            const graphic = '<span class="graphic" contenteditable="false" draggable="true" ' +
+                'data-sid="5" data-type="png" data-placement="left" data-width="100" ' +
+                'style="width:100px"><img src="/layout/source?sid=5" alt="Figure" draggable="false"></span>';
+            element.innerHTML = graphic + "<p>Original text</p>";
+            const rendered = element.innerHTML;
+            const stored = rendered.replace("width:100px", "width: 100px;");
+            autoFitResult.command.payload.expected.results = rendered;
+            autoFitResult.command.payload.revisions.results = "<p>Short text</p>";
+            const originalFetch = window.fetch;
+            window.fetch = async (url, options) => {
+                if (url.endsWith("/auto-fit")) {
+                    requests.push({url, body: JSON.parse(options.body)});
+                    return {ok: true, json: async () => ({
+                        ...autoFitResult, sizings: {results: {
+                            sizing_id: 1, source_hash: "hash", expected_text: stored,
+                        }},
+                    })};
+                }
+                return originalFetch(url, options);
+            };
+            window.storedOriginal = stored;
+        }""")
+        await self.page.evaluate("window.queueFitProfile({overflowing_sections:['results']})")
+        await self.page.locator("#auto-fit").click()
+        await self.page.wait_for_function("document.querySelector('.content').textContent === 'Short text'")
+        self.assertEqual(
+            await self.page.evaluate("requests.find(request => request.url.endsWith('/apply')).body.expected"),
+            await self.page.evaluate("storedOriginal"),
+        )
+
     async def test_context_menu_targets_only_selected_section(self):
         await self.page.locator(".content").evaluate("element => element.style.height = '200px'")
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-profile.js"))
@@ -1030,6 +1063,50 @@ class AutoFitDatabaseTests(unittest.TestCase):
         app.include_router(magic.router)
         return TestClient(app)
 
+    def test_graphic_placement_migration_updates_sections_and_fit_history(self):
+        placements = {
+            "free": "center", "top-left": "left", "left-middle": "left",
+            "bottom-left": "left", "top-center": "center", "bottom-center": "center",
+            "top-right": "right", "right-middle": "right", "bottom-right": "right",
+        }
+        original = "".join(
+            f'<span data-placement="{old}" class="other graphic selected"></span>'
+            for old in placements
+        ) + ("<span class='graphic' data-placement='top-left'></span>"
+             "<span class=graphic data-placement=bottom-right></span>"
+             '<span class="other" data-placement="top-left"></span>')
+        normalized = "".join(
+            f'<span data-placement="{new}" class="other graphic selected"></span>'
+            for new in placements.values()
+        ) + ("<span class='graphic' data-placement='left'></span>"
+             "<span class=graphic data-placement=right></span>"
+             '<span class="other" data-placement="top-left"></span>')
+        run = uuid.uuid4()
+        self.connection.execute("UPDATE section SET content = %s WHERE which = 'results'", (original,))
+        self.connection.execute("INSERT INTO fitting_runs (run_id, pid, uid) VALUES (%s, 11, 7)", (run,))
+        sizing = self.connection.execute(
+            "INSERT INTO sizings (pid, section, length, text, source_text, source_hash, run_id, expected_text) "
+            "VALUES (11, 'results', 1, %s, %s, %s, %s, %s) RETURNING sizing_id",
+            (original, original, hashlib.sha256(original.encode()).hexdigest(), run, original),
+        ).fetchone()[0]
+        self.connection.execute(
+            "INSERT INTO fitting_applications (run_id, sizing_id, section, prior_text, applied_text) "
+            "VALUES (%s, %s, 'results', %s, %s)", (run, sizing, original, original),
+        )
+        migration = (ROOT / "schema/graphic-placements.sql").read_bytes()
+        self.connection.execute(migration)
+        self.connection.execute(migration)
+        self.assertEqual(self.connection.execute(
+            "SELECT content FROM section WHERE which = 'results'",
+        ).fetchone(), (normalized,))
+        self.assertEqual(self.connection.execute(
+            "SELECT text, source_text, source_hash, expected_text FROM sizings WHERE sizing_id = %s",
+            (sizing,),
+        ).fetchone(), (normalized, normalized, hashlib.sha256(normalized.encode()).hexdigest(), normalized))
+        self.assertEqual(self.connection.execute(
+            "SELECT prior_text, applied_text FROM fitting_applications WHERE sizing_id = %s", (sizing,),
+        ).fetchone(), (normalized, normalized))
+
     def test_suggestion_is_cached_without_applying_and_rollback_preserves_declined_edits(self):
         client = self.fit_client()
         run = client.post("/magic/11/auto-fit/start", json={}).json()["run_id"]
@@ -1060,6 +1137,35 @@ class AutoFitDatabaseTests(unittest.TestCase):
         self.assertEqual(client.post("/magic/11/auto-fit/apply", json={
             "run_id": run, "sizing_id": sizing, "expected": "User edit", "overwrite": True,
         }).status_code, 409)
+
+    def test_apply_and_rollback_return_rendered_graphic_expectations(self):
+        client = self.fit_client()
+        run = client.post("/magic/11/auto-fit/start", json={}).json()["run_id"]
+        graphic = (
+            '<span class="graphic" contenteditable="false" draggable="true" data-sid="5" '
+            'data-type="png" data-placement="left" data-width="100" style="width: 100px;">'
+            '<img src="/layout/source?sid=5" alt="Figure" draggable="false"></span>'
+        )
+        rendered = graphic.replace("width: 100px;", "width:100px")
+        original = graphic + "<p>Original</p>"
+        revision = graphic + "<p>Fitted</p>"
+        self.connection.execute("UPDATE section SET content = %s WHERE which = 'results'", (original,))
+        sizing = self.connection.execute(
+            "INSERT INTO sizings (pid, section, length, text, source_text, source_hash, run_id, expected_text) "
+            "VALUES (11, 'results', 1, %s, %s, %s, %s, %s) RETURNING sizing_id",
+            (revision, original, hashlib.sha256(original.encode()).hexdigest(), run, original),
+        ).fetchone()[0]
+        applied = client.post("/magic/11/auto-fit/apply", json={
+            "run_id": run, "sizing_id": sizing, "expected": original,
+        })
+        self.assertEqual(applied.status_code, 200, applied.text)
+        self.assertEqual(applied.json()["command"]["payload"]["expected"]["results"], rendered + "<p>Original</p>")
+        rolled_back = client.post("/magic/11/auto-fit/cancel", json={"run_id": run})
+        self.assertEqual(rolled_back.status_code, 200, rolled_back.text)
+        self.assertEqual(rolled_back.json()["command"]["payload"]["expected"]["results"], rendered + "<p>Fitted</p>")
+        self.assertEqual(self.connection.execute(
+            "SELECT content FROM section WHERE which = 'results'",
+        ).fetchone(), (original,))
 
     def test_cancel_rolls_back_applications_newest_first(self):
         client = self.fit_client()

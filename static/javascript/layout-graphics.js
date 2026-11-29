@@ -200,7 +200,7 @@
         graphic.draggable = true;
         graphic.dataset.sid = String(selected.sid);
         graphic.dataset.type = selected.type;
-        graphic.dataset.placement = "free";
+        graphic.dataset.placement = "center";
         graphic.dataset.width = "240";
         graphic.style.width = "240px";
         graphic.append(graphicContents(selected));

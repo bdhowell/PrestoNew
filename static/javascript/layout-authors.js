@@ -1,7 +1,7 @@
 (() => {
     "use strict";
 
-    window.balancePosterAuthors = (element, previousHeight) => {
+    window.balancePosterAuthors = (element, previousHeight, keepNaturalLineCount = false) => {
         const authors = [...element.querySelectorAll(".poster-author")];
         const header = element.closest(".poster-header");
         if (!header) throw new Error("Cannot balance authors without a poster header.");
@@ -48,7 +48,11 @@
         const lineHeight = parseFloat(getComputedStyle(element).lineHeight);
         const availableHeight = (element.getBoundingClientRect().height + heightLimit
             - header.getBoundingClientRect().height) / scale;
-        const maxLines = Math.min(authors.length, Math.floor((availableHeight + 0.1) / lineHeight));
+        const maxLines = Math.min(
+            authors.length,
+            Math.floor((availableHeight + 0.1) / lineHeight),
+            keepNaturalLineCount ? initial.counts.length : authors.length,
+        );
         const quotient = Math.floor(authors.length / maxLines);
         const remainder = authors.length % maxLines;
         const idealScore = (maxLines - remainder) * quotient ** 2 + remainder * (quotient + 1) ** 2;
@@ -60,6 +64,7 @@
             const candidate = distribution();
             if (candidate.splits > initial.splits) continue;
             const lines = candidate.counts.length;
+            if (keepNaturalLineCount && lines > maxLines) continue;
             const score = candidate.counts.reduce((sum, count) => sum + count ** 2, 0);
             if (lines > bestLines || (lines === bestLines && score < bestScore)) {
                 bestWidth = width;

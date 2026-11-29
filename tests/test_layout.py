@@ -607,6 +607,10 @@ class LayoutRouteTests(unittest.TestCase):
             document.get_element_by_id("dimension-selection-continue").text_content().strip(),
             "Return to poster layout",
         )
+        self.assertEqual(
+            document.xpath('//a[@href="/layout/template?from=editor"]/@href'),
+            ["/layout/template?from=editor"],
+        )
         self.assertIs(wikkit.WORKFLOWS["layout-dimensions-edit"], routes.dimensions_edit_workflow)
         ordinary = html.fromstring(self.client.get("/layout/dimensions").text)
         self.assertFalse(ordinary.xpath('//*[@id="return-to-poster" or @id="current-dimensions"]'))
@@ -678,6 +682,7 @@ class LayoutRouteTests(unittest.TestCase):
         for path, template, label, disabled in (
             ("/layout/template?from=dimensions", None, "Continue to content upload", True),
             ("/layout/template?from=dimensions", "central", "Continue to content upload", False),
+            ("/layout/template?from=editor", "central", "Return to poster layout", False),
             ("/layout/template", "central", "Return to poster layout", False),
             ("/layout/template", "arena", "Return to poster layout", True),
         ):
@@ -692,16 +697,23 @@ class LayoutRouteTests(unittest.TestCase):
                 )
                 self.assertEqual(pressed, [] if disabled else [template])
 
-    def test_template_selection_from_dimensions_continues_to_upload(self) -> None:
-        for path, headers in (
-            ("/layout/template?from=dimensions", {}),
-            ("/layout/template", {"referer": "http://testserver/layout/dimensions?from=editor"}),
+    def test_template_selection_preserves_the_editor_or_onboarding_origin(self) -> None:
+        for path, headers, from_dimensions in (
+            ("/layout/template?from=dimensions", {}, True),
+            ("/layout/template", {"referer": "http://testserver/layout/dimensions"}, True),
+            ("/layout/template?from=editor", {}, False),
+            ("/layout/template", {"referer": "http://testserver/layout/dimensions?from=editor"}, False),
         ):
             with self.subTest(path=path, headers=headers):
                 document = html.fromstring(self.client.get(path, headers=headers).text)
                 self.assertEqual(
                     document.get_element_by_id("template-selection").get("data-from-dimensions"),
-                    "true",
+                    str(from_dimensions).lower(),
+                )
+                expected_label = "Continue to content upload" if from_dimensions else "Return to poster layout"
+                self.assertEqual(
+                    document.get_element_by_id("template-selection-continue").text_content().strip(),
+                    expected_label,
                 )
         dimensions = html.fromstring(self.client.get("/layout/dimensions").text)
         self.assertTrue(dimensions.xpath('//a[@href="/layout/template?from=dimensions"]'))
@@ -810,15 +822,33 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertEqual(response.json()["preview"], {"height": 36, "width": 48, "units": "in"})
         self.assertEqual(response.json()["redirect"], "/layout/template?from=dimensions")
 
-    def test_editor_dimension_updates_continue_to_template_selection(self) -> None:
+    def test_editor_dimension_updates_return_to_the_editor(self) -> None:
         response = self.client.post(
             "/layout/dimensions", json={"dimensions": "36 in x 48 in", "from_editor": True},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["redirect"], "/layout/template?from=dimensions")
+        self.assertEqual(response.json()["redirect"], "/layout/edit")
         self.assertEqual(self.client.post(
             "/layout/dimensions", json={"dimensions": "36 in x 48 in", "from_editor": "true"},
         ).status_code, 422)
+
+    def test_editor_dimension_updates_preserve_compatible_template(self) -> None:
+        self.store.get.return_value = replace(DRAFT, template="central")
+        response = self.client.post(
+            "/layout/dimensions", json={"dimensions": "36 in x 48 in", "from_editor": True},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.store.set_dimensions.assert_awaited_once_with(
+            7, 11, 121.92, 91.44, "in", "central",
+        )
+
+    def test_editor_dimension_updates_default_when_template_is_incompatible(self) -> None:
+        self.store.get.return_value = replace(DRAFT, template="arena")
+        response = self.client.post(
+            "/layout/dimensions", json={"dimensions": "48 in x 36 in", "from_editor": True},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.store.set_dimensions.assert_awaited_once_with(7, 11, 91.44, 121.92, "in")
 
     def test_dimension_updates_can_preserve_a_selected_template(self) -> None:
         response = self.client.post(

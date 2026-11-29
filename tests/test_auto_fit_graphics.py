@@ -1,12 +1,14 @@
 import base64
 import os
 import unittest
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import cv2
 import numpy
+from fastapi import Response
 from playwright.async_api import async_playwright
 
 import magic
@@ -17,7 +19,7 @@ from tests.test_layout import DRAFT
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def graphic(placement="left-middle", width=100, src="/layout/source?sid=5"):
+def graphic(placement="left", width=100, src="/layout/source?sid=5"):
     return (
         f'<span class="graphic" contenteditable="false" draggable="true" data-sid="5" data-type="png" '
         f'data-placement="{placement}" data-width="{width}" style="width:{width}px">'
@@ -40,12 +42,16 @@ class GraphicMarkupTests(unittest.TestCase):
         self.assertEqual(magic._strip_graphics(revision), "<p>A</p><p>B</p><p>C</p>")
         self.assertEqual(magic._graphic_count(revision), 1)
 
-    def test_top_and_bottom_placements_stay_at_the_container_edges(self):
-        for placement, expected in (("top-center", 0.0), ("bottom-right", 1.0)):
-            _, node, anchor = magic._split_graphic(f"<p>A</p><p>B</p>{graphic(placement)}<p>C</p>")
+    def test_graphic_vertical_position_comes_from_its_text_location(self):
+        cases = (
+            (f"<p>A</p><p>B</p>{graphic('center')}<p>C</p>", 2 / 3, "center"),
+            (f"{graphic('right')}<p>A</p><p>B</p>", 0.0, "right"),
+        )
+        for value, expected, alignment in cases:
+            _, node, anchor = magic._split_graphic(value)
             self.assertEqual(anchor, expected)
             revision = magic._compose("<p>X</p><p>Y</p>", node, anchor, None)
-            self.assertEqual(revision.startswith('<span class="graphic"'), placement.startswith("top"))
+            self.assertIn(f'data-placement="{alignment}"', revision)
 
     def test_graphic_inside_a_paragraph_is_extracted_without_losing_text(self):
         text, _, anchor = magic._split_graphic(f"<p>Lead</p><p>{graphic()}Body</p>")
@@ -56,7 +62,7 @@ class GraphicMarkupTests(unittest.TestCase):
 
     def test_only_one_graphic_can_be_arranged(self):
         with self.assertRaises(ValueError):
-            magic._split_graphic(graphic() + graphic("right-middle"))
+            magic._split_graphic(graphic() + graphic("right"))
 
     def test_discernible_size_uses_visual_angle_at_viewing_distance(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -81,7 +87,7 @@ class GraphicFittingBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.print.start()
         self.addCleanup(self.print.stop)
 
-    async def load(self, prior, *, width=1000, height=800, placement="left-middle"):
+    async def load(self, prior, *, width=1000, height=800, placement="left"):
         await self.page.set_content(f"""<!DOCTYPE html>
             <style>
                 .section {{ box-sizing: border-box; width: {width}px; height: {height}px; padding: 20px;
@@ -131,7 +137,7 @@ class GraphicFittingBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_fits(revision)
 
     async def test_overflowing_text_is_shortened_around_a_discernible_graphic(self):
-        saved = await self.load(words(900), placement="top-center")
+        saved = await self.load(words(900), placement="center")
         self.assertTrue((await magic._measure_container(self.page, "results"))["overflow"])
         (revision, _), shorten, clarity = await self.fit(saved)
         self.assertIsNotNone(revision)
@@ -142,8 +148,8 @@ class GraphicFittingBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_fits(revision)
 
     async def test_longer_cached_sizing_is_preferred_over_new_rewrites(self):
-        saved = await self.load(words(900), placement="right-middle")
-        cached = [graphic("right-middle") + words(250)]
+        saved = await self.load(words(900), placement="right")
+        cached = [graphic("right") + words(250)]
         (revision, _), shorten, _ = await self.fit(saved, cached=cached)
         self.assertEqual(magic._words(magic._strip_graphics(revision)), 250)
         shorten.assert_not_awaited()
@@ -217,7 +223,7 @@ class GraphicAutoFitDispatchTests(unittest.IsolatedAsyncioTestCase):
         magic._render_section.assert_awaited_with(self.page, "results", self.saved["results"])
 
     async def test_multiple_graphics_in_an_overflowing_section_need_manual_adjustment(self):
-        self.saved["results"] = graphic() + graphic("right-middle") + "<p>Text</p>"
+        self.saved["results"] = graphic() + graphic("right") + "<p>Text</p>"
         with patch.object(magic, "_profile_page", AsyncMock(return_value=profile(
             results=section(overflow=100), introduction=section(),
         ))):
@@ -270,6 +276,34 @@ class GraphicAutoFitDispatchTests(unittest.IsolatedAsyncioTestCase):
             result = await magic.auto_fit(11, ["introduction"], uid=7)
         self.text_fit.assert_not_awaited()
         self.assertIn("already fit", result["say"])
+
+
+class GraphicSuggestionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_apply_returns_rendered_expected_markup(self):
+        run = uuid.uuid4()
+        original = graphic("left").replace('width:100px', 'width: 100px;') + "<p>Original</p>"
+        revision = graphic("right", width=200) + "<p>Fitted</p>"
+        store = AsyncMock()
+        store.invalidate = Mock()
+        connection = store._connect.return_value
+        connection.execute.return_value.fetchone.return_value = ("results", revision, original)
+        with patch.object(posters, "store", return_value=store), \
+                patch.object(magic.layout, "uid_for", return_value=7), \
+                patch.object(magic.layout, "read_json", AsyncMock(return_value={
+                    "run_id": str(run), "sizing_id": 42, "expected": original,
+                })), \
+                patch.object(magic, "_fit_snapshot", AsyncMock(return_value=(
+                    "poster", None, {"results": original},
+                ))), \
+                patch.object(magic, "_active_fit_run", AsyncMock()):
+            result = await magic.apply_fit_suggestion(Mock(), Response(), 11)
+
+        payload = result["command"]["payload"]
+        self.assertEqual(payload["expected"]["results"], graphic("left") + "<p>Original</p>")
+        self.assertEqual(payload["revisions"]["results"], graphic("right", width=200) + "<p>Fitted</p>")
+        update = next(call for call in connection.execute.await_args_list
+                      if call.args[0].startswith("UPDATE section"))
+        self.assertEqual(update.args[1][0], payload["revisions"]["results"])
 
 
 class SparseProfileTests(unittest.IsolatedAsyncioTestCase):

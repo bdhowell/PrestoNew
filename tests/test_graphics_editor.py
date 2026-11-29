@@ -104,7 +104,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await graphic.locator("img").get_attribute("src"), "/layout/source?sid=22")
         self.assertTrue((await self.page.locator('[data-section="results"]').inner_html()).startswith("Hello"))
 
-    async def test_center_placements_remain_centered(self) -> None:
+    async def test_alignment_options_place_graphics_left_center_or_right(self) -> None:
         await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
         await self.page.add_style_tag(content="""
             .content { width: 600px; }
@@ -118,21 +118,25 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
             editor.append(graphic);
             return graphic;
         }""")
-        for placement in ("free", "top-center", "bottom-center"):
+        for placement in ("left", "center", "right"):
             with self.subTest(placement=placement):
                 await graphic.evaluate(
                     "(element, placement) => element.dataset.placement = placement", placement,
                 )
                 bounds = await graphic.evaluate("""element => ({
                     display: getComputedStyle(element).display,
+                    float: getComputedStyle(element).float,
                     graphic: element.getBoundingClientRect().toJSON(),
                     editor: element.parentElement.getBoundingClientRect().toJSON(),
                 })""")
-                self.assertEqual(bounds["display"], "block")
-                self.assertAlmostEqual(
-                    bounds["graphic"]["left"] + bounds["graphic"]["width"] / 2,
-                    bounds["editor"]["left"] + bounds["editor"]["width"] / 2,
-                )
+                if placement == "center":
+                    self.assertEqual(bounds["display"], "block")
+                    self.assertAlmostEqual(
+                        bounds["graphic"]["left"] + bounds["graphic"]["width"] / 2,
+                        bounds["editor"]["left"] + bounds["editor"]["width"] / 2,
+                    )
+                else:
+                    self.assertEqual(bounds["float"], placement)
     async def test_native_drag_moves_graphic_and_rejects_restricted_section(self) -> None:
         await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
         await self.page.add_style_tag(content="""
@@ -170,7 +174,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         await graphic.drag_to(methods, target_position={"x": 500, "y": 20})
         moved = methods.locator(".graphic")
         self.assertEqual(await moved.count(), 1)
-        self.assertEqual(await moved.get_attribute("data-placement"), "top-right")
+        self.assertEqual(await moved.get_attribute("data-placement"), "right")
         self.assertEqual(await self.page.locator('[data-section="results"] .graphic').count(), 0)
         self.assertEqual(await self.page.evaluate("editedSections"), ["results", "materials and methods"])
 
@@ -185,19 +189,19 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.page.locator("#graphics-dialog").evaluate("element => element.open"))
         self.assertEqual(await self.page.evaluate("requests"), [])
 
-    async def test_float_controls_change_selected_graphic_placement(self) -> None:
+    async def test_alignment_controls_change_selected_graphic_placement(self) -> None:
         await self.page.locator('[data-section="results"]').evaluate("""editor => {
             editor.innerHTML = '<span class="graphic" data-sid="22" data-type="png" ' +
-                'data-placement="free"><img alt="Chart"></span>';
+                'data-placement="center"><img alt="Chart"></span>';
         }""")
         graphic = self.page.locator('[data-section="results"] .graphic')
         await graphic.click()
 
         button_ids = ("graphics-left", "graphics-center", "graphics-right")
         for button_id, placement in (
-            ("graphics-left", "left-middle"),
-            ("graphics-center", "free"),
-            ("graphics-right", "right-middle"),
+            ("graphics-left", "left"),
+            ("graphics-center", "center"),
+            ("graphics-right", "right"),
         ):
             button = self.page.locator(f"#{button_id}")
             self.assertFalse(await button.is_disabled())
@@ -298,7 +302,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         await self.page.mouse.down()
         await self.page.mouse.move(bounds["x"] + bounds["width"] * .9, bounds["y"] + 5)
         await self.page.mouse.up()
-        self.assertEqual(await graphic.get_attribute("data-placement"), "top-right")
+        self.assertEqual(await graphic.get_attribute("data-placement"), "right")
 
     async def test_resize_preserves_aspect_ratio_and_stops_at_container_space(self) -> None:
         await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
@@ -308,7 +312,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         """)
         await self.page.locator('[data-section="results"]').evaluate("""editor => {
             editor.innerHTML = '<span class="graphic" data-sid="22" data-type="png" ' +
-                'data-placement="free" data-width="100" data-height="100" ' +
+                'data-placement="center" data-width="100" data-height="100" ' +
                 'style="width:100px;height:100px"><img alt="Chart"></span>';
             const canvas = document.createElement('canvas');
             canvas.width = canvas.height = 10;
@@ -336,7 +340,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
             #poster-canvas { transform: scale(0.75); transform-origin: top left; }
             [data-section="results"] { width: 500px; height: 600px; padding: 0; }
         """)
-        for placement, maximum in (("free", 436), ("left-middle", 468)):
+        for placement, maximum in (("center", 436), ("left", 468)):
             with self.subTest(placement=placement):
                 await self.page.locator('[data-section="results"]').evaluate("""(editor, placement) => {
                     editor.innerHTML = `<span class="graphic" data-sid="22" data-type="png"

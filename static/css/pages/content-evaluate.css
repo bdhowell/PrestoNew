@@ -63,8 +63,11 @@ body[data-page="content-evaluate"] > main > h1,
     min-width: 0;
 }
 
-#evaluation-progress label {
+#evaluation-remaining {
+    flex: 0 0 17rem;
     min-width: 0;
+    max-width: 100%;
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
 

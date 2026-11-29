@@ -77,7 +77,9 @@
 
     function updateCountdown() {
         const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
-        remaining.textContent = `(${seconds} second${seconds === 1 ? "" : "s"} estimated remaining)`;
+        const minutes = String(Math.floor(seconds / 60)).padStart(2, "0");
+        const remainder = String(seconds % 60).padStart(2, "0");
+        remaining.textContent = `(${minutes}:${remainder} estimated remaining)`;
     }
 
     function estimateRemaining(seconds) {
