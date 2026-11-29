@@ -99,11 +99,40 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await graphic.get_attribute("data-sid"), "22")
         self.assertEqual(await graphic.get_attribute("contenteditable"), "false")
         self.assertEqual(await graphic.get_attribute("draggable"), "true")
-        self.assertEqual(await graphic.evaluate("element => getComputedStyle(element).display"), "inline-block")
+        self.assertEqual(await graphic.evaluate("element => getComputedStyle(element).display"), "block")
         self.assertEqual(await graphic.locator("img").get_attribute("draggable"), "false")
         self.assertEqual(await graphic.locator("img").get_attribute("src"), "/layout/source?sid=22")
         self.assertTrue((await self.page.locator('[data-section="results"]').inner_html()).startswith("Hello"))
 
+    async def test_center_placements_remain_centered(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .content { width: 600px; }
+        """)
+        editor = self.page.locator('[data-section="results"]')
+        graphic = await editor.evaluate_handle("""editor => {
+            const graphic = document.createElement('span');
+            graphic.className = 'graphic';
+            graphic.style.width = '100px';
+            graphic.style.height = '40px';
+            editor.append(graphic);
+            return graphic;
+        }""")
+        for placement in ("free", "top-center", "bottom-center"):
+            with self.subTest(placement=placement):
+                await graphic.evaluate(
+                    "(element, placement) => element.dataset.placement = placement", placement,
+                )
+                bounds = await graphic.evaluate("""element => ({
+                    display: getComputedStyle(element).display,
+                    graphic: element.getBoundingClientRect().toJSON(),
+                    editor: element.parentElement.getBoundingClientRect().toJSON(),
+                })""")
+                self.assertEqual(bounds["display"], "block")
+                self.assertAlmostEqual(
+                    bounds["graphic"]["left"] + bounds["graphic"]["width"] / 2,
+                    bounds["editor"]["left"] + bounds["editor"]["width"] / 2,
+                )
     async def test_native_drag_moves_graphic_and_rejects_restricted_section(self) -> None:
         await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
         await self.page.add_style_tag(content="""

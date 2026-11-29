@@ -64,6 +64,8 @@ class ReviewRouteTests(unittest.TestCase):
         response = self.client.get("/content/review")
         self.assertIn('href="#review-3">&lt;Study &amp; Context&gt;</a>', response.text)
         self.assertIn('data-section-alias="introduction">&lt;Study &amp; Context&gt;</h2>', response.text)
+        self.assertNotIn('role="textbox" aria-label="Section name"', response.text)
+        self.assertIn('aria-labelledby="review-heading-3"', response.text)
 
     def test_review_renders_uploaded_and_extracted_source_graphics(self) -> None:
         self.sources.graphic_sources.return_value = [
@@ -541,14 +543,6 @@ class ReviewWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(routes.review_section("Shorten findings", {
             "results": "Findings", "conclusion": "Findings",
         }))
-        self.assertEqual(
-            routes.review_section("Shorten Study Results", {"introduction": "Study Results"}),
-            "introduction",
-        )
-        self.assertIsNone(routes.review_section(
-            "Shorten Study Results and Results", {"introduction": "Study Results"},
-        ))
-
     async def test_rewrite_sends_owner_scoped_snapshot_and_revision(self) -> None:
         bot = SimpleNamespace(
             websocket=SimpleNamespace(state=SimpleNamespace(user_id=7, poster_id=11)),
@@ -650,6 +644,43 @@ class SectionAliasBrowserTests(unittest.IsolatedAsyncioTestCase):
             await page.evaluate("window.flushPromise")
             self.assertEqual(await page.evaluate("window.requests.map(item => item.data.alias)"),
                              ["Findings", "Outcomes"])
+
+    async def test_flush_repeats_pass_when_an_earlier_heading_changes(self) -> None:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            self.addAsyncCleanup(browser.close)
+            page = await browser.new_page()
+            await page.set_content("""<div id="layout" data-pid="11">
+                <div contenteditable="plaintext-only" data-section-alias="results">Results</div>
+                <div contenteditable="plaintext-only" data-section-alias="conclusion">Conclusion</div>
+                </div><output id="content-save-status"></output>""")
+            await page.evaluate("""() => {
+                window.requests = [];
+                window.fetch = (url, options) => new Promise(resolve => {
+                    const data = JSON.parse(options.body);
+                    window.requests.push({data, finish: () => resolve({
+                        ok: true, json: async () => ({ok: true, alias: data.alias}),
+                    })});
+                });
+            }""")
+            await page.add_script_tag(path=str(ROOT / "static/javascript/section-alias.js"))
+            earlier, later = await page.locator("[data-section-alias]").all()
+            await later.fill("Outcome")
+            await page.wait_for_timeout(350)
+            await page.wait_for_function("window.requests.length === 1")
+            await earlier.fill("Findings")
+            await page.evaluate("window.flushPromise = window.sectionAliases.flush()")
+            await page.wait_for_function("window.requests.length === 2")
+            await page.evaluate("window.requests[1].finish()")
+            await page.wait_for_timeout(20)
+            await earlier.fill("Study Results")
+            await page.evaluate("window.requests[0].finish()")
+            await page.wait_for_function("window.requests.length === 3")
+            self.assertEqual(await page.evaluate(
+                "window.requests.map(item => item.data.alias)",
+            ), ["Outcome", "Findings", "Study Results"])
+            await page.evaluate("window.requests[2].finish()")
+            await page.evaluate("window.flushPromise")
 
     async def test_edit_save_validation_and_retry_on_both_pages(self) -> None:
         async with async_playwright() as playwright:

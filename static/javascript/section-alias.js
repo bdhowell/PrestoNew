@@ -89,6 +89,7 @@
 
     window.sectionAliases = {
         async flush() {
+            let pending;
             do {
                 for (const [element, state] of states) {
                     clearTimeout(state.timer);
@@ -100,7 +101,9 @@
                             : "Your section name could not be saved. Please try again.");
                     }
                 }
-            } while ([...states.values()].some(state => state.dirty || state.saving));
+                pending = [...states.values()].some(state =>
+                    state.dirty || state.saving || state.timer);
+            } while (pending);
         },
     };
     window.addEventListener("beforeunload", event => {
