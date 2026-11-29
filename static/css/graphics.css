@@ -4,9 +4,7 @@
     margin: 2rem auto;
 }
 
-.graphic[data-placement="free"],
-.graphic[data-placement="top-center"],
-.graphic[data-placement="bottom-center"] {
+.graphic[data-placement="center"] {
     display: block;
     width: fit-content;
 }
@@ -20,25 +18,23 @@
 }
 
 /* Placed graphics keep 2rem clear of text, except on the side touching the container. */
-.graphic[data-placement$="left"],
-.graphic[data-placement="left-middle"] {
+.graphic[data-placement="left"] {
     float: left;
     max-width: calc(100% - 2rem);
     margin: 2rem 2rem 2rem 0;
 }
 
-.graphic[data-placement$="right"],
-.graphic[data-placement="right-middle"] {
+.graphic[data-placement="right"] {
     float: right;
     max-width: calc(100% - 2rem);
     margin: 2rem 0 2rem 2rem;
 }
 
-.section-content > .graphic:first-child:not([data-placement$="left"]):not([data-placement="left-middle"]):not([data-placement$="right"]):not([data-placement="right-middle"]) {
+.section-content > .graphic[data-placement="center"]:first-child {
     margin-top: 0;
 }
 
-.section-content > .graphic:last-child:not([data-placement$="left"]):not([data-placement="left-middle"]):not([data-placement$="right"]):not([data-placement="right-middle"]) {
+.section-content > .graphic[data-placement="center"]:last-child {
     margin-bottom: 0;
 }
 

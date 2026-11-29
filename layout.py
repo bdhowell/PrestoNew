@@ -8,7 +8,7 @@ import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -335,9 +335,13 @@ async def template_page(request: Request) -> Response:
     if poster.template in posters.TEMPLATES and poster.template not in display_templates:
         display_templates.append(poster.template)
     cancel_url = template_cancel_url(request)
-    from_dimensions = (
-        request.query_params.get("from") == "dimensions"
-        or urlsplit(cancel_url).path == "/layout/dimensions"
+    origin = request.query_params.get("from")
+    cancel = urlsplit(cancel_url)
+    cancel_from_editor = (
+        cancel.path == "/layout/dimensions" and parse_qs(cancel.query).get("from") == ["editor"]
+    )
+    from_dimensions = origin == "dimensions" or (
+        origin != "editor" and cancel.path == "/layout/dimensions" and not cancel_from_editor
     )
     await common.resume(request)
     return render_page(
@@ -924,7 +928,8 @@ async def update_dimensions(request: Request) -> JSONResponse:
         raise HTTPException(503, "Your poster dimensions could not be saved.") from None
     return JSONResponse({
         "ok": True, "preview": payload,
-        "redirect": "/layout/edit" if template is not None else "/layout/template?from=dimensions",
+        "redirect": "/layout/edit" if from_editor or template is not None
+        else "/layout/template?from=dimensions",
     })
 
 

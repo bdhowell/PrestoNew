@@ -106,7 +106,7 @@ class GraphicsSelectionTests(unittest.TestCase):
         self.assertIn('alt="&lt;chart&gt;.png"', result)
         self.assertIn('contenteditable="false" draggable="true"', result)
         self.assertIn('draggable="false"></span>', result)
-        self.assertIn('data-placement="top-left"', result)
+        self.assertIn('data-placement="left"', result)
         self.assertNotIn("evil.test", result)
         self.assertNotIn("onerror", result)
         self.assertEqual(graphics.clean_section(result), result)

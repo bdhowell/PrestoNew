@@ -679,9 +679,7 @@ def _split_graphic(value: str) -> tuple[str, etree._Element, float]:
     blocks = list(root)
     index = blocks.index(block)
     count = len(blocks) - (block is node)
-    placement = node.get("data-placement", "free")
-    anchor = 0.0 if placement.startswith("top") else 1.0 if placement.startswith("bottom") \
-        else (index / count if count else 0.0)
+    anchor = index / count if count else 0.0
     graphic = copy.deepcopy(node)
     graphic.tail = None
     node.drop_tree()

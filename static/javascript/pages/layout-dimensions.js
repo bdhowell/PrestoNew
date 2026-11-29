@@ -41,7 +41,7 @@
     }
 
     function updateNext() {
-        next.textContent = fromEditor && !selected
+        next.textContent = fromEditor
             ? "Return to poster layout" : "Continue to template selection";
         next.disabled = Boolean(active) || (!fromEditor && !selected && !current);
     }

@@ -23,10 +23,13 @@ GRAPHICS_SAFE_DPI = 150
 MATH_SECTIONS = frozenset({"abstract", "introduction", "conclusion", "future plans"})
 ASSESSED_SECTIONS = frozenset({"materials and methods", "results"})
 RATINGS = ("none", "weakly", "somewhat", "significantly", "highly", "definitively")
-PLACEMENTS = frozenset({
-    "free", "top-left", "top-center", "top-right", "left-middle", "right-middle",
-    "bottom-left", "bottom-center", "bottom-right",
-})
+PLACEMENTS = frozenset({"left", "center", "right"})
+LEGACY_PLACEMENTS = {
+    "free": "center",
+    "top-left": "left", "left-middle": "left", "bottom-left": "left",
+    "top-center": "center", "bottom-center": "center",
+    "top-right": "right", "right-middle": "right", "bottom-right": "right",
+}
 
 
 def complexity_threshold() -> float:
@@ -103,7 +106,7 @@ def replace_qr(section_html: str, sid: int) -> str:
     )
     return value + (
         f'<span class="graphic" contenteditable="false" draggable="true" data-sid="{sid}" '
-        f'data-type="qrcode" data-placement="free" data-width="240" style="width:240px">'
+        f'data-type="qrcode" data-placement="center" data-width="240" style="width:240px">'
         f'<img src="/layout/source?sid={sid}" alt="QR code" draggable="false"></span>'
     )
 
@@ -157,8 +160,10 @@ def clean_section(
         kind = ("qrcode" if source.kind == "qrcode" else source.type) if source is not None else node.get("data-type")
         if kind not in (*GRAPHIC_TYPES, "qrcode"):
             raise ValueError("A graphic has an invalid type.")
-        placement = node.get("data-placement", "free")
-        if placement not in PLACEMENTS:
+        placement = node.get("data-placement", "center")
+        if placement in LEGACY_PLACEMENTS:
+            placement = LEGACY_PLACEMENTS[placement]
+        elif placement not in PLACEMENTS:
             raise ValueError("A graphic has an invalid placement.")
         width = node.get("data-width", "240")
         height = node.get("data-height", "")

@@ -17,7 +17,7 @@ from tests.test_layout import DRAFT
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def graphic(placement="left-middle", width=100, src="/layout/source?sid=5"):
+def graphic(placement="left", width=100, src="/layout/source?sid=5"):
     return (
         f'<span class="graphic" contenteditable="false" draggable="true" data-sid="5" data-type="png" '
         f'data-placement="{placement}" data-width="{width}" style="width:{width}px">'
@@ -40,12 +40,16 @@ class GraphicMarkupTests(unittest.TestCase):
         self.assertEqual(magic._strip_graphics(revision), "<p>A</p><p>B</p><p>C</p>")
         self.assertEqual(magic._graphic_count(revision), 1)
 
-    def test_top_and_bottom_placements_stay_at_the_container_edges(self):
-        for placement, expected in (("top-center", 0.0), ("bottom-right", 1.0)):
-            _, node, anchor = magic._split_graphic(f"<p>A</p><p>B</p>{graphic(placement)}<p>C</p>")
+    def test_graphic_vertical_position_comes_from_its_text_location(self):
+        cases = (
+            (f"<p>A</p><p>B</p>{graphic('top-center')}<p>C</p>", 2 / 3, "center"),
+            (f"{graphic('bottom-right')}<p>A</p><p>B</p>", 0.0, "right"),
+        )
+        for value, expected, alignment in cases:
+            _, node, anchor = magic._split_graphic(value)
             self.assertEqual(anchor, expected)
             revision = magic._compose("<p>X</p><p>Y</p>", node, anchor, None)
-            self.assertEqual(revision.startswith('<span class="graphic"'), placement.startswith("top"))
+            self.assertIn(f'data-placement="{alignment}"', revision)
 
     def test_graphic_inside_a_paragraph_is_extracted_without_losing_text(self):
         text, _, anchor = magic._split_graphic(f"<p>Lead</p><p>{graphic()}Body</p>")
@@ -81,7 +85,7 @@ class GraphicFittingBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.print.start()
         self.addCleanup(self.print.stop)
 
-    async def load(self, prior, *, width=1000, height=800, placement="left-middle"):
+    async def load(self, prior, *, width=1000, height=800, placement="left"):
         await self.page.set_content(f"""<!DOCTYPE html>
             <style>
                 .section {{ box-sizing: border-box; width: {width}px; height: {height}px; padding: 20px;
