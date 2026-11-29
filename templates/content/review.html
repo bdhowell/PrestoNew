@@ -24,7 +24,7 @@
                 {% for which, label, content in sections %}
                 <section id="review-{{ loop.index }}" aria-labelledby="review-heading-{{ loop.index }}">
                     <h2 id="review-heading-{{ loop.index }}" contenteditable="plaintext-only"
-                        role="textbox" aria-label="Section name" title="Edit section name"
+                        title="Edit section name"
                         data-section-alias="{{ which }}">{{ label }}</h2>
                     <div class="content" contenteditable="true" role="textbox" aria-multiline="true"
                          data-category="{{ 'methods' if which == 'materials and methods' else which }}"
