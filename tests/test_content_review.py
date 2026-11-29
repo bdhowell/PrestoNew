@@ -541,6 +541,13 @@ class ReviewWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(routes.review_section("Shorten findings", {
             "results": "Findings", "conclusion": "Findings",
         }))
+        self.assertEqual(
+            routes.review_section("Shorten Study Results", {"introduction": "Study Results"}),
+            "introduction",
+        )
+        self.assertIsNone(routes.review_section(
+            "Shorten Study Results and Results", {"introduction": "Study Results"},
+        ))
 
     async def test_rewrite_sends_owner_scoped_snapshot_and_revision(self) -> None:
         bot = SimpleNamespace(

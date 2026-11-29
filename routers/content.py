@@ -582,13 +582,26 @@ async def review_page(request: Request) -> Response:
 
 
 def review_section(message: str, section_aliases: dict[str, str] | None = None) -> str | None:
-    aliases = list(({name: name for name, _ in REVIEW_SECTIONS} | REVIEW_ALIASES).items())
-    aliases.extend((alias, which) for which, alias in (section_aliases or {}).items() if alias)
-    matches = {
-        target for alias, target in aliases
-        if re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", message, re.IGNORECASE)
+    canonical = {name: name for name, _ in REVIEW_SECTIONS}
+    explicit_aliases = [
+        (alias, which) for which, alias in (section_aliases or {}).items() if alias
+    ]
+    matches = []
+    explicit_matches = []
+    for alias, target in explicit_aliases:
+        for match in re.finditer(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", message, re.IGNORECASE):
+            start, end = match.span()
+            explicit_matches.append((start, end))
+            matches.append((target, start, end, False))
+    for alias, target in (canonical | REVIEW_ALIASES).items():
+        for match in re.finditer(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", message, re.IGNORECASE):
+            matches.append((target, *match.span(), alias in canonical))
+    targets = {
+        target for target, start, end, is_canonical in matches
+        if not is_canonical or not any(alias_start <= start and end <= alias_end
+                                       for alias_start, alias_end in explicit_matches)
     }
-    return next(iter(matches)) if len(matches) == 1 else None
+    return next(iter(targets)) if len(targets) == 1 else None
 
 
 async def rewrite_section(which: str, original: str, feedback: str) -> str:
