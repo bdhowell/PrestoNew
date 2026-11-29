@@ -832,6 +832,24 @@ class LayoutRouteTests(unittest.TestCase):
             "/layout/dimensions", json={"dimensions": "36 in x 48 in", "from_editor": "true"},
         ).status_code, 422)
 
+    def test_editor_dimension_updates_preserve_compatible_template(self) -> None:
+        self.store.get.return_value = replace(DRAFT, template="central")
+        response = self.client.post(
+            "/layout/dimensions", json={"dimensions": "36 in x 48 in", "from_editor": True},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.store.set_dimensions.assert_awaited_once_with(
+            7, 11, 121.92, 91.44, "in", "central",
+        )
+
+    def test_editor_dimension_updates_default_when_template_is_incompatible(self) -> None:
+        self.store.get.return_value = replace(DRAFT, template="arena")
+        response = self.client.post(
+            "/layout/dimensions", json={"dimensions": "48 in x 36 in", "from_editor": True},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.store.set_dimensions.assert_awaited_once_with(7, 11, 91.44, 121.92, "in")
+
     def test_dimension_updates_can_preserve_a_selected_template(self) -> None:
         response = self.client.post(
             "/layout/dimensions",

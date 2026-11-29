@@ -920,6 +920,13 @@ async def update_dimensions(request: Request) -> JSONResponse:
         payload = dimensions_payload(width, height, units)
         if errors:
             return JSONResponse({"ok": False, "errors": errors, "preview": payload}, status_code=422)
+        if template is None and from_editor:
+            orientation = poster_orientation(width, height)
+            if (
+                poster.template in posters.TEMPLATES
+                and orientation in posters.TEMPLATES[poster.template]
+            ):
+                template = poster.template
         await save_dimensions(uid_for(request), poster.pid, width, height, units, template)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
