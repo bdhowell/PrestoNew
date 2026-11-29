@@ -1232,6 +1232,7 @@ async def apply_fit_suggestion(request: Request, response: Response, pid: int) -
                 })
             if current != original and data.get("overwrite") is not True:
                 raise HTTPException(409, "The section changed since this suggestion was created.")
+            rendered_current = graphics.clean_section(current)
             await connection.execute(
                 "INSERT INTO fitting_applications (run_id, sizing_id, section, prior_text, applied_text) "
                 "VALUES (%s, %s, %s::section_which, %s, %s)",
@@ -1250,7 +1251,7 @@ async def apply_fit_suggestion(request: Request, response: Response, pid: int) -
         raise HTTPException(503, "Your auto-fit suggestion could not be applied.") from None
     response.headers.update(layout.PRIVATE)
     return {"ok": True, "command": {"does": "poster-revisions", "payload": {
-        "pid": pid, "revisions": {name: text}, "expected": {name: current},
+        "pid": pid, "revisions": {name: text}, "expected": {name: rendered_current},
     }}}
 
 
@@ -1326,7 +1327,7 @@ async def cancel_fit_run(request: Request, response: Response, pid: int) -> dict
                 for _, name, prior, _ in applications:
                     if name in conflicts and not decisions[name]["overwrite"]:
                         continue
-                    expected.setdefault(name, current[name])
+                    expected.setdefault(name, graphics.clean_section(current[name]))
                     revisions[name] = prior
                 for name, text in revisions.items():
                     await connection.execute(

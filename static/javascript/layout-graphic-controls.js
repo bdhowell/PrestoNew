@@ -16,10 +16,10 @@
     let draggedGraphic = null;
     const directions = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
     const placementControls = [
-        ["graphics-left", "left", "left"],
-        ["graphics-center", "center", "center"],
-        ["graphics-right", "right", "right"],
-    ].map(([id, mode, placement]) => [document.getElementById(id), mode, placement])
+        ["graphics-left", "left"],
+        ["graphics-center", "center"],
+        ["graphics-right", "right"],
+    ].map(([id, placement]) => [document.getElementById(id), placement])
         .filter(([button]) => button);
 
     function say(text) {
@@ -47,13 +47,9 @@
 
     function updatePlacementControls() {
         const placement = selected?.dataset.placement || "center";
-        const mode = placement === "left" || placement === "left-middle" || placement.endsWith("-left")
-            ? "left"
-            : placement === "right" || placement === "right-middle" || placement.endsWith("-right")
-                ? "right" : "center";
         for (const [button, controlMode] of placementControls) {
             button.disabled = !selected?.isConnected;
-            button.setAttribute("aria-pressed", String(Boolean(selected?.isConnected && mode === controlMode)));
+            button.setAttribute("aria-pressed", String(Boolean(selected?.isConnected && placement === controlMode)));
         }
     }
 
@@ -361,7 +357,7 @@
             deselect();
         }
     });
-    for (const [button, , placement] of placementControls) {
+    for (const [button, placement] of placementControls) {
         button.addEventListener("click", () => {
             if (!selected?.isConnected) {
                 deselect();

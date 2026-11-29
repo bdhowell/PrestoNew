@@ -194,22 +194,10 @@ After resizing a graphic, if the pixel density drops below GRAPHICS_SAFE_DPI:
   """
 ## Graphics Placement
 
-Graphics can snap to eight locations within a section:
-
-1. top-left,
-2. top-center,
-3. top-right,
-4. left-middle,
-5. right-middle,
-6. bottom-left,
-7. bottom-center,
-8. bottom-right
-
-If a graphic is not snapped to one of those eight points, then it is free-floating within the text.
-If a graphic is between two paragraphs and not snapped, then the graphic is implicitly centered vertically.
-
-Text wraps around free-floating graphics according to their placement and the surrounding text flow.
-Text wraps around snapped graphics according to their placement and the surrounding text flow.
+Graphics are aligned left, center, or right. Their vertical position follows
+their location in the section's text; text wraps around left- and right-aligned
+graphics. Dragging a graphic can change its text location and horizontal
+alignment, and the alignment controls set its horizontal alignment.
 
 Clicking a graphic toggles resize handles at the corners and centered along each edge.
 
@@ -385,11 +373,11 @@ a later overflowing trial is never left in its place or accepted as a fit.
 ### Text and graphics
 
 A section with exactly one graphic is fitted as one container (`.content` inside
-its fixed `.section`). The graphic's placement is never changed: `*-left` and
-`left-middle` float left, `*-right` and `right-middle` float right, `*-center`
-is centered, each with a 2rem margin except on the side touching the container.
+its fixed `.section`). The graphic's placement is never changed: left and right
+float on their respective sides and center is centered, each with a 2rem margin
+except on the side touching the container.
 Rewritten text is regenerated without the graphic, which is reinserted at the
-same proportional block position (first for `top-*`, last for `bottom-*`).
+same proportional block position.
 
 For each text variant, ordered as original text, cached sizings (longest first),
 then new summaries from a binary search over word targets, the graphic width is

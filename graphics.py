@@ -24,12 +24,6 @@ MATH_SECTIONS = frozenset({"abstract", "introduction", "conclusion", "future pla
 ASSESSED_SECTIONS = frozenset({"materials and methods", "results"})
 RATINGS = ("none", "weakly", "somewhat", "significantly", "highly", "definitively")
 PLACEMENTS = frozenset({"left", "center", "right"})
-LEGACY_PLACEMENTS = {
-    "free": "center",
-    "top-left": "left", "left-middle": "left", "bottom-left": "left",
-    "top-center": "center", "bottom-center": "center",
-    "top-right": "right", "right-middle": "right", "bottom-right": "right",
-}
 
 
 def complexity_threshold() -> float:
@@ -161,9 +155,7 @@ def clean_section(
         if kind not in (*GRAPHIC_TYPES, "qrcode"):
             raise ValueError("A graphic has an invalid type.")
         placement = node.get("data-placement", "center")
-        if placement in LEGACY_PLACEMENTS:
-            placement = LEGACY_PLACEMENTS[placement]
-        elif placement not in PLACEMENTS:
+        if placement not in PLACEMENTS:
             raise ValueError("A graphic has an invalid placement.")
         width = node.get("data-width", "240")
         height = node.get("data-height", "")

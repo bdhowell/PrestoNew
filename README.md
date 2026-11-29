@@ -77,10 +77,15 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-thumbnai
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/image-assessment.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-image-classification.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/auto-fit.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/graphic-placements.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-complexity.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-dpi.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-alias.sql
 ```
+
+Apply the graphic placements migration before deploying the updated editor. It
+converts legacy placements in sections and auto-fit history to left, center, or
+right; active auto-fit requests may need to be retried.
 
 ### Poster dimensions
 
@@ -243,16 +248,14 @@ single locally generated QR code; replacing it updates the stored source and
 section together.
 
 Click an inserted graphic to show its resize handles and Move control. Drag the
-graphic itself or its Move control near a section edge to select a snap
-placement, or into the text for free placement. Placements use document flow
-and floats, so bottom and middle snap
-positions follow the surrounding text rather than anchoring to the physical
-section boundary. Raster graphics warn when their effective resolution drops
+graphic itself or its Move control to position it in the text, and use the
+alignment controls to choose left, center, or right. Placement uses document
+flow and floats rather than anchoring to the physical section boundary.
+Raster graphics warn when their effective resolution drops
 below 150 DPI. Selected graphics can be cut or copied and pasted into another
 compatible section of the same poster. Charts currently use their stored PNGs,
-not reconstructed Chart.js data. Auto-fit and Wikkit section rewriting require
-manual adjustment for sections containing inserted graphics, so neither can
-silently discard them.
+not reconstructed Chart.js data. Auto-fit can arrange one graphic per section;
+sections with multiple graphics require manual adjustment.
 
 The current draft's stored PNG thumbnail appears in both List and Large
 thumbnails views. Opening the poster list refreshes it when the poster or its

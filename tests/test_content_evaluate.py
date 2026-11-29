@@ -243,13 +243,13 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "I am reviewing image 1 of 2.")
         self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 0)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
-                         "(40 seconds estimated remaining)")
+                         "(00:40 estimated remaining)")
         await self.page.clock.run_for(3000)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
-                         "(37 seconds estimated remaining)")
+                         "(00:37 estimated remaining)")
         await emit(result(1))
         await self.page.wait_for_function("document.querySelector('#evaluation-progress-meter').value === 1")
-        estimate = int((await self.page.locator("#evaluation-remaining").text_content()).split()[0][1:])
+        estimate = int((await self.page.locator("#evaluation-remaining").text_content()).split()[0][4:])
         self.assertIn(estimate, (3, 4))
         self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 1)
         self.assertEqual(await self.page.locator("#evaluation-preview img").get_attribute("src"), "/content/1/image")
@@ -270,14 +270,14 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
 
         await self.page.clock.run_for(1000)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
-                         f"({estimate - 1} seconds estimated remaining)")
+                         f"(00:{estimate - 1:02d} estimated remaining)")
         await emit({"type": "progress", "current": 2, "total": 2, "current_word": "two", "total_word": "two"})
         self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "I am reviewing image 2 of 2.")
         await self.page.clock.run_for(2000)
         await emit(result(2))
         await self.page.wait_for_function("document.querySelector('#evaluation-progress-meter').value === 2")
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
-                         "(0 seconds estimated remaining)")
+                         "(00:00 estimated remaining)")
         self.assertEqual(await self.page.locator("#evaluation-preview img").get_attribute("src"), "/content/2/image")
         self.assertEqual(await self.page.locator("#evaluation-preview img").count(), 1)
         self.assertIn("Details for 2.", await self.page.locator("#evaluation-details").inner_text())
@@ -286,6 +286,69 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await emit({"type": "complete"})
         await self.page.evaluate("window.finish()")
         await self.page.locator("#continue-review").wait_for(state="visible")
+
+    async def test_countdown_has_stable_meter_width_across_time_changes(self) -> None:
+        await self.page.set_content(EVALUATION_MARKUP)
+        await self.page.evaluate("""() => {
+            document.body.dataset.page = 'content-evaluate';
+            window.wikkit = {say: () => Promise.resolve()};
+            const encoder = new TextEncoder();
+            const stream = new ReadableStream({start(controller) {
+                window.emit = event => controller.enqueue(encoder.encode(JSON.stringify(event) + "\\n"));
+            }});
+            window.fetch = async () => new Response(stream);
+        }""")
+        for css in ("main.css", "router.css", "pages/content-evaluate.css"):
+            await self.page.add_style_tag(path=str(ROOT / "static/css" / css))
+        await self.page.clock.install()
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/common.js"))
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/pages/content-evaluate.js"))
+
+        async def start(total: int, expected: str) -> None:
+            await self.page.evaluate("total => emit({type: 'start', total, estimate_word: 'one'})", total)
+            await self.page.wait_for_function(
+                "expected => document.querySelector('#evaluation-remaining').textContent === expected",
+                arg=expected, timeout=3000,
+            )
+
+        async def bounds() -> list[float]:
+            return await self.page.locator("#evaluation-progress-meter").evaluate(
+                "meter => [meter.getBoundingClientRect().x, meter.getBoundingClientRect().width]"
+            )
+
+        for width, chat_open in ((1280, False), (375, False), (375, True)):
+            with self.subTest(width=width, chat_open=chat_open):
+                await self.page.set_viewport_size({"width": width, "height": 800})
+                await self.page.evaluate("""open => {
+                    document.body.style.setProperty('--chat-window-transition', '0ms');
+                    document.querySelector('#chatbot')?.remove();
+                    if (open) document.body.insertAdjacentHTML('beforeend', '<div id="chatbot"></div>');
+                }""", chat_open)
+                await start(300, "(100:00 estimated remaining)")
+                initial = await bounds()
+                self.assertGreater(initial[1], 0)
+                self.assertTrue(await self.page.locator("#evaluation-remaining").evaluate(
+                    "timer => timer.scrollWidth <= timer.clientWidth"
+                ))
+                await self.page.clock.run_for(1000)
+                self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
+                                 "(99:59 estimated remaining)")
+                self.assertEqual(await bounds(), initial)
+                await start(3, "(01:00 estimated remaining)")
+                self.assertEqual(await bounds(), initial)
+                await self.page.clock.run_for(1000)
+                self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
+                                 "(00:59 estimated remaining)")
+                self.assertEqual(await bounds(), initial)
+                await start(1, "(00:20 estimated remaining)")
+                await self.page.clock.run_for(11000)
+                self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
+                                 "(00:09 estimated remaining)")
+                self.assertEqual(await bounds(), initial)
+                await self.page.clock.run_for(11000)
+                self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
+                                 "(00:00 estimated remaining)")
+                self.assertEqual(await bounds(), initial)
 
     async def test_complexity_overrides_relevance_and_explains_verdict(self) -> None:
         section = {
