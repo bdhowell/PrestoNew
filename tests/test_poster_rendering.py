@@ -443,6 +443,50 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(qr["height"], content["height"], delta=0.1)
         self.assertAlmostEqual(qr["x"] + qr["width"] + 32, content["x"], delta=0.1)
 
+    async def test_additional_information_qr_aligns_with_neighboring_sections(self) -> None:
+        await self.editor("arena")
+        await self.page.evaluate("""() => {
+            for (const id of ['citations', 'acknowledgements', 'information']) {
+                document.querySelector(`#${id} > .header`).textContent = 'Section';
+                document.querySelector(`#${id} > .content`).innerHTML = '<p>Text</p>';
+            }
+            document.querySelector('#information > .content').insertAdjacentHTML(
+                'beforebegin', '<div class="additional-information-qr"><img alt="QR code"></div>');
+        }""")
+        for classes in ("blue", "blue colored-section-headers",
+                        "blue colored-poster-header colored-section-headers"):
+            with self.subTest(theme=classes):
+                await self.page.locator("body").evaluate(
+                    "(body, value) => { body.className = value; }", classes,
+                )
+                positions = await self.page.evaluate("""() =>
+                    ['citations', 'acknowledgements', 'information'].map(id => {
+                        const section = document.getElementById(id);
+                        return {
+                            section: section.getBoundingClientRect().top,
+                            heading: section.querySelector('.header').getBoundingClientRect().top,
+                            content: section.querySelector('.content').getBoundingClientRect().top,
+                        };
+                    })
+                """)
+                for position in positions[1:]:
+                    for part in ("section", "heading", "content"):
+                        self.assertAlmostEqual(position[part], positions[0][part], delta=0.5,
+                                               msg=f"{classes}: {positions}")
+                if classes == "blue colored-poster-header colored-section-headers":
+                    bounds = await self.page.locator("#information").evaluate("""section => {
+                        const heading = section.querySelector('.header').getBoundingClientRect();
+                        const qr = section.querySelector('.additional-information-qr img').getBoundingClientRect();
+                        const sectionBounds = section.getBoundingClientRect();
+                        const border = parseFloat(getComputedStyle(section).borderBottomWidth);
+                        const scale = sectionBounds.height / section.offsetHeight;
+                        return {
+                            qrCenter: (qr.top + qr.bottom) / 2,
+                            areaCenter: (heading.bottom + sectionBounds.bottom - border * scale) / 2,
+                        };
+                    }""")
+                    self.assertAlmostEqual(bounds["qrCenter"], bounds["areaCenter"], delta=0.2)
+
     async def test_preview_sections_have_white_backgrounds_across_themes(self) -> None:
         for theme in posters.THEME_COLORS:
             with self.subTest(theme=theme):

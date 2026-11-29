@@ -686,8 +686,13 @@ input[name="height"] {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+    row-gap: 1rem;
     min-width: 0;
     min-height: 0;
+}
+
+.colored-section-headers:not(.colored-poster-header) #information:has(> .additional-information-qr) {
+    row-gap: 0;
 }
 
 #information:has(> .additional-information-qr) > .header {
@@ -703,6 +708,10 @@ input[name="height"] {
     min-width: 0;
     min-height: 0;
     margin-right: 2rem;
+}
+
+.colored-poster-header.colored-section-headers #information > .additional-information-qr {
+    transform: translateY(-0.5rem);
 }
 
 #information:has(> .additional-information-qr) > .content {

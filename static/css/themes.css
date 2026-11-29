@@ -164,6 +164,10 @@
     overflow: hidden;
 }
 
+.colored-poster-header.colored-section-headers .layout .section > .additional-information-qr + .content {
+    padding: 0.7rem 4rem 3rem 0;
+}
+
 .colored-poster-header.colored-section-headers .layout .section > .content {
     padding: 0.7rem 4rem 3rem 4rem;
 }
