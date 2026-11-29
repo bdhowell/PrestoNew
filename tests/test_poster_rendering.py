@@ -410,6 +410,39 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
             last["y"] + last["height"], poster["y"] + poster["height"] - 96, delta=1,
         )
 
+    async def test_additional_information_qr_matches_field_height_and_gap(self) -> None:
+        await self.page.set_content("""
+            <section id="information" class="section" style="height: 400px; width: 700px">
+                <div class="header">Additional Information</div>
+                <div class="additional-information-qr"><img alt="QR code"></div>
+                <div class="content"><p>Contact details</p></div>
+            </section>
+        """)
+        for stylesheet in ("layout.css", "graphics.css"):
+            await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
+        qr = await self.page.locator(".additional-information-qr").bounding_box()
+        content = await self.page.locator("#information > .content").bounding_box()
+        self.assertAlmostEqual(qr["height"], content["height"], delta=0.1)
+        self.assertAlmostEqual(qr["x"] + qr["width"] + 32, content["x"], delta=0.1)
+
+        await self.page.set_content("""
+            <article class="poster-document">
+                <div class="poster-sections">
+                    <section style="height: 400px; width: 700px">
+                        <h2>Additional Information</h2>
+                        <div class="additional-information-qr"><img alt="QR code"></div>
+                        <div class="section-content"><p>Contact details</p></div>
+                    </section>
+                </div>
+            </article>
+        """)
+        for stylesheet in ("pages/poster-document.css", "graphics.css"):
+            await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
+        qr = await self.page.locator(".additional-information-qr").bounding_box()
+        content = await self.page.locator(".section-content").bounding_box()
+        self.assertAlmostEqual(qr["height"], content["height"], delta=0.1)
+        self.assertAlmostEqual(qr["x"] + qr["width"] + 32, content["x"], delta=0.1)
+
     async def test_preview_sections_have_white_backgrounds_across_themes(self) -> None:
         for theme in posters.THEME_COLORS:
             with self.subTest(theme=theme):

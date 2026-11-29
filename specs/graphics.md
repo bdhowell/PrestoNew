@@ -2,6 +2,12 @@ We're creating logic for inserting and managing graphics within different sectio
 
 A section is active when the user has clicked into the contentEditable portion of the poster.
 
+On `/content/review`, the final section is named "(Additional Information QR code)" and its
+name cannot be changed. Non-empty text in that section is encoded locally
+and displayed at the left of the "Additional Information" section, sized to that field's
+content height with a 2rem gap before its text. The input section is not rendered as a
+separate poster section.
+
 When #image is clicked:
     If no section is active:
         Wikkit asks the user to select a section into which to insert the graphic.

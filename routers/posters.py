@@ -305,8 +305,15 @@ async def preview(request: Request, pid: int) -> Response:
         )
     sections, authors = await posters.store().content(_uid(request), pid)
     aliases = await posters.store().section_aliases(_uid(request), pid)
+    future_plans = next((text for which, text in sections if which == "future plans"), "")
+    try:
+        additional_information_qr = graphics.additional_information_qr(future_plans)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
     rendered_sections = []
     for which, text in sections:
+        if which == "future plans":
+            continue
         cleaned = graphics.clean_section(text)
         alias = aliases.get(which)
         if alias:
@@ -323,6 +330,7 @@ async def preview(request: Request, pid: int) -> Response:
         {
             "poster": poster, "sections": rendered_sections, "authors": authors,
             "section_aliases": aliases,
+            "additional_information_qr": Markup(additional_information_qr),
             "width": width * 96, "height": height * 96,
             "theme": posters.theme_classes(poster.theme, poster.theme_settings),
             "fonts": poster.fonts if poster.fonts in posters.installed_fonts() else "",

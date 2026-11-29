@@ -531,16 +531,24 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
 REVIEW_SECTIONS = (
     ("title", "Title"), ("abstract", "Abstract"), ("introduction", "Introduction"),
     ("materials and methods", "Materials and Methods"), ("results", "Results"),
-    ("conclusion", "Conclusion"), ("future plans", "Future Plans"),
-    ("literature cited", "Literature Cited"), ("additional information", "Additional Information"),
-    ("acknowledgements", "Acknowledgements"),
+    ("conclusion", "Conclusion"), ("literature cited", "Literature Cited"),
+    ("acknowledgements", "Acknowledgements"), ("additional information", "Additional Information"),
+    ("future plans", "(Additional Information QR code)"),
 )
+REVIEW_SECTION_LABELS = dict(REVIEW_SECTIONS)
 REVIEW_ALIASES = {
     "methods": "materials and methods", "conclusions": "conclusion",
     "citations": "literature cited", "references": "literature cited",
     "information": "additional information", "plans": "future plans",
+    "additional information qr code": "future plans",
     "acknowledgments": "acknowledgements",
 }
+
+
+def review_section_label(which: str, aliases: dict[str, str] | None = None) -> str:
+    if which == "future plans":
+        return "(Additional Information QR code)"
+    return (aliases or {}).get(which) or REVIEW_SECTION_LABELS.get(which, which)
 
 
 @router.get("/review")
@@ -573,8 +581,12 @@ async def review_page(request: Request) -> Response:
         graphics=graphics,
         graphics_data=[asdict(graphic) for graphic in graphics],
         sections=[
-            (which, aliases.get(which) or label, Markup(poster_graphics.clean_section(values.get(which, ""))))
-            for which, label in REVIEW_SECTIONS
+            (
+                which,
+                review_section_label(which, aliases),
+                Markup(poster_graphics.clean_section(values.get(which, ""))),
+            )
+            for which, _label in REVIEW_SECTIONS
         ],
     )
     response.headers["Cache-Control"] = "private, no-store"
@@ -584,7 +596,8 @@ async def review_page(request: Request) -> Response:
 def review_section(message: str, section_aliases: dict[str, str] | None = None) -> str | None:
     canonical = {name: name for name, _ in REVIEW_SECTIONS}
     explicit_aliases = [
-        (alias, which) for which, alias in (section_aliases or {}).items() if alias
+        (alias, which) for which, alias in (section_aliases or {}).items()
+        if alias and which != "future plans"
     ]
     matches = []
     explicit_matches = []
@@ -653,8 +666,9 @@ async def review_workflow(bot: Chatbot) -> None:
                 })
                 continue
             original = elucidation.clean_html(expected or "")
+            section_label = review_section_label(which, aliases)
             await bot.send({
-                "say": f"<p>I&rsquo;ll revise the {escape(aliases.get(which) or which)} section.</p>",
+                "say": f"<p>I&rsquo;ll revise the {escape(section_label)} section.</p>",
                 "command": {"does": "review-start", "payload": {"pid": pid}},
             })
             revised = await rewrite_section(which, original, feedback)

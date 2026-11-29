@@ -18,7 +18,7 @@
         information: "Additional Information",
         methods: "Materials and Methods",
         results: "Results",
-        plans: "Future Plans",
+        plans: "(Additional Information QR code)",
         citations: "Literature Cited",
         title: "Title",
     };

@@ -125,6 +125,12 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
     sections, authors = await posters.store().content(uid, pid)
     aliases = await posters.store().section_aliases(uid, pid)
     values = {which: graphics.clean_section(value) for which, value in sections}
+    try:
+        additional_information_qr = graphics.additional_information_qr(
+            values.get("future plans", ""),
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
     values["authors"] = ", ".join(
         '<span class="poster-author">'
         + html.escape(name).replace(" ", "&nbsp;")
@@ -194,17 +200,23 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
                             "{{user.username}}", identity.display_name(request),
                         )
                     ))
-                heading = etree.SubElement(section, "div", attrib={
-                    "class": "header", "contenteditable": "plaintext-only",
-                    "role": "textbox", "aria-label": "Section name",
-                    "title": "Edit section name",
-                    "data-section-alias": which,
-                })
-                heading.text = aliases.get(which) or {
-                    "methods": "Materials and Methods",
-                    "citations": "Literature Cited",
-                    "information": "Additional Information",
-                }.get(item, item.title())
+                if which == "future plans":
+                    heading = etree.SubElement(section, "div", attrib={"class": "header"})
+                    heading.text = "(Additional Information QR code)"
+                else:
+                    heading = etree.SubElement(section, "div", attrib={
+                        "class": "header", "contenteditable": "plaintext-only",
+                        "role": "textbox", "aria-label": "Section name",
+                        "title": "Edit section name",
+                        "data-section-alias": which,
+                    })
+                    heading.text = aliases.get(which) or {
+                        "methods": "Materials and Methods",
+                        "citations": "Literature Cited",
+                        "information": "Additional Information",
+                    }.get(item, item.title())
+                if which == "additional information" and additional_information_qr:
+                    append_html(section, additional_information_qr)
                 body = etree.SubElement(
                     section, "div", attrib={
                         "class": "content",
@@ -496,6 +508,8 @@ async def update_content(request: Request) -> JSONResponse:
             if graphics.graphic_ids(value) else None
         )
         cleaned = graphics.clean_section(value, sources=sources, section=which)
+        if which == "future plans":
+            graphics.additional_information_qr(cleaned)
         if "expected" in data:
             saved = await posters.store().save_section_if_unchanged(
                 uid_for(request), poster.pid, which, cleaned, expected,
@@ -521,6 +535,8 @@ async def update_section_alias(request: Request) -> JSONResponse:
     which, alias, pid = data.get("section"), data.get("alias"), data.get("pid")
     if not isinstance(which, str) or which not in SECTION_WHICH:
         raise HTTPException(422, "Choose a valid poster section.")
+    if which == "future plans":
+        raise HTTPException(422, "This section name cannot be changed.")
     if not isinstance(alias, str) or not alias.strip() or len(alias.strip()) > 200:
         raise HTTPException(422, "Section names must contain 1 to 200 characters.")
     if pid is not None and (type(pid) is not int or pid <= 0):

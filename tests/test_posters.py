@@ -242,6 +242,19 @@ class PosterRouteTests(unittest.TestCase):
         self.assertNotIn("<h2>Results</h2>", response.text)
         self.assertIn("<p>Evidence</p>", response.text)
 
+    def test_preview_places_qr_beside_additional_information(self) -> None:
+        self.store.content.return_value = ([
+            ("title", "Research"),
+            ("future plans", "https://example.test"),
+            ("additional information", "<p>Contact</p>"),
+        ], [])
+        response = self.client.get("/posters/11/preview")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('class="additional-information-qr" contenteditable="false"', response.text)
+        self.assertIn('alt="QR code for additional information"', response.text)
+        self.assertIn("<p>Contact</p>", response.text)
+        self.assertNotIn("(Additional Information QR code)", response.text)
+
     def test_new_draft_without_dimensions_has_explicit_preview_placeholder(self) -> None:
         self.store.get.return_value = replace(DRAFT, width=None, height=None, description=None)
         response = self.client.get("/posters/11/preview")

@@ -17,6 +17,14 @@
     margin: 0;
 }
 
+.additional-information-qr img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    margin: 0;
+}
+
 /* Placed graphics keep 2rem clear of text, except on the side touching the container. */
 .graphic[data-placement="left"] {
     float: left;

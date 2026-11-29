@@ -272,6 +272,7 @@
         state.dirty = false;
         state.failed = false;
         state.saving = (async () => {
+            let validationMessage = null;
             try {
                 const data = {pid, section: element.dataset.section, content: value};
                 if (state.expected !== undefined) data.expected = state.expected;
@@ -282,6 +283,10 @@
                 });
                 const result = await response.json();
                 if (!response.ok || result.ok !== true) {
+                    if (response.status === 422 && element.dataset.section === "future plans"
+                        && typeof result.detail === "string") {
+                        validationMessage = result.detail;
+                    }
                     throw new Error(result.detail || "The section could not be saved.");
                 }
                 state.expected = undefined;
@@ -290,7 +295,13 @@
                 console.error("Could not save poster section", element.dataset.section, error);
                 state.dirty = true;
                 state.failed = true;
-                announceSaveFailure();
+                if (validationMessage) {
+                    const message = document.createElement("p");
+                    message.textContent = validationMessage;
+                    window.wikkit.say(message.outerHTML);
+                } else {
+                    announceSaveFailure();
+                }
                 return false;
             }
         })();
