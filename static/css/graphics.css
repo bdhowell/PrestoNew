@@ -4,6 +4,13 @@
     margin: 2rem auto;
 }
 
+.graphic[data-placement="free"],
+.graphic[data-placement="top-center"],
+.graphic[data-placement="bottom-center"] {
+    display: block;
+    width: fit-content;
+}
+
 .graphic > img {
     display: block;
     width: 100%;
