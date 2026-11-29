@@ -230,6 +230,8 @@ class ContentRouteTests(unittest.TestCase):
         self.assertIn('/static/graphics/wikkitbooks.png', response.text)
         self.assertIn('alt="Wikkit reading from books"', response.text)
         self.assertIn("/static/javascript/pages/content-extract.js", response.text)
+        self.assertIn("/static/css/pages/content-extract.css", response.text)
+        self.assertIn('id="retry-extraction" type="button" hidden disabled', response.text)
         self.assertIn('"sid": 1', response.text)
         self.assertNotIn('"sid": 2', response.text)
         self.assertNotIn('"sid": 3', response.text)
