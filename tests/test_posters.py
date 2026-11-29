@@ -29,6 +29,7 @@ class PosterRouteTests(unittest.TestCase):
         self.uid = 7
         self.session = {}
         self.store = AsyncMock()
+        self.store.section_aliases.return_value = {}
         self.store.list.return_value = [DRAFT, replace(DRAFT, pid=12, purchased=True)]
         self.store.get.return_value = DRAFT
         self.store.unpurchased.return_value = None
@@ -232,6 +233,14 @@ class PosterRouteTests(unittest.TestCase):
             response.text,
         )
         self.assertIn('href="/static/css/fonts.css"', response.text)
+
+    def test_preview_uses_alias_in_place_of_embedded_heading(self) -> None:
+        self.store.content.return_value = ([("results", "<h2>Results</h2><p>Evidence</p>")], [])
+        self.store.section_aliases.return_value = {"results": "<Findings>"}
+        response = self.client.get("/posters/11/preview")
+        self.assertIn("<h2>&lt;Findings&gt;</h2>", response.text)
+        self.assertNotIn("<h2>Results</h2>", response.text)
+        self.assertIn("<p>Evidence</p>", response.text)
 
     def test_new_draft_without_dimensions_has_explicit_preview_placeholder(self) -> None:
         self.store.get.return_value = replace(DRAFT, width=None, height=None, description=None)
@@ -730,6 +739,19 @@ class PosterDatabaseTests(unittest.TestCase):
         self.assertFalse(asyncio.run(self.store.save_section(7, pid, "results", "Purchased")))
         sections, _ = asyncio.run(self.store.content(7, pid))
         self.assertIn(("results", "<p>Quasar evidence</p>"), sections)
+
+    def test_section_alias_persists_without_changing_content(self) -> None:
+        pid = self.create("Research")
+        self.assertTrue(asyncio.run(self.store.save_section_alias(7, pid, "results", "Findings")))
+        self.assertEqual(asyncio.run(self.store.section_aliases(7, pid)), {"results": "Findings"})
+        self.assertEqual(asyncio.run(self.store.section_aliases(8, pid)), {})
+        self.assertTrue(asyncio.run(self.store.save_section(7, pid, "results", "<p>Evidence</p>")))
+        self.assertTrue(asyncio.run(self.store.save_section_alias(7, pid, "results", "Outcomes")))
+        self.assertIn(("results", "<p>Evidence</p>"), asyncio.run(self.store.content(7, pid))[0])
+        self.assertFalse(asyncio.run(self.store.save_section_alias(8, pid, "results", "Private")))
+        self.purchase(pid)
+        self.assertFalse(asyncio.run(self.store.save_section_alias(7, pid, "results", "Purchased")))
+        self.assertEqual(asyncio.run(self.store.section_aliases(7, pid)), {"results": "Outcomes"})
 
     def test_revision_save_checks_original_and_owner_atomically(self) -> None:
         pid = self.create("Research")

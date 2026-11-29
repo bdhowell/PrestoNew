@@ -346,6 +346,7 @@
         cancel.disabled = apply.disabled = true;
         status.textContent = "Saving dimensions and template...";
         try {
+            if (window.sectionAliases) await window.sectionAliases.flush();
             const response = await fetch("/layout/dimensions", {
                 method: "POST",
                 credentials: "same-origin",

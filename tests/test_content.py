@@ -41,6 +41,7 @@ class ContentRouteTests(unittest.TestCase):
         self.uid = 7
         self.session = {"poster_id": 11}
         self.posters = AsyncMock(spec=posters.PosterStore)
+        self.posters.section_aliases.return_value = {}
         self.posters.get.return_value = DRAFT
         self.sources = AsyncMock()
         self.sources.list_sources.return_value = []

@@ -1,7 +1,14 @@
 .graphic {
-    display: block;
+    display: inline-block;
     max-width: calc(100% - 4rem);
     margin: 2rem auto;
+}
+
+.graphic[data-placement="free"],
+.graphic[data-placement="top-center"],
+.graphic[data-placement="bottom-center"] {
+    display: block;
+    width: fit-content;
 }
 
 .graphic > img {

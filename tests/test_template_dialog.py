@@ -564,6 +564,23 @@ class TemplateDialogTests(unittest.TestCase):
             self.assertEqual(self.page.locator(".template-dialog-actions").bounding_box(), actions)
             self.assertEqual(form.evaluate("el => el.scrollTop"), 0)
 
+    def test_template_change_waits_for_section_names(self) -> None:
+        self.choose_category("portrait")
+        self.page.locator(".template-size-option").first.click()
+        self.page.evaluate("""() => {
+            window.sectionAliases = {flush: async () => {
+                throw new Error("Section name is required.");
+            }};
+            window.dimensionRequests = 0;
+            window.fetch = async () => { window.dimensionRequests++; };
+        }""")
+        self.page.locator("#template-apply").click()
+        self.page.wait_for_function(
+            "document.querySelector('#template-status').textContent.includes('Section name is required.')",
+        )
+        self.assertEqual(self.page.evaluate("window.dimensionRequests"), 0)
+        self.assertTrue(self.page.locator("#template-apply").is_enabled())
+
     def test_iso_dimensions_payload_scale_and_error_retry(self) -> None:
         self.choose_category("portrait")
         self.page.locator("#template-units-select").select_option("cm")

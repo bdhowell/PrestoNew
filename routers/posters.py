@@ -7,6 +7,8 @@ from typing import Literal
 import psycopg
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from lxml import etree
+from lxml import html as dom
 from playwright.async_api import Error as PlaywrightError
 
 import content
@@ -302,12 +304,25 @@ async def preview(request: Request, pid: int) -> Response:
             headers={"Cache-Control": "private, no-store"},
         )
     sections, authors = await posters.store().content(_uid(request), pid)
-    sections = [(which, Markup(graphics.clean_section(text))) for which, text in sections]
+    aliases = await posters.store().section_aliases(_uid(request), pid)
+    rendered_sections = []
+    for which, text in sections:
+        cleaned = graphics.clean_section(text)
+        alias = aliases.get(which)
+        if alias:
+            body = dom.fragment_fromstring(cleaned, create_parent="div")
+            if len(body) and body[0].tag in ("h2", "h3"):
+                body[0].drop_tree()
+            cleaned = html.escape(body.text or "") + "".join(
+                etree.tostring(child, encoding="unicode", method="html") for child in body
+            )
+        rendered_sections.append((which, Markup(cleaned)))
     width, height = poster.inches
     return templates.TemplateResponse(
         request, "posters/document.html",
         {
-            "poster": poster, "sections": sections, "authors": authors,
+            "poster": poster, "sections": rendered_sections, "authors": authors,
+            "section_aliases": aliases,
             "width": width * 96, "height": height * 96,
             "theme": posters.theme_classes(poster.theme, poster.theme_settings),
             "fonts": poster.fonts if poster.fonts in posters.installed_fonts() else "",

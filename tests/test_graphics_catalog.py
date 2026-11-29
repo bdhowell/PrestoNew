@@ -104,6 +104,8 @@ class GraphicsSelectionTests(unittest.TestCase):
         result = graphics.clean_section(value, sources=[source], section="results")
         self.assertIn('src="/layout/source?sid=21"', result)
         self.assertIn('alt="&lt;chart&gt;.png"', result)
+        self.assertIn('contenteditable="false" draggable="true"', result)
+        self.assertIn('draggable="false"></span>', result)
         self.assertIn('data-placement="top-left"', result)
         self.assertNotIn("evil.test", result)
         self.assertNotIn("onerror", result)
@@ -163,6 +165,7 @@ class GraphicsSelectionTests(unittest.TestCase):
         self.assertIn("<p>More details</p>", result)
         self.assertNotIn('data-sid="8"', result)
         self.assertEqual(graphics.graphic_ids(result), {9})
+        self.assertIn('contenteditable="false" draggable="true"', result)
         self.assertEqual(graphics.clean_section(result), result)
 
 

@@ -513,6 +513,34 @@ class PosterStore:
             authors = await cursor.fetchall()
         return sections, authors
 
+    async def section_aliases(self, uid: int, pid: int) -> dict[str, str]:
+        connection = await self._connect()
+        async with connection:
+            cursor = await connection.execute(
+                "SELECT s.which::text, s.alias FROM section s JOIN poster p USING (pid) "
+                "WHERE p.uid = %s AND p.pid = %s AND s.alias IS NOT NULL", (uid, pid),
+            )
+            return dict(await cursor.fetchall())
+
+    async def save_section_alias(self, uid: int, pid: int, which: str, alias: str) -> bool:
+        connection = await self._connect()
+        async with connection:
+            cursor = await connection.execute(
+                "INSERT INTO section (pid, which, alias, content, updated) "
+                "SELECT p.pid, %s::section_which, %s, '', now() FROM poster p "
+                "WHERE p.uid = %s AND p.pid = %s "
+                "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
+                "ON CONFLICT (pid, which) DO UPDATE SET alias = excluded.alias RETURNING xid",
+                (which, alias, uid, pid),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            await connection.execute(
+                "UPDATE poster SET updated = now() WHERE uid = %s AND pid = %s", (uid, pid),
+            )
+        self.invalidate(uid, pid)
+        return True
+
     async def save_section(self, uid: int, pid: int, which: str, value: str) -> bool:
         self.invalidate(uid, pid)
         connection = await self._connect()

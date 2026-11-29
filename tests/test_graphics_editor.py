@@ -78,6 +78,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.evaluate("requests"), [])
 
     async def test_picker_preview_cancel_and_insert_at_caret(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
         await self.select_section("results")
         await self.page.locator("#image").click()
         self.assertTrue(await self.page.locator("#graphics-dialog").evaluate("element => element.open"))
@@ -96,8 +97,82 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         graphic = self.page.locator('[data-section="results"] .graphic')
         self.assertEqual(await graphic.count(), 1, await self.page.locator("#graphics-status").text_content())
         self.assertEqual(await graphic.get_attribute("data-sid"), "22")
+        self.assertEqual(await graphic.get_attribute("contenteditable"), "false")
+        self.assertEqual(await graphic.get_attribute("draggable"), "true")
+        self.assertEqual(await graphic.evaluate("element => getComputedStyle(element).display"), "block")
+        self.assertEqual(await graphic.locator("img").get_attribute("draggable"), "false")
         self.assertEqual(await graphic.locator("img").get_attribute("src"), "/layout/source?sid=22")
         self.assertTrue((await self.page.locator('[data-section="results"]').inner_html()).startswith("Hello"))
+
+    async def test_center_placements_remain_centered(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .content { width: 600px; }
+        """)
+        editor = self.page.locator('[data-section="results"]')
+        graphic = await editor.evaluate_handle("""editor => {
+            const graphic = document.createElement('span');
+            graphic.className = 'graphic';
+            graphic.style.width = '100px';
+            graphic.style.height = '40px';
+            editor.append(graphic);
+            return graphic;
+        }""")
+        for placement in ("free", "top-center", "bottom-center"):
+            with self.subTest(placement=placement):
+                await graphic.evaluate(
+                    "(element, placement) => element.dataset.placement = placement", placement,
+                )
+                bounds = await graphic.evaluate("""element => ({
+                    display: getComputedStyle(element).display,
+                    graphic: element.getBoundingClientRect().toJSON(),
+                    editor: element.parentElement.getBoundingClientRect().toJSON(),
+                })""")
+                self.assertEqual(bounds["display"], "block")
+                self.assertAlmostEqual(
+                    bounds["graphic"]["left"] + bounds["graphic"]["width"] / 2,
+                    bounds["editor"]["left"] + bounds["editor"]["width"] / 2,
+                )
+    async def test_native_drag_moves_graphic_and_rejects_restricted_section(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .content { width: 600px; height: 200px; border: 1px solid; }
+        """)
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        await graphic.locator("img").evaluate("""img => {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 40;
+            img.src = canvas.toDataURL();
+        }""")
+        await graphic.locator("img").evaluate("img => img.decode()")
+        await self.page.evaluate("""() => {
+            window.editedSections = [];
+            document.querySelectorAll('.content').forEach(editor =>
+                editor.addEventListener('input', () => editedSections.push(editor.dataset.section)));
+        }""")
+        intro = self.page.locator('[data-section="introduction"]')
+        await graphic.drag_to(intro, target_position={"x": 400, "y": 30})
+        self.assertEqual(await graphic.count(), 1)
+        self.assertEqual(await intro.locator(".graphic").count(), 0)
+        self.assertIn("cannot be placed", await self.page.evaluate("messages.at(-1)"))
+        methods = self.page.locator('[data-section="materials and methods"]')
+        await methods.evaluate("""editor => {
+            editor.insertAdjacentHTML('beforeend', '<span class="graphic" data-sid="23"></span>');
+        }""")
+        await graphic.drag_to(methods, target_position={"x": 500, "y": 20})
+        self.assertEqual(await graphic.count(), 1)
+        self.assertIn("must first cut or otherwise delete", await self.page.evaluate("messages.at(-1)"))
+        await methods.locator(".graphic").evaluate("element => element.remove()")
+        await graphic.drag_to(methods, target_position={"x": 500, "y": 20})
+        moved = methods.locator(".graphic")
+        self.assertEqual(await moved.count(), 1)
+        self.assertEqual(await moved.get_attribute("data-placement"), "top-right")
+        self.assertEqual(await self.page.locator('[data-section="results"] .graphic').count(), 0)
+        self.assertEqual(await self.page.evaluate("editedSections"), ["results", "materials and methods"])
 
     async def test_second_graphic_requires_deleting_the_existing_one(self) -> None:
         await self.page.locator('[data-section="results"]').evaluate("""editor => {
@@ -321,6 +396,8 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         graphic = self.page.locator('[data-section="materials and methods"] .graphic')
         self.assertEqual(await graphic.count(), 1)
         self.assertEqual(await graphic.get_attribute("data-sid"), "22")
+        self.assertEqual(await graphic.get_attribute("draggable"), "true")
+        self.assertEqual(await graphic.get_attribute("contenteditable"), "false")
         await self.page.evaluate("""html => {
             const data = new DataTransfer();
             data.setData('text/html', html);

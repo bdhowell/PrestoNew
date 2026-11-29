@@ -47,6 +47,7 @@
         const image = document.createElement("img");
         image.src = `/layout/source?sid=${encodeURIComponent(graphic.sid)}`;
         image.alt = graphic.filename;
+        image.draggable = false;
         return image;
     }
 
@@ -196,6 +197,7 @@
         const graphic = document.createElement("span");
         graphic.className = "graphic";
         graphic.contentEditable = "false";
+        graphic.draggable = true;
         graphic.dataset.sid = String(selected.sid);
         graphic.dataset.type = selected.type;
         graphic.dataset.placement = "free";

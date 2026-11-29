@@ -113,6 +113,7 @@
     }
 
     async function flush() {
+        if (window.sectionAliases) await window.sectionAliases.flush();
         for (const [element, state] of states) {
             clearTimeout(state.timer);
             state.ready = true;

@@ -319,6 +319,17 @@
     }
 
     async function saveAll() {
+        if (window.sectionAliases) {
+            try {
+                await window.sectionAliases.flush();
+            } catch (error) {
+                console.error("Could not save section names", error);
+                const message = document.createElement("span");
+                message.textContent = error.message;
+                window.wikkit.say(`<p>${message.innerHTML}</p>`);
+                return false;
+            }
+        }
         for (const state of states.values()) {
             clearTimeout(state.timer);
             state.timer = null;
@@ -440,7 +451,9 @@
                     return;
                 }
                 proposal = {element, payload};
-                document.getElementById("revision-section").textContent = `Section: ${payload.section}`;
+                const heading = element.closest("section")?.querySelector("[data-section-alias]");
+                document.getElementById("revision-section").textContent =
+                    `Section: ${heading?.textContent.trim() || payload.section}`;
                 document.getElementById("revision-original").innerHTML = payload.original;
                 document.getElementById("revision-proposed").innerHTML = payload.content;
                 revisionStatus.textContent = "";

@@ -27,6 +27,7 @@ class LayoutRouteTests(unittest.TestCase):
         self.uid = 7
         self.session = {"poster_id": 11}
         self.store = AsyncMock()
+        self.store.section_aliases.return_value = {}
         self.store.get.return_value = DRAFT
         self.store.content.return_value = (
             [("title", "Research"), ("materials and methods", "<h2>Methods</h2><p>Experiment</p>"),
@@ -138,6 +139,35 @@ class LayoutRouteTests(unittest.TestCase):
             document.xpath('//*[@id="information"]//div[@class="header"]/text()'),
             ["Additional Information"],
         )
+
+    def test_section_aliases_render_as_editable_text(self) -> None:
+        self.store.section_aliases.return_value = {"materials and methods": "<Study & Design>"}
+        document = html.fromstring(self.client.get("/layout/edit").text)
+        heading = document.get_element_by_id("methods").find('.//div[@class="header"]')
+        self.assertEqual(heading.text, "<Study & Design>")
+        self.assertEqual(heading.get("data-section-alias"), "materials and methods")
+        self.assertEqual(heading.get("contenteditable"), "plaintext-only")
+
+    def test_section_alias_save_validates_and_checks_ownership(self) -> None:
+        self.store.save_section_alias.return_value = True
+        response = self.client.post("/layout/section-alias", json={
+            "pid": 11, "section": "results", "alias": "  Findings  ",
+        })
+        self.assertEqual(response.json(), {"ok": True, "alias": "Findings"})
+        self.store.save_section_alias.assert_awaited_once_with(7, 11, "results", "Findings")
+        for alias in ("", " \t\n ", "x" * 201, None):
+            with self.subTest(alias=alias):
+                self.assertEqual(self.client.post("/layout/section-alias", json={
+                    "pid": 11, "section": "results", "alias": alias,
+                }).status_code, 422)
+        self.store.get.return_value = None
+        self.assertEqual(self.client.post("/layout/section-alias", json={
+            "pid": 12, "section": "results", "alias": "Findings",
+        }).status_code, 404)
+        self.store.get.return_value = replace(DRAFT, purchased=True)
+        self.assertEqual(self.client.post("/layout/section-alias", json={
+            "pid": 11, "section": "results", "alias": "Findings",
+        }).status_code, 409)
 
     def test_section_content_is_saved_to_its_database_section(self) -> None:
         self.store.save_section.return_value = True

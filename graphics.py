@@ -102,9 +102,9 @@ def replace_qr(section_html: str, sid: int) -> str:
         etree.tostring(child, encoding="unicode", method="html") for child in root
     )
     return value + (
-        f'<span class="graphic" contenteditable="false" data-sid="{sid}" '
+        f'<span class="graphic" contenteditable="false" draggable="true" data-sid="{sid}" '
         f'data-type="qrcode" data-placement="free" data-width="240" style="width:240px">'
-        f'<img src="/layout/source?sid={sid}" alt="QR code"></span>'
+        f'<img src="/layout/source?sid={sid}" alt="QR code" draggable="false"></span>'
     )
 
 
@@ -181,10 +181,10 @@ def clean_section(
             label = source.filename if source is not None else (
                 node.xpath("./img/@alt") or ["Poster graphic"]
             )[0]
-            body = f'<img src="/layout/source?sid={sid}" alt="{html.escape(label, quote=True)}">'
+            body = f'<img src="/layout/source?sid={sid}" alt="{html.escape(label, quote=True)}" draggable="false">'
         marker = f"POSTERGRAPHIC{uuid4().hex}TOKEN"
         replacements[marker] = (
-            f'<span class="graphic" contenteditable="false" data-sid="{sid}" '
+            f'<span class="graphic" contenteditable="false" draggable="true" data-sid="{sid}" '
             f'data-type="{kind}" data-placement="{placement}" data-width="{width}"'
             + (f' data-height="{height}"' if height else "")
             + f' style="{style}">{body}</span>'
