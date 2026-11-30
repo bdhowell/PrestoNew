@@ -226,7 +226,7 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
             return actual
 
         heights = []
-        for target, value in (("title", 150), ("authors", 150), ("title", 50), ("authors", 50)):
+        for target, value in (("title", 125), ("authors", 125), ("title", 75), ("authors", 75)):
             await self.page.locator("#font-sizing").evaluate("""(select, target) => {
                 select.value = target;
                 select.dispatchEvent(new Event('change', {bubbles: true}));
