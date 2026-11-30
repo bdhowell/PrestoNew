@@ -1104,8 +1104,9 @@ Return the following information:
 		State the relevance of the findings to other published work. 
 		Add relevance to real world	applications, systems, or organisms.
 		Keep the length to four or fewer sentences.
-	"future plans" :
+	"qrcode" :
 		If future plans are described, include a single sentence about them.
+		This text is used as the Additional Information QR-code payload.
 	"literature cited" : 
 		a formatted list of any literature cited in the introduction, materials and methods, results, or conclusions
 	"acknowledgements" : [

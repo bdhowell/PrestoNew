@@ -42,7 +42,7 @@ ALIASES = {
 }
 SECTION_WHICH = frozenset({
     "title", "abstract", "introduction", "materials and methods", "results",
-    "conclusion", "future plans", "literature cited", "additional information",
+    "conclusion", "qrcode", "literature cited", "additional information",
     "acknowledgements",
 })
 MANUAL_ADJUSTMENT_SECTIONS = {
@@ -130,7 +130,7 @@ async def layout(
     values = {which: graphics.clean_section(value) for which, value in sections}
     try:
         additional_information_qr = graphics.additional_information_qr(
-            values.get("future plans", ""),
+            values.get("qrcode", ""),
         )
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
@@ -204,7 +204,7 @@ async def layout(
                             "{{user.username}}", identity.display_name(request),
                         )
                     ))
-                if which == "future plans":
+                if which == "qrcode":
                     heading = etree.SubElement(section, "div", attrib={"class": "header"})
                     heading.text = "(Additional Information QR code)"
                 else:
@@ -518,7 +518,7 @@ async def update_content(request: Request) -> JSONResponse:
             if graphics.graphic_ids(value) else None
         )
         cleaned = graphics.clean_section(value, sources=sources, section=which)
-        if which == "future plans":
+        if which == "qrcode":
             graphics.additional_information_qr(cleaned)
         if "expected" in data:
             saved = await posters.store().save_section_if_unchanged(
@@ -545,7 +545,7 @@ async def update_section_alias(request: Request) -> JSONResponse:
     which, alias, pid = data.get("section"), data.get("alias"), data.get("pid")
     if not isinstance(which, str) or which not in SECTION_WHICH:
         raise HTTPException(422, "Choose a valid poster section.")
-    if which == "future plans":
+    if which == "qrcode":
         raise HTTPException(422, "This section name cannot be changed.")
     if not isinstance(alias, str) or not alias.strip() or len(alias.strip()) > 200:
         raise HTTPException(422, "Section names must contain 1 to 200 characters.")

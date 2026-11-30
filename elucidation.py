@@ -70,8 +70,9 @@ Return the following information:
 		State the relevance of the findings to other published work.
 		Add relevance to real world	applications, systems, or organisms.
 		Keep the length to not more than three sentences and not more than 200 words.
-	"future plans" :
+	"qrcode" :
 		If future plans are described, include a single sentence about them.
+		This text is used as the Additional Information QR-code payload.
 	"literature cited" :
 		A formatted list of the two most important references cited in the introduction and materials and methods.
 	"acknowledgements" : [
@@ -115,7 +116,7 @@ class PosterContent(BaseModel):
     materials_and_methods: str = Field(alias="materials and methods")
     results: str
     conclusions: str
-    future_plans: str = Field(alias="future plans")
+    qrcode: str
     literature_cited: str = Field(alias="literature cited")
     acknowledgements: list[str]
     further_information: str = Field(alias="further information")
@@ -153,7 +154,7 @@ class PosterContent(BaseModel):
             "materials and methods": section_html("Materials and methods", self.materials_and_methods),
             "results": section_html("Results", self.results),
             "conclusion": section_html("Conclusions", self.conclusions),
-            "future plans": section_html("Future plans", self.future_plans),
+            "qrcode": section_html("(Additional Information QR code)", self.qrcode),
             "literature cited": section_html("Literature cited", self.literature_cited),
             "acknowledgements": section_html(
                 "Acknowledgements",

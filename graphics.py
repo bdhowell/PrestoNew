@@ -20,7 +20,7 @@ import source_processing as processing
 
 GRAPHIC_TYPES = ("svg", "png", "jpg", "jpeg", "gif", "tables", "math")
 GRAPHICS_SAFE_DPI = 150
-MATH_SECTIONS = frozenset({"abstract", "introduction", "conclusion", "future plans"})
+MATH_SECTIONS = frozenset({"abstract", "introduction", "conclusion"})
 ASSESSED_SECTIONS = frozenset({"materials and methods", "results"})
 RATINGS = ("none", "weakly", "somewhat", "significantly", "highly", "definitively")
 PLACEMENTS = frozenset({"left", "center", "right"})

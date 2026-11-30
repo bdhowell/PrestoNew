@@ -81,12 +81,15 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/graphic-placeme
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-complexity.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-dpi.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-alias.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-qrcode.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-downloads-cleanup.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/download-cooldown.sql
 ```
 
-The poster downloads cleanup removes the obsolete counter; individual downloads
-remain recorded. The download cooldown migration adds the per-poster wait.
+The QR-code section migration renames the legacy `future plans` enum value.
+Apply it before deploying code that uses the `qrcode` section name. The poster
+downloads cleanup removes the obsolete counter; individual downloads remain
+recorded. The download cooldown migration adds the per-poster wait.
 
 After the feature migrations, add the foreign-key and query indexes without
 wrapping the migration in a transaction:
@@ -275,9 +278,9 @@ with jQuery-style swing easing; interacting with the graphic interrupts it.
 In the layout editor, select a section and use Image to choose from that
 poster's sources. Methods and Results offer supported graphics rated at least
 `significantly` in either assessed section, ordered by type and section
-assessment; over-complex raster images are omitted. Abstract, Introduction,
-Conclusion, and Future Plans offer math expressions. Literature Cited and
-Acknowledgements do not accept graphics. Additional Information accepts a
+assessment; over-complex raster images are omitted. Abstract, Introduction, and
+Conclusion offer math expressions. Literature Cited, Acknowledgements, and
+the QR-code input do not accept graphics. Additional Information accepts a
 single locally generated QR code; replacing it updates the stored source and
 section together.
 

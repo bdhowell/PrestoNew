@@ -3,7 +3,7 @@
     --body-font-face: "Playfair Display", serif;
     --heading-font-face: "Source Sans 3", serif;
     --monospace-font-face: "Source Code Pro", monospace;
-    --poster-font-tweak: 0.85;
+    --poster-font-tweak: 1.0;
 }
 
 /* 1. Modern & Clean (Sans-Serif Focus) */
@@ -11,6 +11,7 @@
     --body-font-face: "Inter", "Roboto", sans-serif;
     --heading-font-face: "Montserrat", "Space Grotesk", sans-serif;
     --monospace-font-face: "JetBrains Mono", "Space Mono", monospace;
+    --poster-font-tweak: 0.90;
 }
 
 /* 2. Editorial & Sophisticated (Serif + Sans-Serif) */
@@ -18,6 +19,7 @@
     --body-font-face: "Open Sans", "Nunito", sans-serif;
     --heading-font-face: "Playfair Display", "DM Serif Display", serif;
     --monospace-font-face: "IBM Plex Mono", monospace;
+    --poster-font-tweak: 0.94;
 }
 
 /* 3. Technical & Developer (Monospace-Forward) */
@@ -25,4 +27,5 @@
     --body-font-face: "IBM Plex Sans", "Source Sans Pro", sans-serif;
     --heading-font-face: "Oswald", "Bebas Neue", sans-serif;
     --monospace-font-face: "Google Sans Code", "Space Mono", monospace;
+    --poster-font-tweak: 0.92;
 }

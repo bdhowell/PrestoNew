@@ -201,7 +201,7 @@ WITH (lists = 100);
 
 CREATE TYPE section_which AS ENUM(
     'title', 'abstract', 'introduction', 'materials and methods', 'results',
-    'conclusion', 'future plans', 'literature cited', 'additional information',
+    'conclusion', 'qrcode', 'literature cited', 'additional information',
     'acknowledgements'
 );
 

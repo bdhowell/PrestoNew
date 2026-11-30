@@ -326,14 +326,14 @@ async def preview(request: Request, pid: int) -> Response:
         )
     sections, authors = await posters.store().content(_uid(request), pid)
     aliases = await posters.store().section_aliases(_uid(request), pid)
-    future_plans = next((text for which, text in sections if which == "future plans"), "")
+    qrcode = next((text for which, text in sections if which == "qrcode"), "")
     try:
-        additional_information_qr = graphics.additional_information_qr(future_plans)
+        additional_information_qr = graphics.additional_information_qr(qrcode)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     rendered_sections = []
     for which, text in sections:
-        if which == "future plans":
+        if which == "qrcode":
             continue
         cleaned = graphics.clean_section(text)
         alias = aliases.get(which)

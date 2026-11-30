@@ -533,20 +533,20 @@ REVIEW_SECTIONS = (
     ("materials and methods", "Materials and Methods"), ("results", "Results"),
     ("conclusion", "Conclusion"), ("literature cited", "Literature Cited"),
     ("acknowledgements", "Acknowledgements"), ("additional information", "Additional Information"),
-    ("future plans", "(Additional Information QR code)"),
+    ("qrcode", "(Additional Information QR code)"),
 )
 REVIEW_SECTION_LABELS = dict(REVIEW_SECTIONS)
 REVIEW_ALIASES = {
     "methods": "materials and methods", "conclusions": "conclusion",
     "citations": "literature cited", "references": "literature cited",
-    "information": "additional information", "plans": "future plans",
-    "additional information qr code": "future plans",
+    "information": "additional information", "plans": "qrcode",
+    "additional information qr code": "qrcode",
     "acknowledgments": "acknowledgements",
 }
 
 
 def review_section_label(which: str, aliases: dict[str, str] | None = None) -> str:
-    if which == "future plans":
+    if which == "qrcode":
         return "(Additional Information QR code)"
     return (aliases or {}).get(which) or REVIEW_SECTION_LABELS.get(which, which)
 
@@ -597,7 +597,7 @@ def review_section(message: str, section_aliases: dict[str, str] | None = None) 
     canonical = {name: name for name, _ in REVIEW_SECTIONS}
     explicit_aliases = [
         (alias, which) for which, alias in (section_aliases or {}).items()
-        if alias and which != "future plans"
+        if alias and which != "qrcode"
     ]
     matches = []
     explicit_matches = []
