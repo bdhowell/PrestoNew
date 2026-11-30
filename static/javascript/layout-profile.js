@@ -3,6 +3,7 @@
 
     const layout = document.getElementById("layout");
     if (!layout) return;
+    if (["true", "yes"].includes(new URLSearchParams(window.location.search).get("suppress"))) return;
 
     const pid = Number(layout.dataset.pid);
     const interval = Number(layout.dataset.profileValidationInterval);

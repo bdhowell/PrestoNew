@@ -1519,6 +1519,46 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("extracted = TRUE", statement)
                     self.assertEqual(params, ("text", None, None, None, "text", None, None, None, 1))
 
+    async def test_image_extraction_replaces_cropped_data_and_rolls_back_on_failure(self) -> None:
+        image = Image.new("RGB", (10, 10), "white")
+        image.paste("black", (2, 3, 8, 7))
+        data = io.BytesIO()
+        image.save(data, format="PNG", dpi=(300, 300))
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                store = content.SourceStore()
+                connection = AsyncMock()
+                poster, original = AsyncMock(), AsyncMock()
+                poster.fetchone.return_value = (11,)
+                original.fetchone.return_value = ("image.png", "/sources/old", "image", False)
+                connection.execute.side_effect = [poster, original, AsyncMock(), AsyncMock()]
+                files = Mock()
+                files.read.return_value = data.getvalue()
+                files.put.return_value = "/sources/new"
+                describe = AsyncMock(side_effect=ValueError("description failed") if fail else None,
+                                     return_value="A figure")
+                with patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                        patch.object(store, "_asset_kind", AsyncMock(return_value="image")), \
+                        patch.object(content, "SourceFiles", return_value=files), \
+                        patch.object(content.processing, "describe_image", describe), \
+                        patch.object(content.processing, "image_complexity_score", return_value=0.1), \
+                        patch.object(content.processing, "image_legibility_score", return_value=0.9):
+                    if fail:
+                        with self.assertRaisesRegex(ValueError, "description failed"):
+                            await store.extract(7, 11, 1)
+                    else:
+                        await store.extract(7, 11, 1)
+                cropped = files.put.call_args.args[1]
+                self.assertEqual(source_processing.image_dimensions(cropped), (6, 4))
+                self.assertAlmostEqual(source_processing.image_dpi(cropped), 300, delta=0.1)
+                describe.assert_awaited_once_with(cropped)
+                files.delete.assert_called_once_with("/sources/new" if fail else "/sources/old")
+                update = connection.execute.await_args_list[2].args
+                self.assertEqual(update[1][0], len(cropped))
+                self.assertEqual(update[1][3], content.source_hash(cropped))
+                if not fail:
+                    self.assertEqual(connection.execute.await_args_list[3].args[1][2:4], (6, 4))
+
     async def test_failed_conversion_keeps_original_for_retry(self) -> None:
         store = content.SourceStore()
         connection = AsyncMock()
@@ -1577,6 +1617,82 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProcessingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_crop_background_and_transparency_without_losing_image_data(self) -> None:
+        def encoded(image, format="PNG", **options):
+            output = io.BytesIO()
+            image.save(output, format=format, **options)
+            return output.getvalue()
+
+        image = Image.new("RGB", (12, 10), (40, 80, 120))
+        image.paste((50, 90, 130), (1, 1, 11, 9))
+        image.paste((200, 30, 40), (3, 2, 9, 8))
+        png = encoded(image, dpi=(300, 300))
+        cropped = source_processing.crop_image_background(png)
+        with Image.open(io.BytesIO(cropped)) as result:
+            self.assertEqual(result.size, (6, 6))
+            self.assertEqual(result.getpixel((0, 0)), (200, 30, 40))
+            self.assertAlmostEqual(result.info["dpi"][0], 300, delta=0.1)
+
+        image.putpixel((11, 9), (200, 30, 40))
+        with Image.open(io.BytesIO(source_processing.crop_image_background(encoded(image)))) as result:
+            self.assertEqual(result.size, (9, 8))
+        image.putpixel((0, 9), (0, 0, 0))
+        two_corners = encoded(image)
+        self.assertEqual(source_processing.crop_image_background(two_corners), two_corners)
+
+        transparent = Image.new("RGBA", (12, 10), (255, 0, 0, 0))
+        transparent.paste((0, 0, 255, 128), (2, 3, 9, 8))
+        with Image.open(io.BytesIO(source_processing.crop_image_background(encoded(transparent)))) as result:
+            self.assertEqual(result.size, (7, 5))
+            self.assertEqual(result.getpixel((0, 0)), (0, 0, 255, 128))
+        palette = Image.new("P", (10, 10), 0)
+        palette.putpalette([255, 0, 0, 0, 0, 255] + [0] * 762)
+        palette.paste(1, (2, 2, 8, 8))
+        with Image.open(io.BytesIO(source_processing.crop_image_background(
+            encoded(palette, transparency=0),
+        ))) as result:
+            self.assertEqual(result.size, (6, 6))
+            self.assertEqual(result.convert("RGBA").getpixel((0, 0)), (0, 0, 255, 255))
+        blank = encoded(Image.new("RGBA", (10, 10), (255, 0, 0, 0)))
+        self.assertEqual(source_processing.crop_image_background(blank), blank)
+        solid = encoded(Image.new("RGB", (10, 10), "white"))
+        self.assertEqual(source_processing.crop_image_background(solid), solid)
+
+        jpeg = Image.new("RGB", (20, 20), "white")
+        jpeg.paste("black", (5, 5, 15, 15))
+        with Image.open(io.BytesIO(source_processing.crop_image_background(
+            encoded(jpeg, "JPEG", quality=100, subsampling=0),
+        ))) as result:
+            self.assertEqual(result.format, "JPEG")
+            self.assertEqual(result.size, (10, 10))
+        frame = Image.new("RGB", (10, 10), "white")
+        frame.paste("black", (2, 2, 8, 8))
+        multipage = encoded(frame, "TIFF", save_all=True, append_images=[frame])
+        with Image.open(io.BytesIO(source_processing.crop_image_background(multipage))) as result:
+            self.assertEqual(result.n_frames, 2)
+            self.assertEqual(result.size, (6, 6))
+            result.seek(1)
+            self.assertEqual(result.size, (6, 6))
+
+    async def test_document_raster_crops_update_physical_width(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            image = Image.new("RGB", (100, 50), "white")
+            image.paste("black", (20, 10, 80, 40))
+            image.save(Path(directory) / "figure.png", dpi=(144, 144))
+            manifest = {
+                "output_directory": directory, "warnings": [], "source_texts": [],
+                "elements": [{"kind": "picture", "caption_refs": [], "annotations": [],
+                              "text": None, "assets": ["figure.png"],
+                              "asset_widths_pt": [50], "asset_dpis": [144]}],
+            }
+            with patch.dict(os.environ, {"DOCLING_SERVICE_URL": "https://converter.invalid"}), \
+                    patch.object(source_processing.docxtractor, "extract_document", return_value=manifest):
+                asset = source_processing.extract("research.pdf", b"%PDF-1.7").assets[0]
+            self.assertEqual((asset.width, asset.height), (60, 30))
+            self.assertEqual(source_processing.image_dimensions(asset.data), (60, 30))
+            self.assertAlmostEqual(asset.physical_width_mm, 30 * 25.4 / 72)
+            self.assertEqual(asset.dpi, 144)
+
     async def test_chart_images_can_be_normalized_to_png(self) -> None:
         from PIL import Image
 

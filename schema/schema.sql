@@ -74,7 +74,6 @@ CREATE TABLE poster (
     theme        TEXT,
     fonts        TEXT,         -- name of the font set used in the poster
     searchable   INTEGER NOT NULL DEFAULT 0 CHECK (searchable IN (0, 1)),
-    downloads    INTEGER NOT NULL DEFAULT 0,
     created      TIMESTAMPTZ NOT NULL,
     updated      TIMESTAMPTZ,
     search_vector tsvector,

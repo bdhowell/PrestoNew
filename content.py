@@ -638,6 +638,7 @@ class SourceStore(PosterStore):
         files = SourceFiles()
         connection = await self._connect()
         written: list[str] = []
+        old_uri: str | None = None
         try:
             async with connection:
                 # Serialize extraction and edits for this poster, including retries in other tabs.
@@ -659,6 +660,20 @@ class SourceStore(PosterStore):
                     return
                 data = await run_in_threadpool(files.read, uri)
                 if kind in ("image", "logo"):
+                    cropped = await run_in_threadpool(processing.crop_image_background, data)
+                    if cropped != data:
+                        data = cropped
+                        fileid = uuid4()
+                        new_uri = await run_in_threadpool(
+                            files.put, fileid, data, FORMATS[Path(filename).suffix.lower()][0],
+                        )
+                        written.append(new_uri)
+                        old_uri = uri
+                        await connection.execute(
+                            "UPDATE source SET size = %s, fileid = %s, storage_uri = %s, hash = %s "
+                            "WHERE sid = %s",
+                            (len(data), fileid, new_uri, source_hash(data), sid),
+                        )
                     width, height = await run_in_threadpool(processing.image_dimensions, data)
                     dpi = await run_in_threadpool(processing.image_dpi, data)
                     complexity = await run_in_threadpool(processing.image_complexity_score, data)
@@ -708,6 +723,11 @@ class SourceStore(PosterStore):
                 except (OSError, GoogleAPIError, GoogleAuthError):
                     logger.exception("Could not remove failed extraction asset %s", uri)
             raise
+        if old_uri:
+            try:
+                await run_in_threadpool(files.delete, old_uri)
+            except (OSError, GoogleAPIError, GoogleAuthError, ValueError):
+                logger.exception("Could not remove replaced source image %s", old_uri)
 
     async def _insert_source(
         self, connection: psycopg.AsyncConnection, files: SourceFiles, written: list[str], pid: int,

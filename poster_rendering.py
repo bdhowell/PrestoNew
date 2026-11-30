@@ -234,7 +234,7 @@ async def poster_pdf(rendered: str, *, logo: str | None = None) -> bytes:
                 del script.attrib["src"]
             elif src != "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js":
                 script.getparent().remove(script)
-        for name in ("layout-geometry", "layout-resize"):
+        for name in ("layout-authors", "layout-geometry", "layout-resize"):
             script = etree.Element("script")
             script.text = (ROOT / f"static/javascript/{name}.js").read_text()
             document.find("body").append(script)

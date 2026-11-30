@@ -81,7 +81,11 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/graphic-placeme
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-complexity.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-dpi.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-alias.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-downloads-cleanup.sql
 ```
+
+The poster downloads cleanup removes the obsolete counter; purchased posters
+can be downloaded repeatedly and individual downloads remain recorded.
 
 Apply the graphic placements migration before deploying the updated editor. It
 converts legacy placements in sections and auto-fit history to left, center, or
@@ -106,6 +110,10 @@ Section headings can be renamed in content review or the layout editor. Names
 are saved per poster, must not be blank, and appear in poster previews.
 
 ### Poster auto-fit
+
+For HTML inspection, open `/layout/edit?suppress=true` (or `suppress=yes`) to
+disable layout profiling, its warnings, and auto-fit until the page is reloaded
+without that parameter. Content editing and saving remain available.
 
 After profiling, the editor queues overflowing editable sections one at a time
 and caches suggestions without changing the poster. The section context menu
@@ -203,6 +211,12 @@ Interrupted connections are retried automatically twice before offering a manual
 retry; saved assessments are reused on each attempt.
 Raster source images and extracted raster assets are scored using blurred Canny
 edge density with an area penalty; the score is stored in `source.complexity`.
+During `/content/extract`, uploaded and document-extracted raster images are
+trimmed to their nontransparent content, or, if opaque, to content differing
+from a color shared by at least three corners (20 levels of per-channel
+tolerance). Uniform or fully transparent images remain unchanged. Uploaded
+images are replaced by the cropped version; SVG assets remain vector and are
+not cropped. Already-extracted sources are not reprocessed.
 Known horizontal image density is stored in `source.dpi` in dots per inch:
 uploads use embedded metadata, and extracted PDF regions use their effective
 render density. Density is nullable for images without a known physical size

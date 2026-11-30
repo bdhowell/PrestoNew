@@ -101,7 +101,7 @@
 
     function failed(error) {
         console.error("Could not initialize poster layout dimensions", error);
-        status.textContent = `${error.message} Reload to retry saving the initial dimensions.`;
+        if (status) status.textContent = `${error.message} Reload to retry saving the initial dimensions.`;
     }
 
     window.addEventListener("beforeunload", event => {

@@ -626,6 +626,36 @@ class PosterDatabaseTests(unittest.TestCase):
             "INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (pid,)
         )
 
+    def test_download_recording_requires_owned_purchase_and_has_no_limit(self) -> None:
+        pid = self.create("Research")
+        self.assertFalse(asyncio.run(self.store.record_download(7, pid, "draft")))
+        self.purchase(pid)
+        self.assertFalse(asyncio.run(self.store.record_download(8, pid, "other-owner")))
+        for digest in ("first", "second", "third"):
+            self.assertTrue(asyncio.run(self.store.record_download(7, pid, digest)))
+        rows = self.connection.execute(
+            "SELECT hash FROM download WHERE pid = %s ORDER BY did", (pid,),
+        ).fetchall()
+        self.assertEqual(rows, [("first",), ("second",), ("third",)])
+
+    def test_downloads_cleanup_removes_only_the_counter_and_is_repeatable(self) -> None:
+        pid = self.create("Research")
+        self.purchase(pid)
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "saved")))
+        self.connection.execute("ALTER TABLE poster ADD COLUMN downloads INTEGER NOT NULL DEFAULT 0")
+        migration = (ROOT / "schema/poster-downloads-cleanup.sql").read_text()
+        self.connection.execute(migration)
+        self.connection.execute(migration)
+        columns = self.connection.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = 'poster' AND column_name = 'downloads'",
+            (self.schema,),
+        ).fetchall()
+        self.assertEqual(columns, [])
+        self.assertEqual(self.connection.execute(
+            "SELECT hash FROM download WHERE pid = %s", (pid,),
+        ).fetchall(), [("saved",)])
+
     def test_existing_draft_keeps_its_theme_and_fonts(self) -> None:
         pid, created = asyncio.run(self.store.new_or_existing(7))
         self.assertTrue(created)

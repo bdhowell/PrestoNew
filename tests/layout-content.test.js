@@ -30,7 +30,7 @@ function harness() {
         closest: () => section,
     };
     const layout = {dataset: {pid: "1"}};
-    const window = {addEventListener() {}};
+    const window = {addEventListener() {}, location: {search: ""}};
     let timerId = 0;
     vm.runInNewContext(source, {
         window,
@@ -41,6 +41,7 @@ function harness() {
             dispatchEvent() {},
         },
         Event,
+        URLSearchParams,
         AbortController,
         console: {error: (...args) => errors.push(args)},
         setTimeout: handler => {

@@ -82,6 +82,23 @@ class PurchaseRouteTests(unittest.TestCase):
             7, 11, hashlib.sha256(b"%PDF-test").hexdigest()
         )
 
+    def test_purchased_poster_can_be_downloaded_repeatedly(self) -> None:
+        self.store.get.return_value = PURCHASED
+        with (
+            patch.object(account.layout_routes, "layout", AsyncMock(return_value="<html></html>")),
+            patch.object(poster_rendering, "poster_pdf", AsyncMock(return_value=b"%PDF-test")),
+        ):
+            for _ in range(3):
+                response = self.client.get("/account/download")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.content, b"%PDF-test")
+        self.assertEqual(self.store.record_download.await_count, 3)
+
+    def test_unpurchased_poster_cannot_be_downloaded(self) -> None:
+        response = self.client.get("/account/download")
+        self.assertEqual(response.status_code, 409)
+        self.store.record_download.assert_not_awaited()
+
 
 class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
     async def test_paid_poster_download_confirms_only_after_success(self) -> None:
@@ -206,7 +223,11 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
             ("introduction", "<p>Introduction text.</p>"),
             ("materials and methods", "<p>Methods text.</p>"),
             ("results", "<p>Results text.</p>"),
-        ], [("Ada Lovelace", "Institute")])
+        ], [
+            ("Ada Lovelace", "Institute"),
+            ("Grace Hopper", "University"),
+            ("Katherine Johnson", "Laboratory"),
+        ])
         store.conference_details.return_value = ("", {})
         with patch.object(posters, "store", return_value=store), patch.object(
             layout, "balance_header_widths", AsyncMock(return_value={"#title": 80, "#authors": 90}),
@@ -264,7 +285,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                             style.text = (poster_rendering.ROOT / link.get("href").lstrip("/")).read_text()
                             link.getparent().replace(link, style)
                     await page.set_content(html.tostring(document, encoding="unicode"))
-                    for name in ("layout-zoom", "layout-geometry", "layout-resize"):
+                    for name in ("layout-zoom", "layout-authors", "layout-geometry", "layout-resize"):
                         await page.add_script_tag(
                             path=str(poster_rendering.ROOT / f"static/javascript/{name}.js"),
                         )
@@ -371,7 +392,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                 <div id="poster-stage">
                     <div id="poster-canvas" style="width:3456px;height:4608px;--poster-font-scale:1">
                         <div id="poster-content">
-                            <header id="poster-header"></header>
+                            <header id="poster-header" class="poster-header"><div id="authors"></div></header>
                             <div id="layout" class="layout three-column"
                                  data-resize-settings='{"left":0,"right":0,"bottom":0,"introduction":null,"sections":{}}'
                                  data-initial-geometry='REPLACE_GEOMETRY'>
@@ -411,3 +432,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(min(min(channel.getextrema()) for channel in image.split()), 255)
         finally:
             document.close()
+
+        invalid = rendered.replace('"vertical":{"pane0"', '"vertical":{"missing-pane"')
+        with self.assertRaisesRegex(PlaywrightError, "children"):
+            await poster_rendering.poster_pdf(invalid)

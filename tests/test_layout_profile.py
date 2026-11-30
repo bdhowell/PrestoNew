@@ -15,6 +15,66 @@ class LayoutProfileTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(browser.close)
         self.page = await browser.new_page()
 
+    async def test_suppress_disables_profiling_and_auto_fit_but_keeps_saving(self) -> None:
+        await self.page.route("https://example.test/layout/edit*", lambda route: route.fulfill(
+            status=200, content_type="text/html", body="<html><body></body></html>",
+        ))
+        for query, suppressed in (("?suppress=true", True), ("?suppress=yes", True),
+                                  ("?suppress=false", False), ("", False)):
+            with self.subTest(query=query):
+                await self.page.goto(f"https://example.test/layout/edit{query}")
+                await self.page.set_content("""
+                    <div id="layout" data-pid="11" data-profile-validation-interval="0">
+                        <div id="results" class="section" style="height:1px; overflow:hidden">
+                            <div class="content" contenteditable="true" data-section="results">
+                                <p>Original</p>
+                            </div>
+                        </div>
+                    </div>
+                    <button id="auto-fit">Auto-fit</button><output id="content-save-status"></output>
+                """)
+                await self.page.evaluate("""() => {
+                    window.requests = [];
+                    window.feedback = [];
+                    window.wikkit = {say: message => feedback.push(message)};
+                    window.fetch = async (url, options) => {
+                        requests.push(url);
+                        return {ok: true, json: async () => {
+                            if (url === "/layout/content")
+                                return {ok: true, content: JSON.parse(options.body).content};
+                            if (url.endsWith("/start")) return {ok: true, run_id: "run"};
+                            if (url.endsWith("/auto-fit")) return {ok: true, sizings: {}};
+                            return {sections: {results: {}}, overflowing_sections: ["results"],
+                                underflowing_sections: [], oversized_graphics: []};
+                        }};
+                    };
+                }""")
+                await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-content.js"))
+                await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-profile.js"))
+                if not suppressed:
+                    await self.page.wait_for_function(
+                        "requests.includes('/magic/11/auto-fit') && feedback.length === 1",
+                    )
+                    self.assertFalse(await self.page.locator("#auto-fit").is_disabled())
+                    continue
+
+                self.assertTrue(await self.page.locator("#auto-fit").is_disabled())
+                await self.page.locator(".content").evaluate("""element => {
+                    element.innerHTML = "<p>Edited</p>";
+                    element.dispatchEvent(new Event("input", {bubbles: true}));
+                }""")
+                await self.page.evaluate("window.flushPosterContent()")
+                await self.page.evaluate("""() => {
+                    document.dispatchEvent(new Event("poster-layout-updated"));
+                    document.querySelector("#auto-fit").click();
+                }""")
+                await self.page.wait_for_timeout(100)
+                self.assertEqual(await self.page.evaluate("requests"), ["/layout/content"])
+                self.assertEqual(await self.page.evaluate("feedback"), [])
+                self.assertEqual(await self.page.locator(".content").inner_html(), "<p>Edited</p>")
+                self.assertEqual(await self.page.locator(".layout-profile-attention").count(), 0)
+                self.assertEqual(await self.page.evaluate("typeof window.autoFitPoster"), "undefined")
+
     async def test_manual_sections_warn_but_all_wikkit_actions_apologize(self) -> None:
         sections = {
             "citations": ("literature cited", "Literature Cited"),

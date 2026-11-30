@@ -6,4 +6,4 @@ Wait for user input for the buttons.
 
 If "ready" then redirect to `/account/purchase`, for now a placeholder page but eventually where the user will be able to purchase their poster through Stripe. For now, mark the poster as purchased for the price of os.environ["POSTER_PRICE"] and redirect to `/account/download`. Record the poster purchase in the `purchase` table.
 
-`/account/download` renders the poster full-size after which the file is immediately downloaded to the user's browser a printable PDF.
+`/account/download` renders a purchased poster full-size and downloads it as a printable PDF. Purchased posters can be downloaded repeatedly without a limit.
