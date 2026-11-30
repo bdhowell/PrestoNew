@@ -324,7 +324,7 @@ input[name="height"] {
     margin-left: auto;
 }
 
-#editor-controls #download {
+#editor-controls :is(#download, #share) {
     color: rgb(255, 100, 100);
 }
 
