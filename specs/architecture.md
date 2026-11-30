@@ -1308,6 +1308,8 @@ Implementation contract:
   colored poster header, section headings retain their previous inset styling.
   Flush colored headings have twice the default single-line height, vertically
   centered text, and the same horizontal padding as the body content below.
+  Their 3rem horizontal inset matches the section content inset in the other
+  header configurations, including sections with an additional-information QR.
   Body content below flush colored headings has 3rem of top padding.
   Non-flush colored section headings have a 1rem bottom margin.
   The ocean, forest, plum, terracotta, slate, and gold palettes coordinate dark
