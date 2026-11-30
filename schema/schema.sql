@@ -24,6 +24,8 @@ CREATE TABLE "user" (
 );
 
 CREATE INDEX idx_user_verified ON "user" (verified) WHERE verified IS NULL;
+CREATE INDEX idx_user_lower_email ON "user" (lower(email));
+CREATE INDEX idx_user_lower_username ON "user" (lower(username));
 
 CREATE TABLE conference (
    cid           SERIAL PRIMARY KEY,
@@ -81,6 +83,7 @@ CREATE TABLE poster (
 );
 
 CREATE INDEX idx_poster_uid ON poster (uid);
+CREATE INDEX idx_poster_cid ON poster (cid);
 CREATE INDEX idx_poster_searchable ON poster (searchable) WHERE searchable = 1;
 CREATE INDEX idx_poster_embedding_ivfflat ON poster
 USING ivfflat (embedding vector_cosine_ops)
@@ -111,6 +114,8 @@ CREATE TABLE purchase (
     PRIMARY KEY (pid, uid)
 );
 
+CREATE INDEX idx_purchase_uid ON purchase (uid);
+
 CREATE TABLE download (
     did       SERIAL PRIMARY KEY,
     pid       INTEGER REFERENCES poster(pid) ON DELETE CASCADE,
@@ -121,6 +126,7 @@ CREATE TABLE download (
 );
 
 CREATE INDEX idx_download_pid ON download (pid);
+CREATE INDEX idx_download_uid ON download (uid);
 
 CREATE TABLE show (
     cid         INTEGER NOT NULL REFERENCES conference(cid) ON DELETE CASCADE,
@@ -165,6 +171,10 @@ CREATE TABLE source (
 CREATE INDEX idx_source_pid ON source (pid);
 CREATE INDEX idx_source_fileid ON source (fileid);
 CREATE INDEX idx_source_parent ON source (parent);
+CREATE INDEX idx_source_pid_hash_sid ON source (pid, hash, sid)
+WHERE kind <> 'thumbnail';
+CREATE INDEX idx_source_pid_added_sid ON source (pid, added, sid)
+WHERE kind <> 'thumbnail';
 
 -- Allow at most one source of each special kind per poster.
 CREATE UNIQUE INDEX idx_source_pid_kind_unique ON source (pid, kind)
@@ -244,6 +254,8 @@ CREATE TABLE fitting_runs (
     cancelled   BOOLEAN NOT NULL DEFAULT FALSE
 );
 
+CREATE INDEX idx_fitting_runs_pid ON fitting_runs (pid);
+
 CREATE TABLE sizings (
     sizing_id   BIGSERIAL PRIMARY KEY,
     pid         INTEGER NOT NULL REFERENCES poster(pid) ON DELETE CASCADE,
@@ -259,6 +271,8 @@ CREATE TABLE sizings (
 
 CREATE INDEX idx_sizings_pid_section ON sizings (pid, section, length, version);
 CREATE INDEX idx_sizings_source_hash ON sizings (source_hash);
+CREATE INDEX idx_sizings_run_id ON sizings (run_id);
+CREATE INDEX idx_sizings_pid_version ON sizings (pid, version DESC);
 
 CREATE TABLE fitting_applications (
     application_id BIGSERIAL PRIMARY KEY,
@@ -269,6 +283,10 @@ CREATE TABLE fitting_applications (
     applied_text TEXT NOT NULL,
     rolled_back BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+CREATE INDEX idx_fitting_applications_run_id_application_id
+ON fitting_applications (run_id, application_id DESC);
+CREATE INDEX idx_fitting_applications_sizing_id ON fitting_applications (sizing_id);
 
 CREATE TABLE keyterm (
     cid         INTEGER REFERENCES conference(cid) ON DELETE CASCADE,

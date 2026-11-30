@@ -107,6 +107,26 @@ class KVStoreTests(unittest.TestCase):
             asyncio.run(store.get("key'; DROP TABLE poster; --")), ("safe", owner)
         )
 
+    def test_owner_indexes_cover_cleanup_and_are_idempotent(self) -> None:
+        for parent, column in (("poster", "pid"), ("user", "uid")):
+            with self.subTest(parent=parent):
+                table = f"{parent}_memory"
+                self.store(table, parent)
+                self.store(table, parent)
+                with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as connection:
+                    count = connection.execute(
+                        """
+                        SELECT count(*)
+                        FROM pg_index i
+                        JOIN pg_attribute a
+                          ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                        WHERE i.indrelid = to_regclass(%s) AND a.attname = %s
+                          AND i.indisvalid AND i.indisready AND i.indpred IS NULL
+                        """,
+                        (f"{self.schema}.{table}", column),
+                    ).fetchone()
+                self.assertEqual(count, (1,))
+
     def test_dynamic_keyword_uses_actual_parent_column_and_type_modifier(self) -> None:
         with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as connection:
             connection.execute(sql.SQL(

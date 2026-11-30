@@ -188,6 +188,11 @@ class KVStore:
                         "CREATE UNIQUE INDEX IF NOT EXISTS {} ON {} (key) WHERE {} IS NULL"
                     ).format(sql.Identifier(f"kv_{suffix}_unowned"), target, owner)
                 )
+                await cursor.execute(
+                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} ({})").format(
+                        sql.Identifier(f"kv_{suffix}_foreign_key"), target, owner,
+                    )
+                )
 
     async def _connect(self) -> psycopg.AsyncConnection:
         dsn = os.environ.get(self.database_env)

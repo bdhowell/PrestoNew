@@ -88,6 +88,20 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/download-cooldo
 The poster downloads cleanup removes the obsolete counter; individual downloads
 remain recorded. The download cooldown migration adds the per-poster wait.
 
+After the feature migrations, add the foreign-key and query indexes without
+wrapping the migration in a transaction:
+
+```sh
+psql -d presto -v ON_ERROR_STOP=1 -f schema/query-indexes.sql
+```
+
+The migration uses `CREATE INDEX CONCURRENTLY` so existing tables remain writable.
+Runtime memory tables receive owner-column indexes when `KVStore` initializes;
+the account table initializer also maintains its case-insensitive lookup indexes.
+The lookup indexes are non-unique and do not change account uniqueness rules.
+If an interrupted concurrent build leaves an invalid index, resolve it before
+rerunning: `IF NOT EXISTS` does not repair invalid indexes.
+
 Apply the graphic placements migration before deploying the updated editor. It
 converts legacy placements in sections and auto-fit history to left, center, or
 right; active auto-fit requests may need to be retried.
