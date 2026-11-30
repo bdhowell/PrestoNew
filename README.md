@@ -110,6 +110,11 @@ author font size changes.
 Section headings can be renamed in content review or the layout editor. Names
 are saved per poster, must not be blank, and appear in poster previews.
 
+My posters shows thumbnails for both drafts and purchased posters in either
+display mode. Click a purchased poster to open its read-only viewer, with the
+site menubar, a scrollable poster, Zoom controls, and Back to posters. The
+separate Print button still downloads its printable PDF.
+
 ### Poster auto-fit
 
 For HTML inspection, open `/layout/edit?suppress=true` (or `suppress=yes`) to

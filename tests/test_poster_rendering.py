@@ -192,7 +192,9 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(bounds)
                 self.assertAlmostEqual(bounds["x"] + bounds["width"] / 2, 375, delta=0.1)
 
-    async def editor(self, template: str = "arena", poster: posters.Poster = DRAFT) -> None:
+    async def editor(
+        self, template: str = "arena", poster: posters.Poster = DRAFT, *, read_only: bool = False,
+    ) -> None:
         store = AsyncMock()
         store.get.return_value = poster
         store.content.return_value = ([("title", "Poster title"), ("results", "<p>Results</p>")], [])
@@ -201,7 +203,7 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(posters, "store", return_value=store), patch.object(
             layout, "balance_header_widths", AsyncMock(return_value={"#title": 80, "#authors": 100}),
         ):
-            rendered = await layout.layout(template, 11, uid=7)
+            rendered = await layout.layout(template, 11, uid=7, read_only=read_only)
         document = html.document_fromstring(rendered)
         for script in document.xpath("//script"):
             script.getparent().remove(script)
@@ -216,6 +218,10 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
         await self.page.set_content(html.tostring(document, encoding="unicode"))
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-zoom.js"))
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-authors.js"))
+        if read_only:
+            await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-geometry.js"))
+            await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-resize.js"))
+            await self.page.evaluate("window.posterSizingReady")
         await self.page.wait_for_function(
             "() => document.getElementById('poster-stage').style.height !== ''",
         )
@@ -779,6 +785,47 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                     (await self.dimensions())["canvasWidth"], full["canvasWidth"], delta=0.1,
                 )
 
+    async def test_purchased_viewer_fits_zooms_and_scrolls_without_editing(self) -> None:
+        errors = []
+        self.page.on("pageerror", lambda error: errors.append(str(error)))
+        for template in posters.TEMPLATES:
+            for width, height in ((900, 700), (360, 500)):
+                with self.subTest(template=template, viewport=(width, height)):
+                    await self.page.set_viewport_size({"width": width, "height": height})
+                    await self.editor(template, replace(DRAFT, purchased=True), read_only=True)
+                    fit = await self.dimensions()
+                    self.assertLessEqual(fit["scrollWidth"], fit["clientWidth"] + 1)
+                    self.assertLessEqual(fit["scrollHeight"], fit["clientHeight"] + 1)
+                    self.assertAlmostEqual(fit["top"], fit["menuBottom"], delta=0.1)
+                    self.assertAlmostEqual(fit["bottom"], fit["controlsTop"], delta=0.1)
+                    self.assertAlmostEqual(fit["controlsBottom"], height, delta=0.1)
+                    self.assertEqual((fit["bodyWidth"], fit["bodyHeight"]), (width, height))
+                    self.assertEqual(await self.page.locator(
+                        '[contenteditable="true"], [contenteditable="plaintext-only"], '
+                        '.resize-overlay, #editor-controls, dialog',
+                    ).count(), 0)
+                    self.assertTrue(await self.page.get_by_role(
+                        "link", name="Back to posters", exact=True,
+                    ).is_visible())
+                    await self.set_zoom("100")
+                    full = await self.dimensions()
+                    self.assertAlmostEqual(full["canvasWidth"], DRAFT.inches[0] * 96, delta=0.1)
+                    self.assertAlmostEqual(full["canvasHeight"], DRAFT.inches[1] * 96, delta=0.1)
+                    self.assertGreater(full["scrollWidth"], full["clientWidth"])
+                    self.assertGreater(full["scrollHeight"], full["clientHeight"])
+                    await self.page.locator("#poster-container").evaluate("""viewport => {
+                        viewport.scrollLeft = viewport.scrollWidth;
+                        viewport.scrollTop = viewport.scrollHeight;
+                    }""")
+                    self.assertTrue(await self.page.locator("#poster-container").evaluate(
+                        "viewport => viewport.scrollLeft > 0 && viewport.scrollTop > 0",
+                    ))
+                    await self.set_zoom("fit")
+                    fitted = await self.dimensions()
+                    self.assertLessEqual(fitted["scrollWidth"], fitted["clientWidth"] + 1)
+                    self.assertLessEqual(fitted["scrollHeight"], fitted["clientHeight"] + 1)
+        self.assertEqual(errors, [])
+
     async def test_editor_initially_fits_and_centers_poster(self) -> None:
         for width, height in ((900, 700), (360, 500), (1100, 800)):
             for template in posters.TEMPLATES:
@@ -823,25 +870,31 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fit_tracks_wikkit_panel(self) -> None:
         await self.page.route("https://presto.test/**", lambda route: route.fulfill(body="<!doctype html>"))
-        await self.page.goto("https://presto.test/")
-        await self.page.set_viewport_size({"width": 900, "height": 1000})
-        await self.editor()
-        await self.set_zoom("fit")
-        original = await self.dimensions()
-        await self.page.evaluate("document.body.dataset.wikkitOffline = 'true'")
-        await self.page.add_script_tag(path=str(ROOT / "static/javascript/wikkit.js"))
-        await self.page.evaluate("window.wikkit = connect(() => {})")
-        await self.page.wait_for_timeout(600)
-        opened = await self.dimensions()
-        self.assertAlmostEqual(opened["clientWidth"], original["clientWidth"] - 256, delta=1)
-        self.assertLess(opened["sliderMin"], original["sliderMin"])
-        self.assertLessEqual(opened["scrollWidth"], opened["clientWidth"] + 1)
-        self.assertLessEqual(opened["scrollHeight"], opened["clientHeight"] + 1)
-        await self.page.evaluate("wikkit.execute({does: 'hide-chat'})")
-        await self.page.wait_for_timeout(600)
-        closed = await self.dimensions()
-        self.assertAlmostEqual(closed["clientWidth"], original["clientWidth"], delta=1)
-        self.assertAlmostEqual(closed["sliderMin"], original["sliderMin"], delta=0.01)
+        for height, width_limited in ((1000, False), (1200, True)):
+            with self.subTest(height=height, width_limited=width_limited):
+                await self.page.goto("https://presto.test/")
+                await self.page.set_viewport_size({"width": 900, "height": height})
+                await self.editor()
+                await self.set_zoom("fit")
+                original = await self.dimensions()
+                await self.page.evaluate("document.body.dataset.wikkitOffline = 'true'")
+                await self.page.add_script_tag(path=str(ROOT / "static/javascript/wikkit.js"))
+                await self.page.evaluate("window.wikkit = connect(() => {})")
+                await self.page.evaluate("wikkit.execute({does: 'show-chat'})")
+                await self.page.wait_for_timeout(600)
+                opened = await self.dimensions()
+                self.assertAlmostEqual(opened["clientWidth"], original["clientWidth"] - 256, delta=1)
+                if width_limited:
+                    self.assertLess(opened["sliderMin"], original["sliderMin"])
+                else:
+                    self.assertAlmostEqual(opened["sliderMin"], original["sliderMin"], delta=0.01)
+                self.assertLessEqual(opened["scrollWidth"], opened["clientWidth"] + 1)
+                self.assertLessEqual(opened["scrollHeight"], opened["clientHeight"] + 1)
+                await self.page.evaluate("wikkit.execute({does: 'hide-chat'})")
+                await self.page.wait_for_timeout(600)
+                closed = await self.dimensions()
+                self.assertAlmostEqual(closed["clientWidth"], original["clientWidth"], delta=1)
+                self.assertAlmostEqual(closed["sliderMin"], original["sliderMin"], delta=0.01)
 
     async def test_zoom_centers_poster_without_clipping_scrollable_edges(self) -> None:
         for template in posters.TEMPLATES:

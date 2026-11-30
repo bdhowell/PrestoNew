@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
+from lxml import html
 from psycopg import sql
 from starlette.requests import HTTPConnection
 
@@ -66,14 +67,60 @@ class PosterRouteTests(unittest.TestCase):
             self.assertEqual(response.text.count('>Print</button>'), 1)
             self.assertIn('data-download-url="/account/download?pid=12"', response.text)
             self.assertNotIn('data-download-url="/account/download?pid=11"', response.text)
-            self.assertNotIn('/posters/12/view', response.text)
+            self.assertIn('href="/posters/view?pid=12"', response.text)
+            document = html.fromstring(response.text)
+            purchased_link = document.xpath('//*[@data-poster-id="12"]/a')[0]
+            self.assertIsNone(purchased_link.get("data-download-poster"))
             self.assertIn('&lt;Research&gt;', response.text)
             self.assertIn('data-new-poster', response.text)
             self.assertIn('src="/posters/11/thumbnail"', response.text)
-            if mode == "grid":
-                self.assertIn('src="/posters/12/preview"', response.text)
-            else:
-                self.assertNotIn('src="/posters/12/preview"', response.text)
+            self.assertIn('src="/posters/12/preview"', response.text)
+
+    def test_purchased_viewer_renders_read_only_without_selecting_the_poster(self) -> None:
+        self.session["poster_id"] = 99
+        for template in posters.TEMPLATES:
+            with self.subTest(template=template), patch.object(
+                routes.layout, "balance_header_widths", AsyncMock(return_value={}),
+            ):
+                self.store.get.return_value = replace(DRAFT, purchased=True, template=template)
+                response = self.client.get("/posters/view?pid=11")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["cache-control"], "private, no-store")
+                document = html.fromstring(response.text)
+                self.assertEqual(document.find("body").get("data-page"), "posters-view")
+                back = document.xpath('//nav/a')[0]
+                self.assertEqual(back.get("href"), "/posters/list")
+                self.assertIn("Back to posters", back.text_content())
+                self.assertTrue(back.xpath("./strong/span"))
+                self.assertTrue(document.xpath('//nav//a[@href="/account"]'))
+                self.assertTrue(document.xpath('//*[@role="main" and @id="poster-container"]//*[@id="layout"]'))
+                self.assertTrue(document.xpath('//*[@id="controls"]//*[@id="poster-zoom"]'))
+                self.assertFalse(document.xpath(
+                    '//dialog | //*[@id="editor-controls"] | '
+                    '//*[@contenteditable="true" or @contenteditable="plaintext-only"]',
+                ))
+                self.assertNotIn('src="/static/javascript/layout-editor.js"', response.text)
+                self.assertIn(f'href="/static/css/layouts/{template}.css"', response.text)
+                self.assertEqual(self.session["poster_id"], 99)
+        self.store.get.assert_awaited_with(7, 11)
+        self.store.conference_details.assert_not_awaited()
+
+    def test_viewer_checks_ownership_inputs_and_handles_drafts_and_errors(self) -> None:
+        response = self.client.get("/posters/view?pid=11", follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/posters/11/open")
+        for query in ("", "?pid=0", "?pid=-1", "?pid=abc"):
+            self.assertEqual(self.client.get("/posters/view" + query).status_code, 422)
+        self.store.get.return_value = None
+        self.assertEqual(self.client.get("/posters/view?pid=12").status_code, 404)
+        self.store.get.assert_awaited_with(7, 12)
+        self.store.get.return_value = replace(DRAFT, purchased=True, width=None)
+        self.assertEqual(self.client.get("/posters/view?pid=11").status_code, 409)
+        self.store.get.return_value = replace(DRAFT, purchased=True)
+        with patch.object(
+            routes.layout, "layout", AsyncMock(side_effect=ValueError("Invalid layout")),
+        ), self.assertLogs("routers.posters", "ERROR"):
+            self.assertEqual(self.client.get("/posters/view?pid=11").status_code, 503)
 
     def test_list_refreshes_a_stale_thumbnail_even_in_list_view(self) -> None:
         self.store.unpurchased.return_value = 11
@@ -104,7 +151,7 @@ class PosterRouteTests(unittest.TestCase):
 
     def test_signed_out_pages_redirect_and_mutations_require_identity(self) -> None:
         self.uid = None
-        for path in ("/posters/list", "/posters/open", "/posters/11/open"):
+        for path in ("/posters/list", "/posters/open", "/posters/11/open", "/posters/view?pid=11"):
             response = self.client.get(path, follow_redirects=False)
             self.assertEqual(response.status_code, 303)
             self.assertEqual(response.headers["location"], "/account/signin")
