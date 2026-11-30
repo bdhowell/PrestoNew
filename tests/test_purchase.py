@@ -525,7 +525,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(snapshots[0][id][name], value)
 
-    async def test_print_button_waits_for_choice_and_cancel_keeps_editing(self) -> None:
+    async def test_download_button_waits_for_choice_and_cancel_keeps_editing(self) -> None:
         controls = "".join(
             f'<button id="{name}"></button>'
             for name in (

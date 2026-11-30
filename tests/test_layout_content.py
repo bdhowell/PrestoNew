@@ -1514,7 +1514,7 @@ class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
                     const value = rect('poster-zoom-value');
                     return {
                         leftInset: appearance.left, rightInset: innerWidth - value.right,
-                        statusAfterPrint: Boolean(document.querySelector(
+                        statusAfterDownload: Boolean(document.querySelector(
                             '#editor-controls #download + #content-save-status')),
                         statusLeft: status.left, downloadRight: download.right,
                         statusTop: status.top, downloadBottom: download.bottom,
@@ -1524,7 +1524,7 @@ class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
                     };
                 }""")
                 self.assertAlmostEqual(bounds["leftInset"], bounds["rightInset"], delta=0.1)
-                self.assertTrue(bounds["statusAfterPrint"])
+                self.assertTrue(bounds["statusAfterDownload"])
                 if width == 1600:
                     self.assertGreater(bounds["statusLeft"], bounds["downloadRight"])
                     self.assertLess(bounds["statusTop"], bounds["downloadBottom"])
