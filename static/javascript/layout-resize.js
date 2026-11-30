@@ -342,7 +342,7 @@ window.posterSizingReady = (async () => {
         }
     }
 
-    if (document.body.dataset.printRender === "true") {
+    if (document.body.dataset.printRender === "true" || document.body.dataset.purchased === "true") {
         apply();
         overlay.remove();
         return;

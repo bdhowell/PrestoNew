@@ -1,7 +1,7 @@
 .graphic {
     display: inline-block;
     max-width: calc(100% - 4rem);
-    margin: 2rem auto;
+    margin: 4rem auto;
 }
 
 .graphic[data-placement="center"] {
@@ -10,6 +10,14 @@
 }
 
 .graphic > img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    margin: 0;
+}
+
+.additional-information-qr img {
     display: block;
     width: 100%;
     height: 100%;

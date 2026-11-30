@@ -241,8 +241,11 @@ class AuthorFlowTest(unittest.TestCase):
 
             self.step("purchase and download the PDF")
             page.locator("#print").click()
+            page.locator('#chatlog button[data-sends="ready"]').click()
+            page.wait_for_url("**/account/download")
             with page.expect_download(timeout=5 * MINUTE) as pending:
-                page.locator('#chatlog button[data-sends="ready"]').click()
+                page.locator("#buy-poster").click()
+            page.wait_for_url("**/layout/edit")
             download = pending.value
             self.assertEqual(download.suggested_filename, f"poster-{pid}.pdf")
             pdf = self.artifacts / download.suggested_filename

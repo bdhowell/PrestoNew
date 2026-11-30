@@ -77,16 +77,42 @@ def qr_png(url: str) -> bytes:
         parts.port
     except ValueError:
         raise ValueError("Enter a valid HTTP or HTTPS URL of at most 2048 characters.") from None
+    return encode_qr_png(url)
+
+
+def encode_qr_png(value: str) -> bytes:
     try:
-        matrix = cv2.QRCodeEncoder.create().encode(url)
+        matrix = cv2.QRCodeEncoder.create().encode(value)
         matrix = cv2.copyMakeBorder(matrix, 4, 4, 4, 4, cv2.BORDER_CONSTANT, value=255)
         matrix = cv2.resize(matrix, None, fx=16, fy=16, interpolation=cv2.INTER_NEAREST)
         success, encoded = cv2.imencode(".png", matrix)
     except cv2.error as error:
-        raise ValueError("The URL is too long to encode as a QR code.") from error
+        raise ValueError("The content is too long to encode as a QR code.") from error
     if not success:
         raise ValueError("The QR code could not be generated.")
     return encoded.tobytes()
+
+
+def additional_information_qr(value: str) -> str:
+    """Render a QR image for the visible content of the dedicated review section."""
+    root = dom.fragment_fromstring(value, create_parent="div")
+    if len(root) and root[0].tag in ("h2", "h3"):
+        root[0].drop_tree()
+    for node in root.iterdescendants():
+        if node.tag in ("p", "div", "li", "h2", "h3", "ul", "ol"):
+            node.text = "\n" + (node.text or "")
+            node.tail = "\n" + (node.tail or "")
+        elif node.tag == "br":
+            node.tail = "\n" + (node.tail or "")
+    text = root.text_content().strip()
+    if not text:
+        return ""
+    image = base64.b64encode(encode_qr_png(text)).decode("ascii")
+    return (
+        '<div class="additional-information-qr" contenteditable="false">'
+        f'<img src="data:image/png;base64,{image}" alt="QR code for additional information" '
+        'draggable="false"></div>'
+    )
 
 
 def replace_qr(section_html: str, sid: int) -> str:

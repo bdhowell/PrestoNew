@@ -34,18 +34,24 @@
     <script src="/static/javascript/layout-authors.js" defer></script>
     <script src="/static/javascript/layout-geometry.js" defer></script>
     <script src="/static/javascript/layout-resize.js" defer></script>
+    <script src="/static/javascript/poster-download.js" defer></script>
+    {% if not poster.purchased %}
     <script src="/static/javascript/section-alias.js" defer></script>
     <script src="/static/javascript/layout-content.js" defer></script>
+    {% endif %}
     <script src="/static/javascript/layout-editor.js" defer></script>
+    {% if not poster.purchased %}
     <script src="/static/javascript/layout-graphics.js" defer></script>
     <script src="/static/javascript/layout-graphic-controls.js" defer></script>
     <script src="/static/javascript/layout-template.js" defer></script>
     <script src="/static/javascript/layout-theme.js" defer></script>
     <script src="/static/javascript/layout-font-sizing.js" defer></script>
     <script src="/static/javascript/layout-profile.js" defer></script>
+    {% endif %}
 </head>
 <body class="{{ theme }} {{ fonts }}" data-page="layout-edit"
       data-user-name="{{ user_name }}"
+      data-purchased="{{ 'true' if poster.purchased else 'false' }}"
       data-signed-in="{{ 'true' if request.state.user_id is defined and request.state.user_id else 'false' }}">
     {% include "menu.html" %}
     <div id="poster-container" tabindex="0" aria-label="Scrollable poster">

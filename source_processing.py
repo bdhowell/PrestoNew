@@ -19,7 +19,7 @@ import numpy as np
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from lxml.etree import XMLSyntaxError
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageSequence, UnidentifiedImageError
 from docling.service_client.exceptions import DoclingServiceClientError
 
 import docxtractor
@@ -99,6 +99,52 @@ def image_dpi(data: bytes) -> float | None:
             return dpi if math.isfinite(dpi) and dpi > 0 else None
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
         raise ValueError("The image cannot be decoded safely.") from error
+
+
+def crop_image_background(data: bytes, tolerance: int = 20) -> bytes:
+    """Trim transparent margins or a background shared by at least three corners."""
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            options = {key: image.info[key] for key in ("dpi", "icc_profile", "exif", "transparency")
+                       if key in image.info}
+            frames = []
+            changed = False
+            for frame in ImageSequence.Iterator(image):
+                rgba = frame.convert("RGBA")
+                alpha = rgba.getchannel("A")
+                if alpha.getextrema()[0] < 255:
+                    bbox = alpha.getbbox()
+                else:
+                    rgb = rgba.convert("RGB")
+                    width, height = rgb.size
+                    corners = [rgb.getpixel(point) for point in (
+                        (0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1),
+                    )]
+                    background = next((color for color in corners if corners.count(color) >= 3), None)
+                    if background is None:
+                        bbox = None
+                    else:
+                        difference = ImageChops.difference(rgb, Image.new("RGB", rgb.size, background))
+                        difference = ImageChops.subtract(
+                            difference, Image.new("RGB", rgb.size, (tolerance,) * 3),
+                        )
+                        bbox = difference.getbbox()
+                if bbox and bbox != (0, 0, *frame.size):
+                    frames.append(frame.crop(bbox))
+                    changed = True
+                else:
+                    frames.append(frame.copy())
+            if not changed:
+                return data
+            output = io.BytesIO()
+            if image.format == "JPEG":
+                options.update(quality=95, subsampling=0)
+            if len(frames) > 1:
+                options.update(save_all=True, append_images=frames[1:])
+            frames[0].save(output, format=image.format, **options)
+            return output.getvalue()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise ValueError("The image cannot be cropped safely.") from error
 
 
 # Default normalization density for images of known physical size.
@@ -429,6 +475,9 @@ def extract(filename: str, data: bytes, *, enrich_formulas: bool | None = None,
                     raise ProcessingError("The converter returned an invalid asset path.")
                 asset_data = path.read_bytes()
                 is_svg = path.suffix.lower() == ".svg"
+                if not is_svg:
+                    original_width, _ = image_dimensions(asset_data)
+                    asset_data = crop_image_background(asset_data)
                 width, height = svg_dimensions(asset_data) if is_svg else image_dimensions(asset_data)
                 extension = ".svg" if is_svg else ".png"
                 mimetype = "image/svg+xml" if is_svg else "image/png"
@@ -439,6 +488,8 @@ def extract(filename: str, data: bytes, *, enrich_formulas: bool | None = None,
                         raise ProcessingError("The converter returned an invalid asset path.")
                     description_image = raster_path.read_bytes()
                 width_pt = widths_pt[index] if index < len(widths_pt) else None
+                if width_pt and not is_svg:
+                    width_pt *= width / original_width
                 dpi = densities[index] if index < len(densities) else None
                 if dpi is None and not is_svg:
                     dpi = image_dpi(asset_data)

@@ -1,0 +1,1 @@
+ALTER TABLE poster DROP COLUMN IF EXISTS downloads;

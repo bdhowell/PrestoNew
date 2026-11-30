@@ -42,6 +42,54 @@ class MathJaxSourceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_header_options_preserve_section_content_insets(self) -> None:
+        await self.page.set_content("""<body class="blue">
+            <div class="layout" style="width: 900px">
+                <div class="section">
+                    <div class="header"><span>Heading</span></div>
+                    <div class="content"><p>Body</p></div>
+                </div>
+                <div class="section-parent">
+                    <div class="section">
+                        <div class="header"><span>Grouped</span></div>
+                        <div class="content"><p>Body</p></div>
+                    </div>
+                    <div id="information" class="section" style="height: 300px">
+                        <div class="header"><span>Information</span></div>
+                        <div class="additional-information-qr"></div>
+                        <div class="content"><p>Body</p></div>
+                    </div>
+                </div>
+            </div></body>""")
+        for stylesheet in ("layout", "themes"):
+            await self.page.add_style_tag(path=str(ROOT / f"static/css/{stylesheet}.css"))
+
+        for classes in ("blue", "blue colored-poster-header",
+                        "blue colored-section-headers",
+                        "blue colored-poster-header colored-section-headers"):
+            await self.page.locator("body").evaluate("(el, value) => el.className = value", classes)
+            for section in await self.page.locator(".section").all():
+                geometry = await section.evaluate("""section => {
+                    const bounds = section.getBoundingClientRect();
+                    const style = getComputedStyle(section);
+                    const content = section.querySelector('.content').getBoundingClientRect();
+                    const body = section.querySelector('.content p').getBoundingClientRect();
+                    const heading = section.querySelector('.header span').getBoundingClientRect();
+                    const qr = section.querySelector('.additional-information-qr');
+                    return {
+                        left: (qr ? qr.getBoundingClientRect().left : body.left)
+                            - bounds.left - parseFloat(style.borderLeftWidth),
+                        right: bounds.right - parseFloat(style.borderRightWidth) - content.right
+                            + parseFloat(getComputedStyle(section.querySelector('.content')).paddingRight),
+                        heading: heading.left - bounds.left - parseFloat(style.borderLeftWidth),
+                    };
+                }""")
+                with self.subTest(classes=classes, section=await section.get_attribute("id")):
+                    self.assertAlmostEqual(geometry["left"], 48, delta=0.1)
+                    self.assertAlmostEqual(geometry["right"], 48, delta=0.1)
+                    if classes == "blue colored-poster-header colored-section-headers":
+                        self.assertAlmostEqual(geometry["heading"], 48, delta=0.1)
+
     async def test_section_header_text_aligns_with_content_in_all_header_styles(self) -> None:
         await self.page.set_content("""<body class="blue">
             <div class="layout" style="width: 900px">
@@ -156,7 +204,7 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
                 self.assertAlmostEqual(geometry["width"], geometry["innerWidth"], delta=1)
                 self.assertEqual(geometry["overflow"], "hidden")
                 self.assertEqual(geometry["radius"], "0px")
-                self.assertEqual(geometry["padding"], "80px")
+                self.assertEqual(geometry["padding"], "48px")
             row = self.page.locator(".section-parent:not(.vertical)")
             self.assertEqual(await row.evaluate("el => getComputedStyle(el).overflow"), "hidden")
             self.assertEqual(await row.locator(".section").first.evaluate(

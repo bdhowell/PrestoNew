@@ -148,6 +148,28 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertEqual(heading.get("data-section-alias"), "materials and methods")
         self.assertEqual(heading.get("contenteditable"), "plaintext-only")
 
+    def test_qr_input_has_fixed_name_and_renders_in_additional_information(self) -> None:
+        self.store.content.return_value = (
+            [("title", "Research"), ("future plans", "https://example.test"),
+             ("additional information", "<p>Contact</p>")],
+            [],
+        )
+        self.store.section_aliases.return_value = {"future plans": "Changed name"}
+        document = html.fromstring(self.client.get("/layout/edit").text)
+        section = document.get_element_by_id("information")
+        heading = section.find('.//div[@class="header"]')
+        self.assertEqual(heading.text, "Additional Information")
+        qr = section.find('.//div[@class="additional-information-qr"]/img')
+        self.assertTrue(qr.get("src", "").startswith("data:image/png;base64,"))
+        self.assertEqual(section.xpath('.//div[@class="content"]/p/text()'), ["Contact"])
+
+    def test_qr_input_section_name_cannot_be_changed(self) -> None:
+        response = self.client.post("/layout/section-alias", json={
+            "pid": 11, "section": "future plans", "alias": "My QR",
+        })
+        self.assertEqual(response.status_code, 422)
+        self.store.save_section_alias.assert_not_awaited()
+
     def test_section_alias_save_validates_and_checks_ownership(self) -> None:
         self.store.save_section_alias.return_value = True
         response = self.client.post("/layout/section-alias", json={
@@ -180,6 +202,23 @@ class LayoutRouteTests(unittest.TestCase):
         self.store.save_section.assert_awaited_once_with(
             7, 11, "materials and methods", "<p>Updated</p>",
         )
+
+    def test_qr_input_accepts_text_and_generated_heading(self) -> None:
+        self.store.save_section.return_value = True
+        value = "<h2>Future plans</h2><p>Visit our lab</p>"
+        response = self.client.post("/layout/content", json={
+            "section": "future plans", "content": value,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.store.save_section.assert_awaited_once_with(7, 11, "future plans", value)
+
+    def test_qr_input_rejects_content_exceeding_qr_capacity(self) -> None:
+        response = self.client.post("/layout/content", json={
+            "section": "future plans", "content": "<p>" + "x" * 10000 + "</p>",
+        })
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("too long", response.json()["detail"])
+        self.store.save_section.assert_not_awaited()
 
     def test_section_save_with_explicit_poster_is_owner_scoped(self) -> None:
         self.store.save_section.return_value = True
@@ -501,11 +540,18 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertEqual(response.headers["location"], "/posters/list")
         self.store.get.assert_not_awaited()
 
-    def test_purchased_poster_redirects_to_open_for_download(self) -> None:
+    def test_purchased_poster_renders_read_only_and_downloads_purchase_once(self) -> None:
         self.store.get.return_value = replace(DRAFT, purchased=True)
+        self.session["purchase_download"] = 11
         response = self.client.get("/layout/layout", follow_redirects=False)
-        self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.headers["location"], "/posters/11/open")
+        self.assertEqual(response.status_code, 200)
+        document = html.fromstring(response.text)
+        self.assertEqual(document.find("body").get("data-purchased"), "true")
+        self.assertEqual(document.find("body").get("data-purchase-download"), "true")
+        self.assertNotIn("purchase_download", self.session)
+        self.assertNotIn("layout-content.js", response.text)
+        self.assertEqual(set(document.xpath('//*[@contenteditable]/@contenteditable')), {"false"})
+        self.assertNotIn("data-purchase-download", self.client.get("/layout/edit").text)
 
     def test_explicit_poster_is_selected_before_saving_resumption(self) -> None:
         self.session.clear()

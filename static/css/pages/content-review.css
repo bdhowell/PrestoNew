@@ -311,6 +311,12 @@
   overflow-wrap: anywhere;
 }
 
+#review-sections .review-section-note {
+  margin: 0 0 0.5rem;
+  font-size: 0.875rem;
+  color: #dfdfdf;
+}
+
 #review-sections .content:focus {
   outline: 2px solid #514080;
 }

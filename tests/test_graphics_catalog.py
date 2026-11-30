@@ -1,5 +1,6 @@
 import unittest
 import asyncio
+import base64
 import os
 import tempfile
 from dataclasses import replace
@@ -165,6 +166,22 @@ class GraphicsSelectionTests(unittest.TestCase):
         for value in ("javascript:alert(1)", "https://user:pass@example.test", "https://bad host/", ""):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 graphics.qr_png(value)
+
+    def test_review_qr_encodes_visible_text_without_the_generated_heading(self) -> None:
+        for value, expected in (
+            ("<h2>Future plans</h2><p>https://example.test</p>", "https://example.test"),
+            ("<h2>Future plans</h2><p>Visit our lab</p>", "Visit our lab"),
+        ):
+            with self.subTest(value=value):
+                markup = graphics.additional_information_qr(value)
+                data = markup.split("base64,", 1)[1].split('"', 1)[0]
+                image = cv2.imdecode(
+                    numpy.frombuffer(base64.b64decode(data), dtype=numpy.uint8),
+                    cv2.IMREAD_GRAYSCALE,
+                )
+                decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(image)
+                self.assertEqual(decoded, expected)
+        self.assertEqual(graphics.additional_information_qr("<h2>Future plans</h2><p> </p>"), "")
 
     def test_qr_replacement_preserves_text_and_other_graphics(self) -> None:
         section = '<p>Contact us</p>' + graphics.replace_qr("", 8) + "<p>More details</p>"

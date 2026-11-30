@@ -127,6 +127,12 @@
     }
     window.flushPosterContent = flush;
 
+    if (["true", "yes"].includes(new URLSearchParams(window.location.search).get("suppress"))) {
+        const button = document.getElementById("auto-fit");
+        if (button) button.disabled = true;
+        return;
+    }
+
     function displayed(value) {
         const body = document.createElement("div");
         body.innerHTML = value;

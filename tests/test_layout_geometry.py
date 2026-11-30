@@ -135,13 +135,15 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
     async def load(
         self, template: str = "arena", initial: dict | None = None,
         sizing: dict | None = None, edited: bool = False, print_render: bool = False,
+        purchased: bool = False,
     ) -> None:
         await self.page.goto("about:blank")
         await self.editor(template)
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
-        await self.page.evaluate("""({initial, sizing, edited, printRender}) => {
+        await self.page.evaluate("""({initial, sizing, edited, printRender, purchased}) => {
             if (printRender) document.body.dataset.printRender = "true";
+            if (purchased) document.body.dataset.purchased = "true";
             const layout = document.getElementById('layout');
             layout.dataset.initialGeometry = JSON.stringify(initial);
             if (sizing) layout.dataset.resizeSettings = JSON.stringify(sizing);
@@ -157,15 +159,28 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
                 geometryRequests.push({url, data});
                 return {ok: true, json: async () => ({ok: true, geometry: data.geometry})};
             };
-        }""", {"initial": initial, "sizing": sizing, "edited": edited, "printRender": print_render})
+        }""", {"initial": initial, "sizing": sizing, "edited": edited,
+               "printRender": print_render, "purchased": purchased})
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-geometry.js"))
         await self.page.evaluate("window.posterGeometryReady")
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-resize.js"))
         await self.page.evaluate("window.posterSizingReady")
-        if not print_render:
+        if not print_render and not purchased:
             await self.page.wait_for_function("document.querySelector('.resize-overlay')")
         await self.page.wait_for_timeout(50)
         self.assertEqual(self.errors, [])
+
+    async def test_purchased_layout_restores_geometry_without_writes_or_resize_handles(self) -> None:
+        await self.load()
+        initial = await self.page.evaluate("geometryRequests[0].data.geometry")
+        expected = await self.all_areas()
+        await self.load(initial=initial, purchased=True)
+        self.assertEqual(await self.page.evaluate("geometryRequests"), [])
+        self.assertEqual(await self.page.locator(".resize-overlay").count(), 0)
+        self.assertEqual(await self.all_areas(), expected)
+        await self.load(purchased=True)
+        self.assertEqual(await self.page.evaluate("geometryRequests"), [])
+        self.assertEqual(await self.page.locator(".resize-overlay").count(), 0)
 
     async def all_areas(self) -> dict:
         return await self.page.locator("#poster-header, #layout, #layout .pane, #layout .section, #layout .section-parent").evaluate_all(
@@ -185,7 +200,7 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-font-sizing.js"))
 
         async def assert_header_fits() -> float:
-            actual, natural, contained, bottom_space, rem, padding = await self.page.locator("#poster-header").evaluate("""header => {
+            actual, natural, contained, bottom_space, rem, padding, margin = await self.page.locator("#poster-header").evaluate("""header => {
                 const bounds = header.getBoundingClientRect();
                 const oldHeight = header.style.height;
                 header.style.height = 'auto';
@@ -195,16 +210,19 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
                     const rect = child.getBoundingClientRect();
                     return rect.top >= bounds.top - 0.1 && rect.bottom <= bounds.bottom + 0.1;
                 });
-                const authors = header.querySelector('#authors').getBoundingClientRect();
+                const authors = header.querySelector('#authors');
+                const authorsBounds = authors.getBoundingClientRect();
                 const scale = bounds.width / parseFloat(getComputedStyle(header).width);
-                return [bounds.height, natural, contained, (bounds.bottom - authors.bottom) / scale,
+                return [bounds.height, natural, contained, (bounds.bottom - authorsBounds.bottom) / scale,
                     parseFloat(getComputedStyle(document.documentElement).fontSize),
-                    parseFloat(getComputedStyle(header).paddingBottom)];
+                    parseFloat(getComputedStyle(header).paddingBottom),
+                    parseFloat(getComputedStyle(authors).marginBottom)];
             }""")
             self.assertAlmostEqual(actual, natural, delta=0.1)
             self.assertTrue(contained)
-            self.assertAlmostEqual(bottom_space, rem, delta=0.1)
-            self.assertEqual(padding, 0)
+            self.assertAlmostEqual(bottom_space, 3 * rem, delta=0.1)
+            self.assertAlmostEqual(padding, rem, delta=0.1)
+            self.assertAlmostEqual(margin, 2 * rem, delta=0.1)
             return actual
 
         heights = []

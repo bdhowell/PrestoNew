@@ -46,6 +46,30 @@ async def timecheck(request: Request) -> Response:
     })
 
 
+@router.post("/unprint")
+async def unprint(request: Request) -> JSONResponse:
+    await read_json(request)
+    uid = getattr(request.state, "user_id", None)
+    if type(uid) is not int or uid <= 0:
+        raise HTTPException(401, "Please sign in.")
+    session = identity.session(request)
+    if session is None:
+        raise HTTPException(503, "Reversing a purchase requires server-side sessions.")
+    pid = session.get("poster_id")
+    if type(pid) is not int or pid <= 0:
+        raise HTTPException(409, "Please open a purchased poster first.")
+    try:
+        if not await posters.store().unprint(uid, pid):
+            raise HTTPException(409, "No purchase was found for your poster.")
+    except psycopg.Error:
+        logger.exception("Could not reverse purchase for poster %s", pid)
+        raise HTTPException(503, "Your poster purchase could not be reversed.") from None
+    session.pop("purchase_download", None)
+    return JSONResponse(
+        {"ok": True, "redirect": "/layout/edit"}, headers={"Cache-Control": "no-store"},
+    )
+
+
 def require_local(request: Request) -> None:
     if os.environ.get("SYSTEM_PURGE_ENABLED") != "true":
         raise HTTPException(403, "Local system purging is disabled.")

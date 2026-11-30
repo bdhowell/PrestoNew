@@ -81,7 +81,12 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/graphic-placeme
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-complexity.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-dpi.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-alias.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-downloads-cleanup.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/download-cooldown.sql
 ```
+
+The poster downloads cleanup removes the obsolete counter; individual downloads
+remain recorded. The download cooldown migration adds the per-poster wait.
 
 Apply the graphic placements migration before deploying the updated editor. It
 converts legacy placements in sections and auto-fit history to left, center, or
@@ -106,6 +111,10 @@ Section headings can be renamed in content review or the layout editor. Names
 are saved per poster, must not be blank, and appear in poster previews.
 
 ### Poster auto-fit
+
+For HTML inspection, open `/layout/edit?suppress=true` (or `suppress=yes`) to
+disable layout profiling, its warnings, and auto-fit until the page is reloaded
+without that parameter. Content editing and saving remain available.
 
 After profiling, the editor queues overflowing editable sections one at a time
 and caches suggestions without changing the poster. The section context menu
@@ -203,6 +212,12 @@ Interrupted connections are retried automatically twice before offering a manual
 retry; saved assessments are reused on each attempt.
 Raster source images and extracted raster assets are scored using blurred Canny
 edge density with an area penalty; the score is stored in `source.complexity`.
+During `/content/extract`, uploaded and document-extracted raster images are
+trimmed to their nontransparent content, or, if opaque, to content differing
+from a color shared by at least three corners (20 levels of per-channel
+tolerance). Uniform or fully transparent images remain unchanged. Uploaded
+images are replaced by the cropped version; SVG assets remain vector and are
+not cropped. Already-extracted sources are not reprocessed.
 Known horizontal image density is stored in `source.dpi` in dots per inch:
 uploads use embedded metadata, and extracted PDF regions use their effective
 render density. Density is nullable for images without a known physical size
@@ -269,6 +284,16 @@ adjustments, including column, row, and section sizes. They retain the editor's
 font set, font sizing, and Google Fonts stylesheet; export requires access to
 Google Fonts and reports a rendering error rather than downloading a PDF with
 failed font loads.
+Print saves the draft and opens `/account/download` for purchase confirmation.
+Until Stripe checkout is integrated, the centered Aladin Buy button records
+`POSTER_PRICE`, returns to the read-only layout, and downloads the PDF while
+Wikkit thanks the buyer by name. `POST /system/unprint` with `{}` reverses the
+selected owned poster's purchase without deleting download history or cooldowns.
+After each download, the same poster has a random cooldown of 1 through
+`PRINT_INTERVAL` minutes (default 1). Wikkit reports the remaining wait and,
+when `PRINT_INTERVAL` is below `PRINT_INTERVAL_THRESHOLD` (default 3), the
+ready time in UTC. Apply `schema/download-cooldown.sql` before deploying this
+change; existing download records do not impose a new cooldown.
 
 - Poppler (`pdftocairo`) for importing vector figures from PDFs
 - Playwright browser binaries installed

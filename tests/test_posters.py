@@ -242,6 +242,19 @@ class PosterRouteTests(unittest.TestCase):
         self.assertNotIn("<h2>Results</h2>", response.text)
         self.assertIn("<p>Evidence</p>", response.text)
 
+    def test_preview_places_qr_beside_additional_information(self) -> None:
+        self.store.content.return_value = ([
+            ("title", "Research"),
+            ("future plans", "https://example.test"),
+            ("additional information", "<p>Contact</p>"),
+        ], [])
+        response = self.client.get("/posters/11/preview")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('class="additional-information-qr" contenteditable="false"', response.text)
+        self.assertIn('alt="QR code for additional information"', response.text)
+        self.assertIn("<p>Contact</p>", response.text)
+        self.assertNotIn("(Additional Information QR code)", response.text)
+
     def test_new_draft_without_dimensions_has_explicit_preview_placeholder(self) -> None:
         self.store.get.return_value = replace(DRAFT, width=None, height=None, description=None)
         response = self.client.get("/posters/11/preview")
@@ -496,6 +509,49 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(params, (7,))
         connection.execute.assert_awaited_once()
 
+    async def test_unprint_locks_owner_and_invalidates_only_after_purchase_removal(self) -> None:
+        store = posters.PosterStore()
+        for owner_row, purchase_row, expected in (
+            (None, (11,), False), ((11,), None, False), ((11,), (11,), True),
+        ):
+            connection = AsyncMock()
+            owner, purchase = AsyncMock(), AsyncMock()
+            owner.fetchone.return_value = owner_row
+            purchase.fetchone.return_value = purchase_row
+            connection.execute.side_effect = [owner, purchase]
+            with patch.object(store, "_connect", AsyncMock(return_value=connection)), patch.object(
+                store, "invalidate",
+            ) as invalidate:
+                self.assertEqual(await store.unprint(7, 11), expected)
+                self.assertIn("WHERE uid = %s AND pid = %s FOR UPDATE", connection.execute.call_args_list[0].args[0])
+                self.assertEqual(connection.execute.call_args_list[0].args[1], (7, 11))
+                if owner_row is None:
+                    self.assertEqual(connection.execute.await_count, 1)
+                else:
+                    self.assertEqual(connection.execute.call_args_list[1].args, (
+                        "DELETE FROM purchase WHERE uid = %s AND pid = %s RETURNING pid", (7, 11),
+                    ))
+                if expected:
+                    invalidate.assert_called_once_with(7, 11)
+                else:
+                    invalidate.assert_not_called()
+
+    async def test_record_download_checks_purchase_after_locking_owned_poster(self) -> None:
+        store = posters.PosterStore()
+        connection = AsyncMock()
+        owner, purchase = AsyncMock(), AsyncMock()
+        owner.fetchone.return_value = (11,)
+        purchase.fetchone.return_value = None
+        connection.execute.side_effect = [owner, purchase]
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)):
+            self.assertFalse(await store.record_download(7, 11, "draft", 3))
+        self.assertEqual(connection.execute.await_args_list[0].args, (
+            "SELECT pid FROM poster WHERE uid = %s AND pid = %s FOR UPDATE", (7, 11),
+        ))
+        self.assertEqual(connection.execute.await_args_list[1].args, (
+            "SELECT 1 FROM purchase WHERE uid = %s AND pid = %s", (7, 11),
+        ))
+
     async def test_creation_rechecks_draft_under_owner_lock_and_inserts_null_dimensions(self) -> None:
         store = posters.PosterStore()
         connection = AsyncMock()
@@ -612,6 +668,96 @@ class PosterDatabaseTests(unittest.TestCase):
         self.connection.execute(
             "INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (pid,)
         )
+
+    def test_download_recording_requires_owned_purchase_and_enforces_cooldown(self) -> None:
+        pid = self.create("Research")
+        self.assertFalse(asyncio.run(self.store.record_download(7, pid, "draft", 3)))
+        self.purchase(pid)
+        self.assertFalse(asyncio.run(self.store.record_download(8, pid, "other-owner", 3)))
+        with patch.object(posters.random, "randint", return_value=2) as choose:
+            self.assertTrue(asyncio.run(self.store.record_download(7, pid, "first", 3)))
+        choose.assert_called_once_with(1, 3)
+        with self.assertRaises(posters.DownloadCooldown):
+            asyncio.run(self.store.record_download(7, pid, "blocked", 3))
+        created, retry_at = self.connection.execute(
+            "SELECT created, next_download_at FROM download WHERE pid = %s", (pid,),
+        ).fetchone()
+        self.assertEqual((retry_at - created).total_seconds(), 120)
+        other = self.create("Other")
+        self.purchase(other)
+        self.assertTrue(asyncio.run(self.store.record_download(7, other, "other-poster", 1)))
+        self.connection.execute(
+            "UPDATE download SET next_download_at = now() - interval '1 second' WHERE pid = %s", (pid,),
+        )
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "second", 1)))
+        rows = self.connection.execute(
+            "SELECT hash FROM download WHERE pid = %s ORDER BY did", (pid,),
+        ).fetchall()
+        self.assertEqual(rows, [("first",), ("second",)])
+
+    def test_unprint_restores_draft_preserving_other_purchases_and_downloads(self) -> None:
+        pid = self.create("Research")
+        other = self.create("Other")
+        self.purchase(pid)
+        self.purchase(other)
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "first", 1)))
+        self.assertTrue(asyncio.run(self.store.get(7, pid)).purchased)
+        self.assertFalse(asyncio.run(self.store.unprint(8, pid)))
+        self.assertTrue(asyncio.run(self.store.unprint(7, pid)))
+        self.assertFalse(asyncio.run(self.store.get(7, pid)).purchased)
+        self.assertTrue(asyncio.run(self.store.get(7, other)).purchased)
+        self.assertEqual(self.connection.execute(
+            "SELECT hash FROM download WHERE pid = %s", (pid,),
+        ).fetchall(), [("first",)])
+        self.assertFalse(asyncio.run(self.store.unprint(7, pid)))
+
+    def test_concurrent_downloads_allow_only_one_success(self) -> None:
+        pid = self.create("Research")
+        self.purchase(pid)
+
+        async def run():
+            return await asyncio.gather(
+                *(self.store.record_download(7, pid, str(i), 1) for i in range(5)),
+                return_exceptions=True,
+            )
+
+        results = asyncio.run(run())
+        self.assertEqual(sum(result is True for result in results), 1)
+        self.assertEqual(sum(isinstance(result, posters.DownloadCooldown) for result in results), 4)
+        self.assertEqual(self.connection.execute(
+            "SELECT count(*) FROM download WHERE pid = %s", (pid,),
+        ).fetchone()[0], 1)
+
+    def test_download_cooldown_migration_preserves_existing_records(self) -> None:
+        pid = self.create("Research")
+        self.purchase(pid)
+        self.connection.execute("ALTER TABLE download DROP COLUMN next_download_at")
+        self.connection.execute(
+            "INSERT INTO download (pid, uid, hash, created) VALUES (%s, 7, 'legacy', now())", (pid,),
+        )
+        migration = (ROOT / "schema/download-cooldown.sql").read_text()
+        self.connection.execute(migration)
+        self.connection.execute(migration)
+        self.assertIsNone(asyncio.run(self.store.download_retry_at(pid)))
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "new", 1)))
+
+    def test_downloads_cleanup_removes_only_the_counter_and_is_repeatable(self) -> None:
+        pid = self.create("Research")
+        self.purchase(pid)
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "saved", 1)))
+        self.connection.execute("ALTER TABLE poster ADD COLUMN downloads INTEGER NOT NULL DEFAULT 0")
+        migration = (ROOT / "schema/poster-downloads-cleanup.sql").read_text()
+        self.connection.execute(migration)
+        self.connection.execute(migration)
+        columns = self.connection.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = 'poster' AND column_name = 'downloads'",
+            (self.schema,),
+        ).fetchall()
+        self.assertEqual(columns, [])
+        self.assertEqual(self.connection.execute(
+            "SELECT hash FROM download WHERE pid = %s", (pid,),
+        ).fetchall(), [("saved",)])
 
     def test_existing_draft_keeps_its_theme_and_fonts(self) -> None:
         pid, created = asyncio.run(self.store.new_or_existing(7))

@@ -23,9 +23,16 @@
             <div id="review-sections" tabindex="0" aria-label="Scrollable poster sections">
                 {% for which, label, content in sections %}
                 <section id="review-{{ loop.index }}" aria-labelledby="review-heading-{{ loop.index }}">
+                    {% if which == "future plans" %}
+                    <h2 id="review-heading-{{ loop.index }}" aria-describedby="review-qr-description">{{ label }}</h2>
+                    <p id="review-qr-description" class="review-section-note">
+                        Enter text or a URL to generate a QR code in Additional Information.
+                    </p>
+                    {% else %}
                     <h2 id="review-heading-{{ loop.index }}" contenteditable="plaintext-only"
                         title="Edit section name"
                         data-section-alias="{{ which }}">{{ label }}</h2>
+                    {% endif %}
                     <div class="content" contenteditable="true" role="textbox" aria-multiline="true"
                          data-category="{{ 'methods' if which == 'materials and methods' else which }}"
                          aria-labelledby="review-heading-{{ loop.index }}" data-section="{{ which }}">{{ content }}</div>

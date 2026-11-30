@@ -5,6 +5,7 @@ import hashlib
 import base64
 import html
 import logging
+import math
 import os
 import re
 import uuid
@@ -13,11 +14,13 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import psycopg
+import num2words
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from playwright.async_api import Error as PlaywrightError
 
 import identity
+import common
 import content
 import graphics
 import layout as layout_routes
@@ -37,6 +40,7 @@ _USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{2,39}\Z")
 _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]+(?:\.[^@\s.]+)+\Z")
 RECOVERY_GRANT = "password_recovery"
 POSTERS_PAGE = "/posters/list"
+PRINT_INTERVAL = int(os.environ.get("PRINT_INTERVAL", "1"))
 
 
 def _max_age(name: str, default: int) -> int:
@@ -196,30 +200,7 @@ def _poster_price() -> Decimal:
 async def purchase_page(request: Request) -> Response:
     if (redirect := _require_sign_in(request)) is not None:
         return redirect
-    session = identity.session(request)
-    pid = session.get("poster_id") if session is not None else None
-    if type(pid) is not int or pid <= 0:
-        raise HTTPException(409, "Please open a poster before purchasing it.")
-    try:
-        poster = await posters.store().get(request.state.user_id, pid)
-    except psycopg.Error:
-        logger.exception("Could not load poster %s for purchase", pid)
-        raise HTTPException(503, "Your poster could not be loaded. Please try again.") from None
-    if poster is None:
-        raise HTTPException(404, "Poster not found")
-    if poster.purchased:
-        return RedirectResponse("/account/download", status_code=303)
-    price = _poster_price()
-    says = f"""
-<p>
-This is the purchase page for your poster, {identity.display_name(request)}.
-Online payment will be available here in a future release.
-</p>
-"""
-    return render_page(
-        request, "account/purchase.html", "account-purchase", says,
-        poster=poster, price=f"${price:,.2f}",
-    )
+    return RedirectResponse("/account/download", status_code=303)
 
 
 @router.post("/purchase")
@@ -249,7 +230,8 @@ async def purchase_poster(request: Request) -> JSONResponse:
         logger.exception("Could not record purchase for poster %s", pid)
         raise HTTPException(503, "Your poster could not be purchased. Please try again.") from None
     session["poster_id"] = pid
-    return _reply(True, redirect="/account/download")
+    session["purchase_download"] = pid
+    return _reply(True, redirect="/layout/edit")
 
 
 @router.get("/download")
@@ -264,13 +246,32 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
         raise HTTPException(409, "Please open a purchased poster before downloading it.")
     uid = request.state.user_id
     try:
+        interval = PRINT_INTERVAL
+        threshold = int(os.environ.get("PRINT_INTERVAL_THRESHOLD", "3"))
+        if interval < 1 or threshold < 0:
+            raise ValueError("PRINT_INTERVAL must be positive and PRINT_INTERVAL_THRESHOLD non-negative")
         poster = await posters.store().get(uid, selected_pid)
         if poster is None:
             raise HTTPException(404, "Poster not found")
         if not poster.purchased:
-            raise HTTPException(409, "This poster has not been purchased.")
+            if "application/pdf" in request.headers.get("accept", ""):
+                return JSONResponse(
+                    {"detail": "This poster has not been purchased.",
+                     "redirect": f"/account/download?pid={selected_pid}"},
+                    status_code=409, headers={"Cache-Control": "private, no-store"},
+                )
+            if session is None:
+                raise HTTPException(503, "Purchasing a poster requires server-side sessions.")
+            session["poster_id"] = selected_pid
+            return render_page(
+                request, "account/purchase.html", "account-purchase",
+                poster=poster, price=f"${_poster_price():,.2f}",
+            )
         if poster.width is None or poster.height is None:
             raise HTTPException(409, "Poster dimensions have not been set.")
+        retry_at = await posters.store().download_retry_at(selected_pid)
+        if retry_at is not None:
+            raise posters.DownloadCooldown(retry_at)
         rendered = await layout_routes.layout(
             poster.template if poster.template in posters.TEMPLATES else "arena",
             selected_pid, uid=uid, request=request,
@@ -289,8 +290,23 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
             raise ValueError(f"Poster {selected_pid} has an unsupported logo type")
         pdf = await poster_rendering.poster_pdf(rendered, logo=logo)
         digest = hashlib.sha256(pdf).hexdigest()
-        if not await posters.store().record_download(uid, selected_pid, digest):
+        if not await posters.store().record_download(uid, selected_pid, digest, interval):
             raise HTTPException(409, "This poster is no longer available for download.")
+    except posters.DownloadCooldown as exc:
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse(f"/posters/list?download={selected_pid}", status_code=303)
+        seconds = max(1, math.ceil((exc.retry_at - datetime.now(timezone.utc)).total_seconds()))
+        minutes = math.ceil(seconds / 60)
+        wait = f"{num2words.num2words(minutes)} minute{common.pluralize(minutes)}"
+        until = f", or until {exc.retry_at.astimezone(timezone.utc):%I:%M:%S %p UTC}" if interval < threshold else ""
+        says = (
+            f"<p>{identity.display_name(request)}, you have to wait {wait}{until} "
+            "before you can download another copy of your poster.</p>"
+        )
+        return JSONResponse(
+            {"detail": "Please wait before downloading this poster again.", "say": says},
+            status_code=429, headers={"Retry-After": str(seconds)},
+        )
     except (psycopg.Error, PlaywrightError, OSError, ValueError, content.GoogleAPIError, content.GoogleAuthError):
         logger.exception("Could not render or record download for poster %s", selected_pid)
         raise HTTPException(503, "Your poster could not be downloaded. Please try again.") from None
