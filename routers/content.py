@@ -609,10 +609,20 @@ def review_section(message: str, section_aliases: dict[str, str] | None = None) 
     for alias, target in (canonical | REVIEW_ALIASES).items():
         for match in re.finditer(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", message, re.IGNORECASE):
             matches.append((target, *match.span(), alias in canonical))
+    qr_label_matches = [
+        match.span()
+        for match in re.finditer(
+            r"(?<!\w)additional information qr code(?!\w)", message, re.IGNORECASE,
+        )
+    ]
     targets = {
         target for target, start, end, is_canonical in matches
         if not is_canonical or not any(alias_start <= start and end <= alias_end
                                        for alias_start, alias_end in explicit_matches)
+        if not any(
+            qr_start <= start and end <= qr_end and (start, end) != (qr_start, qr_end)
+            for qr_start, qr_end in qr_label_matches
+        )
     }
     return next(iter(targets)) if len(targets) == 1 else None
 

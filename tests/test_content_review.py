@@ -552,8 +552,10 @@ class ReviewWorkflowTests(unittest.IsolatedAsyncioTestCase):
             ("Make Materials and Methods clearer", "materials and methods"),
             ("Revise the conclusions", "conclusion"),
             ("Change the acknowledgments", "acknowledgements"),
+            ("Revise (Additional Information QR code)", "future plans"),
             ("Make it shorter", None),
             ("Change results and methods", None),
+            ("Revise (Additional Information QR code) and the introduction", None),
         ):
             with self.subTest(message=message):
                 self.assertEqual(routes.review_section(message), expected)
