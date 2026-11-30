@@ -708,7 +708,7 @@ input[name="height"] {
 
 .colored-section-headers #information > .additional-information-qr {
     margin-left: 3rem;
-    transform: translateY(-1.5rem);
+    transform: translateY(-1.0rem);
 }
 
 #information:has(> .additional-information-qr) > .content {
