@@ -98,6 +98,12 @@ def additional_information_qr(value: str) -> str:
     root = dom.fragment_fromstring(value, create_parent="div")
     if len(root) and root[0].tag in ("h2", "h3"):
         root[0].drop_tree()
+    for node in root.iterdescendants():
+        if node.tag in ("p", "div", "li", "h2", "h3", "ul", "ol"):
+            node.text = "\n" + (node.text or "")
+            node.tail = "\n" + (node.tail or "")
+        elif node.tag == "br":
+            node.tail = "\n" + (node.tail or "")
     text = root.text_content().strip()
     if not text:
         return ""
