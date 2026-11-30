@@ -40,6 +40,7 @@ _USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{2,39}\Z")
 _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]+(?:\.[^@\s.]+)+\Z")
 RECOVERY_GRANT = "password_recovery"
 POSTERS_PAGE = "/posters/list"
+PRINT_INTERVAL = int(os.environ.get("PRINT_INTERVAL", "1"))
 
 
 def _max_age(name: str, default: int) -> int:
@@ -267,7 +268,7 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
         raise HTTPException(409, "Please open a purchased poster before downloading it.")
     uid = request.state.user_id
     try:
-        interval = int(os.environ.get("PRINT_INTERVAL", "1"))
+        interval = PRINT_INTERVAL
         threshold = int(os.environ.get("PRINT_INTERVAL_THRESHOLD", "3"))
         if interval < 1 or threshold < 0:
             raise ValueError("PRINT_INTERVAL must be positive and PRINT_INTERVAL_THRESHOLD non-negative")

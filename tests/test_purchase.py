@@ -87,7 +87,10 @@ class PurchaseRouteTests(unittest.TestCase):
     def test_cooldown_notifies_user_and_prevents_rendering(self) -> None:
         self.store.get.return_value = PURCHASED
         self.store.download_retry_at.return_value = datetime.now(timezone.utc) + timedelta(seconds=90)
-        with patch.dict(os.environ, {"PRINT_INTERVAL": "2", "PRINT_INTERVAL_THRESHOLD": "3"}):
+        with (
+            patch.object(account, "PRINT_INTERVAL", 2),
+            patch.dict(os.environ, {"PRINT_INTERVAL_THRESHOLD": "3"}),
+        ):
             with patch.object(account.layout_routes, "layout", AsyncMock()) as layout:
                 response = self.client.get("/account/download")
         self.assertEqual(response.status_code, 429)
@@ -103,7 +106,8 @@ class PurchaseRouteTests(unittest.TestCase):
             datetime.now(timezone.utc) + timedelta(seconds=30),
         )
         with (
-            patch.dict(os.environ, {"PRINT_INTERVAL": "3", "PRINT_INTERVAL_THRESHOLD": "3"}),
+            patch.object(account, "PRINT_INTERVAL", 3),
+            patch.dict(os.environ, {"PRINT_INTERVAL_THRESHOLD": "3"}),
             patch.object(account.layout_routes, "layout", AsyncMock(return_value="<html></html>")),
             patch.object(poster_rendering, "poster_pdf", AsyncMock(return_value=b"%PDF-test")),
         ):
@@ -123,7 +127,7 @@ class PurchaseRouteTests(unittest.TestCase):
 
     def test_invalid_cooldown_settings_fail_explicitly(self) -> None:
         self.store.get.return_value = PURCHASED
-        with patch.dict(os.environ, {"PRINT_INTERVAL": "0"}):
+        with patch.object(account, "PRINT_INTERVAL", 0):
             response = self.client.get("/account/download")
         self.assertEqual(response.status_code, 503)
 

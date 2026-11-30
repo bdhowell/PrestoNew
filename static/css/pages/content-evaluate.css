@@ -100,9 +100,9 @@ body[data-page="content-evaluate"] > main > h1,
     min-height: 0;
     min-width: 0;
     overflow: auto;
-    padding: 1rem;
+    padding: 1rem 1rem 1rem 2rem;
     border: 1px solid #8e85c2;
-    border-radius: 0.5rem;
+    border-radius: 1.0rem;
     background: #fff;
     color: #222;
 }
@@ -113,8 +113,8 @@ body[data-page="content-evaluate"] > main > h1,
     width: max-content;
     min-width: 100%;
     box-sizing: border-box;
-    padding: 0.5rem;
-    border-radius: 0.25rem;
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
+    border-radius: 0.5rem;
     background: #e4e0f6;
 }
 
