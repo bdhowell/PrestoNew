@@ -170,7 +170,10 @@
         const launcher = document.createElement("button");
         launcher.type = "button";
         launcher.className = "chatbot-launcher";
-        launcher.textContent = "Wikkit";
+        const hat = document.createElement("i");
+        hat.className = "fa-solid fa-hat-wizard";
+        hat.setAttribute("aria-hidden", "true");
+        launcher.append(hat, document.createTextNode("Wikkit"));
         launcher.setAttribute("aria-label", "Open Wikkit");
         launcher.setAttribute("aria-controls", "chatbot");
         launcher.hidden = !chatbot.classList.contains("chat-hidden");
@@ -342,13 +345,6 @@
             if (hadFocus) chatbot.querySelector(".chatbot-close").focus();
         }
 
-        document.getElementById("wikkit")?.addEventListener("click", () => {
-            if (chatbot.classList.contains("chat-hidden")) {
-                showChat();
-            } else {
-                hideChat();
-            }
-        });
         chatbot.querySelector(".chatbot-close").addEventListener("click", hideChat);
         launcher.addEventListener("click", showChat);
 

@@ -253,7 +253,7 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                             ["0px", "0px", "0px", "0px"],
                             ["0px", "40px", "40px", "0px"],
                         ]
-                        if header_classes.startswith("colored-poster-header"):
+                        if "colored-section-headers" in header_classes:
                             expected = [["0px"] * 4] * 3
                     else:
                         expected = [["40px"] * 4] * 3
@@ -442,6 +442,65 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
         content = await self.page.locator(".section-content").bounding_box()
         self.assertAlmostEqual(qr["height"], content["height"], delta=0.1)
         self.assertAlmostEqual(qr["x"] + qr["width"] + 32, content["x"], delta=0.1)
+
+    async def test_colored_section_headers_reach_edges_after_theme_apply(self) -> None:
+        await self.editor("arena")
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-editor.js"))
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-theme.js"))
+        await self.page.evaluate("""() => {
+            document.body.className = "blue corners-rounded technical";
+            window.fetch = async () => ({ok: true, json: async () => ({ok: true})});
+            document.querySelector('#information > .content').insertAdjacentHTML(
+                'beforebegin', '<div class="additional-information-qr"></div>');
+        }""")
+        await self.page.locator("#appearance").click()
+        await self.page.locator("#theme").click()
+        await self.page.locator("label:has(input[name='colored_section_headers'])").click()
+        await self.page.locator("#theme-apply").click()
+        self.assertTrue(await self.page.locator("body").evaluate(
+            "body => body.classList.contains('colored-section-headers') && "
+            "!body.classList.contains('colored-poster-header')",
+        ))
+        edges = await self.page.locator("#layout .section").evaluate_all("""sections =>
+            sections.map(section => {
+                const bounds = section.getBoundingClientRect();
+                const header = section.querySelector('.header').getBoundingClientRect();
+                const style = getComputedStyle(section);
+                const scale = bounds.width / section.offsetWidth;
+                return [
+                    header.left - bounds.left - parseFloat(style.borderLeftWidth) * scale,
+                    bounds.right - header.right - parseFloat(style.borderRightWidth) * scale,
+                ];
+            })
+        """)
+        for left, right in edges:
+            self.assertAlmostEqual(left, 0, delta=0.1)
+            self.assertAlmostEqual(right, 0, delta=0.1)
+
+    async def test_section_content_top_stays_fixed_when_header_options_change(self) -> None:
+        await self.editor("arena")
+        await self.page.evaluate("""() => {
+            document.querySelector('#information > .content').insertAdjacentHTML(
+                'beforebegin', '<div class="additional-information-qr"></div>');
+        }""")
+        positions = {}
+        for classes in ("blue colored-poster-header colored-section-headers",
+                        "blue", "blue colored-poster-header", "blue colored-section-headers"):
+            await self.page.locator("body").evaluate(
+                "(body, value) => { body.className = value; }", classes,
+            )
+            positions[classes] = await self.page.locator("#layout .section").evaluate_all("""sections =>
+                sections.map(section =>
+                    (section.querySelector('.content').getBoundingClientRect().top
+                        + parseFloat(getComputedStyle(section.querySelector('.content')).paddingTop)
+                            * section.getBoundingClientRect().width / section.offsetWidth)
+                    - section.getBoundingClientRect().top)
+            """)
+        baseline = positions["blue colored-poster-header colored-section-headers"]
+        for classes, values in positions.items():
+            with self.subTest(theme=classes):
+                for actual, expected in zip(values, baseline):
+                    self.assertAlmostEqual(actual, expected, delta=0.1)
 
     async def test_additional_information_qr_aligns_with_neighboring_sections(self) -> None:
         await self.editor("arena")

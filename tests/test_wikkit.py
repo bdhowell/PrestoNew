@@ -876,6 +876,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.page.reload()
         await expect(launcher).to_be_visible()
+        await expect(launcher.locator(".fa-solid.fa-hat-wizard")).to_have_attribute("aria-hidden", "true")
         self.assertTrue(await chatbot.evaluate("element => element.inert"))
         await launcher.click()
         await expect(close).to_be_focused()
