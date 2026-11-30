@@ -691,10 +691,6 @@ input[name="height"] {
     min-height: 0;
 }
 
-.colored-section-headers:not(.colored-poster-header) #information:has(> .additional-information-qr) {
-    row-gap: 0;
-}
-
 #information:has(> .additional-information-qr) > .header {
     grid-column: 1 / -1;
     grid-row: 1;
@@ -710,8 +706,11 @@ input[name="height"] {
     margin-right: 2rem;
 }
 
-.colored-poster-header.colored-section-headers #information > .additional-information-qr {
+.colored-section-headers #information > .additional-information-qr {
     margin-left: 3rem;
+}
+
+.colored-poster-header.colored-section-headers #information > .additional-information-qr {
     transform: translateY(-0.5rem);
 }
 

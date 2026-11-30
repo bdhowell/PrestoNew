@@ -42,6 +42,83 @@ class MathJaxSourceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_colored_headers_reach_section_edges_without_colored_poster_header(self) -> None:
+        await self.page.set_content("""<body class="blue colored-section-headers corners-rounded">
+            <div class="layout" style="width: 900px">
+                <div class="section"><div class="header">Heading</div><div class="content">Body</div></div>
+                <div class="section-parent">
+                    <div class="section"><div class="header">Left</div><div class="content">Body</div></div>
+                    <div id="information" class="section" style="height: 300px">
+                        <div class="header">Information</div>
+                        <div class="additional-information-qr"></div>
+                        <div class="content">Body</div>
+                    </div>
+                </div>
+                <div class="section-parent vertical">
+                    <div class="section"><div class="header">Stacked</div><div class="content">Body</div></div>
+                </div>
+            </div></body>""")
+        for stylesheet in ("layout", "themes"):
+            await self.page.add_style_tag(path=str(ROOT / f"static/css/{stylesheet}.css"))
+
+        for section in await self.page.locator(".section").all():
+            geometry = await section.evaluate("""section => {
+                const bounds = section.getBoundingClientRect();
+                const style = getComputedStyle(section);
+                const header = section.querySelector('.header').getBoundingClientRect();
+                return {
+                    left: header.left - bounds.left,
+                    right: bounds.right - header.right,
+                    borderLeft: parseFloat(style.borderLeftWidth),
+                    borderRight: parseFloat(style.borderRightWidth),
+                };
+            }""")
+            with self.subTest(section=await section.get_attribute("id")):
+                self.assertAlmostEqual(geometry["left"], geometry["borderLeft"], delta=0.1)
+                self.assertAlmostEqual(geometry["right"], geometry["borderRight"], delta=0.1)
+
+    async def test_header_options_preserve_section_content_top(self) -> None:
+        await self.page.set_content("""<body class="blue">
+            <div class="layout" style="width: 450px">
+                <div class="section">
+                    <div class="header"></div>
+                    <div class="content"><p>Body</p></div>
+                </div>
+                <div id="information" class="section" style="height: 400px">
+                    <div class="header"></div>
+                    <div class="additional-information-qr"></div>
+                    <div class="content"><p>Body</p></div>
+                </div>
+            </div></body>""")
+        for stylesheet in ("layout", "themes"):
+            await self.page.add_style_tag(path=str(ROOT / f"static/css/{stylesheet}.css"))
+
+        for font_size in (16, 32, 48):
+            await self.page.locator(".layout").evaluate(
+                "(el, size) => el.style.fontSize = `${size}px`", font_size,
+            )
+            for heading in ("", "Heading", "A longer section heading that wraps onto multiple lines"):
+                await self.page.locator(".header").evaluate_all(
+                    "(elements, text) => elements.forEach(el => el.textContent = text)", heading,
+                )
+                positions = {}
+                for classes in ("blue colored-poster-header colored-section-headers",
+                                "blue", "blue colored-poster-header",
+                                "blue colored-section-headers"):
+                    await self.page.locator("body").evaluate(
+                        "(el, value) => el.className = value", classes,
+                    )
+                    positions[classes] = await self.page.locator(".section").evaluate_all("""sections =>
+                        sections.map(section =>
+                            section.querySelector('.content p').getBoundingClientRect().top
+                            - section.getBoundingClientRect().top)
+                    """)
+                baseline = positions["blue colored-poster-header colored-section-headers"]
+                for classes, values in positions.items():
+                    with self.subTest(font_size=font_size, heading=heading, classes=classes):
+                        for actual, expected in zip(values, baseline):
+                            self.assertAlmostEqual(actual, expected, delta=0.1)
+
     async def test_header_options_preserve_section_content_insets(self) -> None:
         await self.page.set_content("""<body class="blue">
             <div class="layout" style="width: 900px">
@@ -112,7 +189,7 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(classes=classes, font_size=font_size):
                     self.assertAlmostEqual(heading["x"], content["x"], delta=0.1)
 
-    async def test_flush_header_doubles_height_and_aligns_text_with_body(self) -> None:
+    async def test_flush_header_preserves_height_and_aligns_text_with_body(self) -> None:
         await self.page.set_content("""<body class="blue colored-section-headers">
             <div class="layout" style="width: 900px">
                 <div class="section">
@@ -128,20 +205,21 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
                 "(el, size) => {el.style.fontSize = `${size}px`}", font_size,
             )
             baseline = await heading.bounding_box()
+            baseline_text = await heading.locator("span").bounding_box()
             await self.page.locator("body").evaluate("el => el.classList.add('colored-poster-header')")
             bounds = await heading.bounding_box()
             text = await heading.locator("span").bounding_box()
             body_left = await self.page.locator(".content").evaluate(
                 "el => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft)",
             )
-            self.assertAlmostEqual(bounds["height"], baseline["height"] * 2, delta=1)
+            self.assertAlmostEqual(bounds["height"], baseline["height"], delta=0.1)
             self.assertAlmostEqual(
-                text["y"] + text["height"] / 2, bounds["y"] + bounds["height"] / 2, delta=1,
+                text["y"] - bounds["y"], baseline_text["y"] - baseline["y"], delta=0.1,
             )
             self.assertAlmostEqual(text["x"], body_left, delta=0.1)
             self.assertEqual(await self.page.locator(".content").evaluate(
                 "el => getComputedStyle(el).paddingTop",
-            ), "48px")
+            ), "11.2px")
             self.assertEqual(await heading.evaluate(
                 "el => getComputedStyle(el).marginBottom",
             ), "0px")
@@ -154,10 +232,10 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await heading.bounding_box(), baseline)
             self.assertEqual(await self.page.locator(".content").evaluate(
                 "el => getComputedStyle(el).paddingTop",
-            ), "0px")
+            ), "11.2px")
             self.assertEqual(await heading.evaluate(
                 "el => getComputedStyle(el).marginBottom",
-            ), "16px")
+            ), "0px")
             content = await self.page.locator(".content").bounding_box()
             self.assertAlmostEqual(
                 content["y"] - baseline["y"] - baseline["height"], 16, delta=0.1,
@@ -179,7 +257,7 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
             await self.page.add_style_tag(path=str(ROOT / f"static/css/{stylesheet}.css"))
         for corner in ("square", "slightly-rounded", "rounded", "very-rounded"):
             await self.page.locator("body").evaluate(
-                "(el, corner) => {el.className = `blue colored-poster-header colored-section-headers corners-${corner}`}", corner,
+                "(el, corner) => {el.className = `blue colored-section-headers corners-${corner}`}", corner,
             )
             for section in await self.page.locator(".section").all():
                 geometry = await section.evaluate("""el => {
@@ -210,23 +288,25 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await row.locator(".section").first.evaluate(
                 "el => getComputedStyle(el).borderTopLeftRadius",
             ), "0px")
-            await self.page.locator("body").evaluate("el => el.classList.remove('colored-poster-header')")
             section = self.page.locator(".section").first
-            self.assertEqual(await section.evaluate("el => getComputedStyle(el).paddingTop"), "48px")
+            self.assertEqual(await section.evaluate("el => getComputedStyle(el).paddingTop"), "0px")
             self.assertEqual(await section.locator(".content").evaluate(
                 "el => getComputedStyle(el).paddingLeft",
-            ), "0px")
+            ), "48px")
             self.assertEqual(await section.locator(".header").evaluate(
                 "el => getComputedStyle(el).backgroundColor",
             ), "rgb(35, 99, 165)")
             self.assertEqual(await section.locator(".header").evaluate(
                 "el => getComputedStyle(el).borderTopLeftRadius",
-            ), {"square": "0px", "slightly-rounded": "10px", "rounded": "20px", "very-rounded": "30px"}[corner])
-            self.assertEqual(await row.evaluate("el => getComputedStyle(el).overflow"), "visible")
+            ), "0px")
         await self.page.locator("body").evaluate("el => el.classList.remove('colored-section-headers')")
+        self.assertEqual(await row.evaluate("el => getComputedStyle(el).overflow"), "visible")
+        self.assertEqual(await section.locator(".content").evaluate(
+            "el => getComputedStyle(el).paddingLeft",
+        ), "0px")
         self.assertEqual(await self.page.locator(".section").first.evaluate(
             "el => getComputedStyle(el).paddingTop",
-        ), "48px")
+        ), "0px")
 
     async def test_vertical_section_groups_are_contiguous_with_single_separators(self) -> None:
         await self.page.set_content("""<div class="section-parent vertical">
