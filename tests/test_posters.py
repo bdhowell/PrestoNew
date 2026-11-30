@@ -88,7 +88,10 @@ class PosterRouteTests(unittest.TestCase):
                 self.assertEqual(response.headers["cache-control"], "private, no-store")
                 document = html.fromstring(response.text)
                 self.assertEqual(document.find("body").get("data-page"), "posters-view")
-                back = document.xpath('//nav/a')[0]
+                brand, back = document.xpath('//nav/a')
+                self.assertEqual(brand.get("class"), "menu-brand")
+                self.assertEqual(brand.get("href"), "/")
+                self.assertEqual(back.get("class"), "menu-back")
                 self.assertEqual(back.get("href"), "/posters/list")
                 self.assertIn("Back to posters", back.text_content())
                 self.assertTrue(back.xpath("./strong/span"))
