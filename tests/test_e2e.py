@@ -240,7 +240,7 @@ class AuthorFlowTest(unittest.TestCase):
             self.assertTrue(pid and pid.isdigit(), "The editor has no poster ID")
 
             self.step("purchase and download the PDF")
-            page.locator("#print").click()
+            page.locator("#download").click()
             page.locator('#chatlog button[data-sends="ready"]').click()
             page.wait_for_url("**/account/download")
             with page.expect_download(timeout=5 * MINUTE) as pending:

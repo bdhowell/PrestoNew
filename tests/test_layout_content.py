@@ -1508,16 +1508,16 @@ class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
                 bounds = await self.page.evaluate("""() => {
                     const rect = id => document.getElementById(id).getBoundingClientRect();
                     const appearance = rect('appearance');
-                    const print = rect('print');
+                    const download = rect('download');
                     const status = rect('content-save-status');
                     const slider = rect('poster-zoom');
                     const value = rect('poster-zoom-value');
                     return {
                         leftInset: appearance.left, rightInset: innerWidth - value.right,
                         statusAfterPrint: Boolean(document.querySelector(
-                            '#editor-controls #print + #content-save-status')),
-                        statusLeft: status.left, printRight: print.right,
-                        statusTop: status.top, printBottom: print.bottom,
+                            '#editor-controls #download + #content-save-status')),
+                        statusLeft: status.left, downloadRight: download.right,
+                        statusTop: status.top, downloadBottom: download.bottom,
                         sliderGap: value.left - slider.right,
                         sliderTop: slider.top, valueBottom: value.bottom,
                         pageWidth: document.documentElement.scrollWidth,
@@ -1526,8 +1526,8 @@ class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertAlmostEqual(bounds["leftInset"], bounds["rightInset"], delta=0.1)
                 self.assertTrue(bounds["statusAfterPrint"])
                 if width == 1600:
-                    self.assertGreater(bounds["statusLeft"], bounds["printRight"])
-                    self.assertLess(bounds["statusTop"], bounds["printBottom"])
+                    self.assertGreater(bounds["statusLeft"], bounds["downloadRight"])
+                    self.assertLess(bounds["statusTop"], bounds["downloadBottom"])
                 self.assertAlmostEqual(bounds["sliderGap"], 6, delta=0.1)
                 self.assertLess(bounds["sliderTop"], bounds["valueBottom"])
                 self.assertLessEqual(bounds["pageWidth"], width)

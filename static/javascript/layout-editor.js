@@ -36,10 +36,10 @@
         });
     }
 
-    const print = document.getElementById("print");
-    if (print) {
+    const download = document.getElementById("download");
+    if (download) {
         let confirming = false;
-        print.addEventListener("click", async () => {
+        download.addEventListener("click", async () => {
             if (confirming) return;
             confirming = true;
             try {
