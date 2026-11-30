@@ -115,7 +115,10 @@ def horizontal_resize_groups(document: etree._Element) -> dict[str, int]:
     return groups
 
 
-async def layout(template: str, pid: int, *, uid: int, request: Request | None = None) -> str:
+async def layout(
+    template: str, pid: int, *, uid: int, request: Request | None = None,
+    read_only: bool = False,
+) -> str:
     """Render a fresh template, using the trusted owner's ID for all database reads."""
     if template not in posters.TEMPLATES:
         raise ValueError("Unknown poster template")
@@ -141,9 +144,9 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
     values["author"] = values["authors"]
     if request is None:
         request = Request({"type": "http", "headers": [], "state": {"user_id": uid}})
-    dimension_rules = await rules_for(uid, pid)
+    preset_errors = {} if read_only else (await rules_for(uid, pid)).preset_errors()
     raw = templates.env.get_template(f"layouts/{template}.html").render(
-        request=request, poster=poster, layout_template=template,
+        request=request, poster=poster, layout_template=template, read_only=read_only,
         user_name=(
             (getattr(request.state, "user", None) or {}).get("user-name")
             or identity.DEFAULT_NAME
@@ -154,7 +157,7 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
         theme_options=posters.THEME_PICKER_COLORS,
         font_sets=posters.installed_fonts(),
         poster_presets=posters.POSTER_PRESETS,
-        poster_preset_errors=dimension_rules.preset_errors(),
+        poster_preset_errors=preset_errors,
     )
     document = dom.document_fromstring(raw)
     sizing = posters.LayoutSizing.model_validate((poster.layout_settings or {}).get(template, {}))
@@ -237,14 +240,15 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
         f"--poster-font-scale: {poster.font_scale:.9f}; "
         + "; ".join(f"--{target}-font-scale: {value:g}" for target, value in poster.font_sizes.model_dump().items())
     ))
-    template_dialog = document.get_element_by_id("template-dialog")
-    template_dialog.set("data-width", str(poster.width))
-    template_dialog.set("data-height", str(poster.height))
-    template_dialog.set("data-units", poster.units)
-    font_controls = document.get_element_by_id("font-size-controls")
-    font_controls.set("data-pid", str(pid))
-    font_controls.set("data-sizing", poster.font_sizes.model_dump_json())
-    if poster.purchased:
+    if not read_only:
+        template_dialog = document.get_element_by_id("template-dialog")
+        template_dialog.set("data-width", str(poster.width))
+        template_dialog.set("data-height", str(poster.height))
+        template_dialog.set("data-units", poster.units)
+        font_controls = document.get_element_by_id("font-size-controls")
+        font_controls.set("data-pid", str(pid))
+        font_controls.set("data-sizing", poster.font_sizes.model_dump_json())
+    if read_only or poster.purchased:
         for element in document.xpath('//*[@contenteditable]'):
             element.set("contenteditable", "false")
     rendered = etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")

@@ -64,6 +64,7 @@ parameter and response details.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/posters/list` | List, search, sort, and view the user's posters. |
+| GET | `/posters/view?pid={pid}` | View an owned purchased poster with a scrollable canvas and zoom controls. |
 | POST | `/posters/check` | Check for an existing unpurchased poster before creating one. |
 | POST, GET | `/posters/open` | Open the current unpurchased poster. |
 | POST | `/posters/create` | Create or select an unpurchased poster. |

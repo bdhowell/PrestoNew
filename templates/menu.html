@@ -1,5 +1,9 @@
 <nav class="basic-menu" aria-label="Main navigation">
+    {% if read_only %}
+    <a class="menu-back" href="/posters/list"><strong><span aria-hidden="true">&larr;</span> Back to posters</strong></a>
+    {% else %}
     <a class="menu-brand" href="/">{{ app_name() }}</a>
+    {% endif %}
     <ul>
         <li><a href="/">Home</a></li>
         <li><a href="/wikkit/pricing">Pricing</a></li>

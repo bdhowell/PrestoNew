@@ -14,6 +14,7 @@ from playwright.async_api import Error as PlaywrightError
 import content
 import graphics
 import identity
+import layout
 import posters
 import poster_rendering
 from markupsafe import Markup
@@ -126,6 +127,26 @@ async def check_poster(request: Request) -> JSONResponse:
             "existing_poster": pid,
         }, status_code=409)
     return JSONResponse({"ok": True, "redirect": "/posters/create"})
+
+
+@router.get("/view", response_class=HTMLResponse)
+async def view_poster(request: Request, pid: int = Query(gt=0)) -> Response:
+    if getattr(request.state, "user_id", None) is None:
+        return RedirectResponse("/account/signin", status_code=303)
+    try:
+        poster = await _owned(request, pid)
+        if not poster.purchased:
+            return RedirectResponse(f"/posters/{pid}/open", status_code=303)
+        if poster.width is None or poster.height is None:
+            raise HTTPException(409, "This poster cannot be viewed because its dimensions are missing.")
+        template = poster.template if poster.template in posters.TEMPLATES else "arena"
+        rendered = await layout.layout(
+            template, pid, uid=_uid(request), request=request, read_only=True,
+        )
+    except (psycopg.Error, PlaywrightError, OSError, ValueError):
+        logger.exception("Could not render purchased poster %s", pid)
+        raise HTTPException(503, "Your poster could not be loaded. Please try again.") from None
+    return HTMLResponse(rendered, headers=layout.PRIVATE)
 
 
 @router.post("/open")

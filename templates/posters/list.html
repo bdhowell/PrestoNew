@@ -43,8 +43,7 @@
 <div class="poster-items {{ view }}">
 {% for poster in items %}
     <article class="poster-card{% if not poster.purchased %} current{% endif %}" data-poster-id="{{ poster.pid }}">
-        <a class="poster-link" href="{{ '/account/download?pid=' ~ poster.pid if poster.purchased else '/posters/' ~ poster.pid ~ '/open' }}"{% if poster.purchased %} data-download-poster data-poster-name="{{ poster.name }}"{% endif %}>
-            {% if view == "grid" or not poster.purchased %}
+        <a class="poster-link" href="{{ '/posters/view?pid=' ~ poster.pid if poster.purchased else '/posters/' ~ poster.pid ~ '/open' }}">
             <div class="poster-thumbnail" aria-hidden="true">
                 {% if poster.purchased %}
                 <iframe src="/posters/{{ poster.pid }}/preview" title="Preview of {{ poster.name }}" loading="lazy" tabindex="-1" data-thumbnail></iframe>
@@ -52,7 +51,6 @@
                 <img src="/posters/{{ poster.pid }}/thumbnail" alt="Preview of {{ poster.name }}" loading="lazy" data-thumbnail>
                 {% endif %}
             </div>
-            {% endif %}
             <h2>{{ poster.name }}</h2>
             <p>{% if not poster.purchased %}<strong>Current unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
             <p>Conference: {% if poster.conference_date %}{{ poster.conference_date.strftime("%B %d, %Y") }}{% else %}Not set{% endif %}</p>

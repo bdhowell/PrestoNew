@@ -3,6 +3,7 @@
       </div>
     </div>
     <div id="controls" aria-label="Poster controls">
+        {% if not read_only %}
         <div id="editor-controls">
             <button id="appearance" aria-label="Appearance" title="Appearance" aria-expanded="false" aria-controls="appearance-controls"><i class="fa-solid fa-eye"></i></button>
             <div id="appearance-controls" class="appearance-controls" role="group" aria-label="Appearance controls" hidden>
@@ -54,6 +55,9 @@
             | <button id="print" aria-label="Print" title="Print"><i class="fa-solid fa-print"></i></button>
             <output id="content-save-status" role="status" aria-live="polite"></output>
         </div>
+        {% else %}
+        <output id="content-save-status" role="status" aria-live="polite"></output>
+        {% endif %}
         <div id="zoom-controls">
             <label for="poster-zoom">Zoom</label>
             <input id="poster-zoom" type="range" min="1" max="100" step="any" value="100"
@@ -61,6 +65,7 @@
             <output id="poster-zoom-value" for="poster-zoom">100%</output>
         </div>
     </div>
+    {% if not read_only %}
     <dialog id="graphics-dialog" aria-labelledby="graphics-dialog-title">
         <h2 id="graphics-dialog-title">Insert a graphic</h2>
         <p>Select a source graphic. Double-click to preview it.</p>
@@ -216,5 +221,6 @@
             </div>
         </form>
     </dialog>
+    {% endif %}
 </body>
 </html>
