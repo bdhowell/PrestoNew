@@ -936,7 +936,7 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
             "https://presto.test/**", lambda route: route.fulfill(body="<!doctype html>"),
         )
         await self.page.goto("https://presto.test/")
-        await self.page.set_content('<body><button id="wikkit">Wikkit</button></body>')
+        await self.page.set_content("<body></body>")
         await self.page.add_style_tag(path=str(ROOT / "static/css/router.css"))
         await self.page.evaluate("""() => {
             class MockWebSocket extends EventTarget {
@@ -1137,31 +1137,51 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         await self.page.add_style_tag(path=str(ROOT / "static/css/layout.css"))
         self.assertEqual(await handle.evaluate(appearance), public)
 
-    async def test_wikkit_button_toggles_chatbot_visibility_and_accessibility(self) -> None:
+    async def test_wikkit_tab_reopens_chatbot_with_hat_and_preserves_chat(self) -> None:
         chatbot = self.page.locator("#chatbot")
-        button = self.page.locator("#wikkit")
+        launcher = self.page.locator(".chatbot-launcher")
+        await self.page.add_style_tag(content=".fa-hat-wizard { display: inline-block; width: 1em; height: 1em; }")
+        await self.page.evaluate("""() => {
+            window.originalChatlog = document.getElementById('chatlog');
+            originalChatlog.textContent = 'Saved conversation';
+        }""")
 
         self.assertEqual(
             await chatbot.evaluate("element => getComputedStyle(element).transitionDuration"),
             "0.44s, 0s",
         )
         self.assertEqual(await chatbot.evaluate("element => getComputedStyle(element).visibility"), "visible")
-        await button.click()
+        self.assertEqual(await self.page.locator("#wikkit").count(), 0)
+        await chatbot.locator(".chatbot-close").click()
         self.assertTrue(
             await chatbot.evaluate("element => element.classList.contains('chat-hidden')"),
         )
         self.assertTrue(await chatbot.evaluate("element => element.inert"))
         self.assertEqual(await chatbot.get_attribute("aria-hidden"), "true")
+        self.assertTrue(await launcher.is_visible())
+        self.assertEqual(await launcher.get_attribute("aria-label"), "Open Wikkit")
+        self.assertEqual(await launcher.locator(".fa-solid.fa-hat-wizard").get_attribute("aria-hidden"), "true")
+        icon_before_text = await launcher.evaluate("""element => {
+            const icon = element.querySelector('.fa-hat-wizard').getBoundingClientRect();
+            const text = document.createRange();
+            text.selectNode(element.lastChild);
+            return icon.right <= text.getBoundingClientRect().left;
+        }""")
+        self.assertTrue(icon_before_text)
         await self.page.wait_for_function(
             "getComputedStyle(document.getElementById('chatbot')).visibility === 'hidden'",
         )
 
-        await button.click()
+        await launcher.click()
         self.assertFalse(
             await chatbot.evaluate("element => element.classList.contains('chat-hidden')"),
         )
         self.assertFalse(await chatbot.evaluate("element => element.inert"))
         self.assertIsNone(await chatbot.get_attribute("aria-hidden"))
+        self.assertTrue(await self.page.evaluate(
+            "document.getElementById('chatlog') === window.originalChatlog",
+        ))
+        self.assertEqual(await chatbot.locator("#chatlog").text_content(), "Saved conversation")
         await self.page.wait_for_function(
             "getComputedStyle(document.getElementById('chatbot')).visibility === 'visible'",
         )
@@ -1170,8 +1190,7 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         await self.page.goto("https://presto.test/layout")
         await self.page.set_content(
             '<body data-wikkit-offline="true"><nav class="basic-menu">'
-            '<a class="menu-brand">Presto</a><ul><li>Account</li></ul></nav>'
-            '<button id="wikkit">Wikkit</button></body>',
+            '<a class="menu-brand">Presto</a><ul><li>Account</li></ul></nav></body>',
         )
         for stylesheet in ("main.css", "layout.css", "router.css"):
             await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
@@ -1479,6 +1498,7 @@ class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
     async def test_toolbar_status_and_zoom_alignment(self) -> None:
         await self.load_editor()
         await self.page.add_style_tag(path=str(ROOT / "static/css/layout.css"))
+        self.assertEqual(await self.page.locator("#wikkit").count(), 0)
         await self.page.locator("#content-save-status").evaluate(
             "element => element.textContent = 'Changes saved.'",
         )
@@ -1488,26 +1508,26 @@ class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
                 bounds = await self.page.evaluate("""() => {
                     const rect = id => document.getElementById(id).getBoundingClientRect();
                     const appearance = rect('appearance');
-                    const wikkit = rect('wikkit');
+                    const print = rect('print');
                     const status = rect('content-save-status');
                     const slider = rect('poster-zoom');
                     const value = rect('poster-zoom-value');
                     return {
                         leftInset: appearance.left, rightInset: innerWidth - value.right,
-                        statusAfterWikkit: Boolean(document.querySelector(
-                            '#editor-controls #wikkit + #content-save-status')),
-                        statusLeft: status.left, wikkitRight: wikkit.right,
-                        statusTop: status.top, wikkitBottom: wikkit.bottom,
+                        statusAfterPrint: Boolean(document.querySelector(
+                            '#editor-controls #print + #content-save-status')),
+                        statusLeft: status.left, printRight: print.right,
+                        statusTop: status.top, printBottom: print.bottom,
                         sliderGap: value.left - slider.right,
                         sliderTop: slider.top, valueBottom: value.bottom,
                         pageWidth: document.documentElement.scrollWidth,
                     };
                 }""")
                 self.assertAlmostEqual(bounds["leftInset"], bounds["rightInset"], delta=0.1)
-                self.assertTrue(bounds["statusAfterWikkit"])
+                self.assertTrue(bounds["statusAfterPrint"])
                 if width == 1600:
-                    self.assertGreater(bounds["statusLeft"], bounds["wikkitRight"])
-                    self.assertLess(bounds["statusTop"], bounds["wikkitBottom"])
+                    self.assertGreater(bounds["statusLeft"], bounds["printRight"])
+                    self.assertLess(bounds["statusTop"], bounds["printBottom"])
                 self.assertAlmostEqual(bounds["sliderGap"], 6, delta=0.1)
                 self.assertLess(bounds["sliderTop"], bounds["valueBottom"])
                 self.assertLessEqual(bounds["pageWidth"], width)

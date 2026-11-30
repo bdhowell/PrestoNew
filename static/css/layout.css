@@ -314,7 +314,6 @@ input[name="height"] {
     color: rgb(255, 100, 100);
 }
 
-#editor-controls #wikkit,
 #editor-controls #auto-fit {
     color: rgb(244, 211, 94);
 }
@@ -993,7 +992,7 @@ body[data-page="account-purchase"] {
     text-align: center;
 }
 
-body[data-purchased="true"] #editor-controls > :not(#print):not(#wikkit):not(#content-save-status),
+body[data-purchased="true"] #editor-controls > :not(#print):not(#content-save-status),
 body[data-purchased="true"] dialog {
     display: none;
 }
