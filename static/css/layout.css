@@ -703,11 +703,12 @@ input[name="height"] {
     min-width: 0;
     min-height: 0;
     margin-right: 2rem;
+    transform: translateY(-1rem);
 }
 
 .colored-section-headers #information > .additional-information-qr {
     margin-left: 3rem;
-    transform: translateY(-0.5rem);
+    transform: translateY(-1.5rem);
 }
 
 #information:has(> .additional-information-qr) > .content {
