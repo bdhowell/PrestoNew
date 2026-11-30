@@ -512,7 +512,7 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
             document.querySelector('#information > .content').insertAdjacentHTML(
                 'beforebegin', '<div class="additional-information-qr"><img alt="QR code"></div>');
         }""")
-        for classes in ("blue", "blue colored-section-headers",
+        for classes in ("blue", "blue colored-poster-header", "blue colored-section-headers",
                         "blue colored-poster-header colored-section-headers"):
             with self.subTest(theme=classes):
                 await self.page.locator("body").evaluate(
@@ -532,6 +532,23 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                     for part in ("section", "heading", "content"):
                         self.assertAlmostEqual(position[part], positions[0][part], delta=0.5,
                                                msg=f"{classes}: {positions}")
+                offset = await self.page.locator("#information").evaluate("""section => {
+                    const qr = section.querySelector('.additional-information-qr');
+                    const top = qr.getBoundingClientRect().top;
+                    const original = qr.style.transform;
+                    qr.style.transform = 'none';
+                    const unshifted = qr.getBoundingClientRect().top;
+                    qr.style.transform = original;
+                    return {
+                        shift: top - unshifted,
+                        scale: section.getBoundingClientRect().width / section.offsetWidth,
+                        rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+                    };
+                }""")
+                expected_rem = 1.5 if "colored-section-headers" in classes else 1
+                self.assertAlmostEqual(
+                    offset["shift"] / offset["scale"], -expected_rem * offset["rem"], delta=0.1,
+                )
                 if classes == "blue colored-poster-header colored-section-headers":
                     bounds = await self.page.locator("#information").evaluate("""section => {
                         const heading = section.querySelector('.header').getBoundingClientRect();
@@ -542,9 +559,10 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                         return {
                             qrCenter: (qr.top + qr.bottom) / 2,
                             areaCenter: (heading.bottom + sectionBounds.bottom - border * scale) / 2,
+                            shift: parseFloat(getComputedStyle(document.documentElement).fontSize) * scale,
                         };
                     }""")
-                    self.assertAlmostEqual(bounds["qrCenter"], bounds["areaCenter"], delta=0.2)
+                    self.assertAlmostEqual(bounds["qrCenter"], bounds["areaCenter"] - bounds["shift"], delta=0.2)
 
     async def test_preview_sections_have_white_backgrounds_across_themes(self) -> None:
         for theme in posters.THEME_COLORS:
