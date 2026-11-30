@@ -181,7 +181,7 @@
 }
 
 .colored-section-headers .layout .section > .header {
-    padding: 0.4em 0 0.5em 2rem;
+    padding: 0.4em 0 0.5em;
     margin-bottom: 1rem;
     color: var(--heading-text-color);
     background: var(--heading-background-color);
