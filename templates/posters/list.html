@@ -1,6 +1,9 @@
 {% extends "page.html" %}
 {% block title %}My posters - {{ app_name() }}{% endblock %}
-{% block scripts %}<script src="/static/javascript/posters/router.js" defer></script>{% endblock %}
+{% block scripts %}
+<script src="/static/javascript/poster-download.js" defer></script>
+<script src="/static/javascript/posters/router.js" defer></script>
+{% endblock %}
 {% block content %}
 <header class="posters-heading">
     <h1>My posters</h1>

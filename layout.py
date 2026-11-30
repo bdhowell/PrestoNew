@@ -161,6 +161,7 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
     layout_element = document.get_element_by_id("layout")
     layout_element.set("data-resize-settings", sizing.model_dump_json())
     layout_element.set("data-pid", str(pid))
+    layout_element.set("data-purchased", "true" if poster.purchased else "false")
     layout_element.set("data-template", template)
     layout_element.set("data-graphics-safe-dpi", str(graphics.GRAPHICS_SAFE_DPI))
     layout_element.set("data-profile-validation-interval", str(profile_validation_interval()))
@@ -243,6 +244,9 @@ async def layout(template: str, pid: int, *, uid: int, request: Request | None =
     font_controls = document.get_element_by_id("font-size-controls")
     font_controls.set("data-pid", str(pid))
     font_controls.set("data-sizing", poster.font_sizes.model_dump_json())
+    if poster.purchased:
+        for element in document.xpath('//*[@contenteditable]'):
+            element.set("contenteditable", "false")
     rendered = etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
     widths = await balance_header_widths(rendered, width * 96)
     for selector, percentage in widths.items():
@@ -281,9 +285,6 @@ async def edit_layout(
         if pid is not None:
             raise HTTPException(404, "Poster not found")
         return RedirectResponse("/posters/list", status_code=303)
-    if poster.purchased:
-        return RedirectResponse(f"/posters/{poster.pid}/open", status_code=303)
-
     if pid is not None:
         session = identity.session(request)
         if session is None:
@@ -301,6 +302,11 @@ async def edit_layout(
     except (psycopg.Error, PlaywrightError, OSError, ValueError):
         logger.exception("Could not render poster %s", poster.pid)
         raise HTTPException(503, "Your layout could not be loaded.") from None
+    if poster.purchased and session is not None and session.get("purchase_download") == poster.pid:
+        document = dom.document_fromstring(rendered)
+        document.find("body").set("data-purchase-download", "true")
+        rendered = etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
+        session.pop("purchase_download")
     return HTMLResponse(rendered, headers=PRIVATE)
 
 

@@ -10,34 +10,23 @@
         message.textContent = "Preparing your printable PDF...";
         try {
             const endpoint = new URL(link.dataset.downloadUrl || link.href, location.href);
-            const response = await fetch(endpoint.href, {credentials: "same-origin"});
-            if (!response.ok) {
-                const error = await response.json();
-                if (error.say) {
-                    await window.wikkit.say(error.say);
-                    message.textContent = "";
-                    return;
-                }
-                throw new Error(error.detail || "Your poster could not be downloaded. Please try again.");
-            }
-            if (response.headers.get("Content-Type")?.split(";")[0] !== "application/pdf") {
-                throw new Error("The server did not return a printable PDF. Please sign in and try again.");
-            }
-            const url = URL.createObjectURL(await response.blob());
-            const download = document.createElement("a");
-            download.href = url;
-            download.download = `poster-${endpoint.searchParams.get("pid")}.pdf`;
-            document.body.append(download);
-            download.click();
-            download.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            await window.downloadPosterPdf(endpoint.searchParams.get("pid"));
             const name = document.createElement("span");
             name.textContent = link.dataset.posterName;
             await window.wikkit.say(`<p>I&rsquo;ve downloaded a copy of ${name.innerHTML}.</p>`);
             message.textContent = "";
         } catch (error) {
+            if (error.redirect) {
+                window.location.assign(error.redirect);
+                return;
+            }
             console.error("Poster download failed", error);
-            message.textContent = error.message;
+            if (error.say) {
+                await window.wikkit.say(error.say);
+                message.textContent = "";
+            } else {
+                message.textContent = error.message;
+            }
         } finally {
             downloading = false;
         }

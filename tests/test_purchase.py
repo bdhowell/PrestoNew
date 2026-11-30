@@ -17,7 +17,7 @@ from starlette.requests import HTTPConnection
 import layout
 import poster_rendering
 import posters
-from routers import account
+from routers import account, system
 
 
 DRAFT = posters.Poster(11, "Research", None, 36, 48, None, None, False, None, units="in")
@@ -43,6 +43,7 @@ class PurchaseRouteTests(unittest.TestCase):
 
         application = FastAPI(dependencies=[Depends(identity)])
         application.include_router(account.router)
+        application.include_router(system.router)
         self.client = TestClient(application)
 
     def test_purchase_page_is_a_placeholder_and_displays_configured_price(self) -> None:
@@ -50,15 +51,16 @@ class PurchaseRouteTests(unittest.TestCase):
             response = self.client.get("/account/purchase")
         self.assertEqual(response.status_code, 200)
         self.assertIn("$12.50", response.text)
-        self.assertIn("Online payment will be available here", response.text)
+        self.assertIn('id="buy-poster"', response.text)
 
     def test_confirmed_purchase_records_the_configured_amount(self) -> None:
         with patch.dict(os.environ, {"POSTER_PRICE": "12.50"}):
             response = self.client.post("/account/purchase", json={"pid": 11})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "redirect": "/account/download"})
+        self.assertEqual(response.json(), {"ok": True, "redirect": "/layout/edit"})
         self.store.purchase.assert_awaited_once_with(7, 11, Decimal("12.50"), ANY)
         self.assertEqual(self.session["poster_id"], 11)
+        self.assertEqual(self.session["purchase_download"], 11)
 
     def test_repeat_purchase_is_idempotent(self) -> None:
         self.store.get.return_value = PURCHASED
@@ -132,12 +134,150 @@ class PurchaseRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
 
     def test_unpurchased_poster_cannot_be_downloaded(self) -> None:
-        response = self.client.get("/account/download")
-        self.assertEqual(response.status_code, 409)
+        self.store.get.return_value = replace(DRAFT, pid=12)
+        with patch.dict(os.environ, {"POSTER_PRICE": "12.50"}):
+            response = self.client.get("/account/download?pid=12")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('id="buy-poster"', response.text)
+        self.assertIn('data-pid="12"', response.text)
+        self.assertEqual(self.session["poster_id"], 12)
+        self.store.purchase.assert_not_awaited()
         self.store.record_download.assert_not_awaited()
+
+    def test_pdf_request_for_reversed_purchase_requires_checkout(self) -> None:
+        response = self.client.get("/account/download?pid=11", headers={"Accept": "application/pdf"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["redirect"], "/account/download?pid=11")
+        self.store.purchase.assert_not_awaited()
+        self.store.record_download.assert_not_awaited()
+
+    def test_unprint_reverses_only_selected_owned_poster_and_clears_pending_download(self) -> None:
+        self.session["purchase_download"] = 11
+        self.store.unprint.return_value = True
+        response = self.client.post("/system/unprint", json={"pid": 99})
+        self.assertEqual(response.json(), {"ok": True, "redirect": "/layout/edit"})
+        self.store.unprint.assert_awaited_once_with(7, 11)
+        self.assertNotIn("purchase_download", self.session)
+
+    def test_unprint_requires_selected_purchase_and_same_origin_json(self) -> None:
+        self.store.unprint.return_value = False
+        self.assertEqual(self.client.post("/system/unprint", json={}).status_code, 409)
+        self.assertEqual(self.client.get("/system/unprint").status_code, 405)
+        self.assertEqual(self.client.post("/system/unprint", content="").status_code, 415)
+        self.assertEqual(self.client.post(
+            "/system/unprint", json={}, headers={"Origin": "https://other.test"},
+        ).status_code, 403)
+        self.session.clear()
+        self.assertEqual(self.client.post("/system/unprint", json={}).status_code, 409)
 
 
 class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
+    async def test_buy_redirects_downloads_thanks_and_print_does_not_repurchase(self) -> None:
+        session = {"poster_id": 11}
+        store = AsyncMock()
+        store.get.return_value = DRAFT
+        store.record_download.return_value = True
+        store.download_retry_at.return_value = None
+
+        async def purchase(*args):
+            store.get.return_value = PURCHASED
+            return True
+
+        store.purchase.side_effect = purchase
+
+        async def identity(connection: HTTPConnection) -> None:
+            connection.state.user_id = 7
+            connection.state.user = {"user-name": "Ada <img src=x>"}
+            connection.scope["session"] = session
+
+        application = FastAPI(dependencies=[Depends(identity)])
+        application.include_router(account.router)
+        application.include_router(layout.router)
+        rendered = """
+            <html><head><script src="/static/javascript/wikkit.js"></script>
+            <script src="/static/javascript/poster-download.js" defer></script>
+            <script src="/static/javascript/layout-editor.js" defer></script>
+            <script>document.addEventListener("DOMContentLoaded", () => {
+                window.wikkit = connect();
+            });</script></head>
+            <body data-purchased="true" data-user-name="Ada &lt;img src=x&gt;">
+                <div id="editor-controls"><button id="print">Print</button></div>
+                <div id="layout" data-pid="11"></div>
+            </body></html>
+        """
+        with (
+            patch.object(posters, "store", return_value=store),
+            patch.dict(os.environ, {"POSTER_PRICE": "12.50"}),
+            patch.object(layout, "layout", AsyncMock(return_value=rendered)),
+            patch.object(account.graphics, "embed_sources", AsyncMock(side_effect=lambda text, *_: text)),
+            patch.object(poster_rendering, "poster_pdf", AsyncMock(return_value=b"%PDF-test")),
+            TestClient(application) as client,
+        ):
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.launch()
+                try:
+                    page = await browser.new_page(accept_downloads=True)
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+
+                    async def serve(route):
+                        url = route.request.url
+                        path = url.split("https://presto.test", 1)[1]
+                        if path == "/static/javascript/wikkit.js":
+                            await route.fulfill(content_type="text/javascript", body="""
+                                window.messages = [];
+                                window.connect = () => ({say: text => messages.push(text)});
+                            """)
+                        elif path.startswith("/static/"):
+                            file = poster_rendering.ROOT / path.lstrip("/")
+                            await route.fulfill(
+                                content_type="text/css" if file.suffix == ".css" else "text/javascript",
+                                body=file.read_bytes(),
+                            )
+                        else:
+                            response = client.request(
+                                route.request.method, path, content=route.request.post_data,
+                                headers={"Content-Type": "application/json",
+                                         "Accept": route.request.headers.get("accept", "")},
+                            )
+                            await route.fulfill(
+                                status=response.status_code, headers=dict(response.headers),
+                                body=response.content,
+                            )
+
+                    await page.route("https://presto.test/**", serve)
+                    await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(
+                        content_type="text/css", body="",
+                    ))
+                    await page.goto("https://presto.test/account/download")
+                    button = page.locator("#buy-poster")
+                    bounds = await button.bounding_box()
+                    viewport = page.viewport_size
+                    self.assertAlmostEqual(bounds["x"] + bounds["width"] / 2, viewport["width"] / 2, delta=1)
+                    self.assertAlmostEqual(bounds["y"] + bounds["height"] / 2, viewport["height"] / 2, delta=1)
+                    self.assertIn("Aladin", await button.evaluate("element => getComputedStyle(element).fontFamily"))
+                    store.purchase.assert_not_awaited()
+                    async with page.expect_download() as downloaded:
+                        await button.click()
+                    await page.wait_for_url("**/layout/edit")
+                    self.assertEqual((await downloaded.value).suggested_filename, "poster-11.pdf")
+                    self.assertEqual(await page.evaluate("messages"), [
+                        "<p>Thank you, Ada &lt;img src=x&gt;, for purchasing your poster!</p>",
+                    ])
+                    store.purchase.assert_awaited_once()
+                    async with page.expect_download():
+                        await page.locator("#print").click()
+                    store.purchase.assert_awaited_once()
+                    self.assertEqual(store.record_download.await_count, 2)
+                    self.assertEqual(errors, [])
+                    store.get.return_value = DRAFT
+                    await page.locator("#print").click()
+                    await page.wait_for_url("**/account/download?pid=11")
+                    self.assertTrue(await page.locator("#buy-poster").is_visible())
+                    store.purchase.assert_awaited_once()
+                finally:
+                    await browser.close()
+
     async def test_cooldown_is_spoken_by_wikkit(self) -> None:
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch()
@@ -155,6 +295,9 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                 await page.route("https://presto.test/account/download?pid=11", lambda route: route.fulfill(
                     status=429, content_type="application/json",
                     body='{"detail":"Wait", "say":"<p>Ada, wait one minute.</p>"}',
+                ))
+                await page.add_script_tag(path=str(
+                    poster_rendering.ROOT / "static/javascript/poster-download.js",
                 ))
                 await page.add_script_tag(path=str(
                     poster_rendering.ROOT / "static/javascript/posters/router.js",
@@ -201,6 +344,9 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                         if success:
                             async with page.expect_download() as downloaded:
                                 await page.add_script_tag(path=str(
+                                    poster_rendering.ROOT / "static/javascript/poster-download.js",
+                                ))
+                                await page.add_script_tag(path=str(
                                     poster_rendering.ROOT / "static/javascript/posters/router.js",
                                 ))
                                 if not automatic:
@@ -213,6 +359,9 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                             if automatic:
                                 self.assertNotIn("download=", page.url)
                         else:
+                            await page.add_script_tag(path=str(
+                                poster_rendering.ROOT / "static/javascript/poster-download.js",
+                            ))
                             await page.add_script_tag(path=str(
                                 poster_rendering.ROOT / "static/javascript/posters/router.js",
                             ))
@@ -421,7 +570,10 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                     """() => {
                         window.purchaseEvents = [];
                         window.wikkit.requestResponse = () => Promise.resolve("ready");
-                        window.flushPosterContent = async () => purchaseEvents.push("flush");
+                        window.flushPosterContent = async () => {
+                            purchaseEvents.push("flush");
+                            throw new Error("stop before navigation");
+                        };
                         window.fetch = async () => {
                             purchaseEvents.push("purchase");
                             throw new Error("stop before navigation");
@@ -430,10 +582,10 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                 )
                 await page.locator("#print").click()
                 await page.wait_for_function(
-                    "window.purchaseEvents.length === 2 && window.messages.length === 4"
+                    "window.purchaseEvents.length === 1 && window.messages.length === 4"
                 )
                 self.assertEqual(
-                    await page.evaluate("window.purchaseEvents"), ["flush", "purchase"]
+                    await page.evaluate("window.purchaseEvents"), ["flush"]
                 )
             finally:
                 await browser.close()

@@ -284,6 +284,11 @@ adjustments, including column, row, and section sizes. They retain the editor's
 font set, font sizing, and Google Fonts stylesheet; export requires access to
 Google Fonts and reports a rendering error rather than downloading a PDF with
 failed font loads.
+Print saves the draft and opens `/account/download` for purchase confirmation.
+Until Stripe checkout is integrated, the centered Aladin Buy button records
+`POSTER_PRICE`, returns to the read-only layout, and downloads the PDF while
+Wikkit thanks the buyer by name. `POST /system/unprint` with `{}` reverses the
+selected owned poster's purchase without deleting download history or cooldowns.
 After each download, the same poster has a random cooldown of 1 through
 `PRINT_INTERVAL` minutes (default 1). Wikkit reports the remaining wait and,
 when `PRINT_INTERVAL` is below `PRINT_INTERVAL_THRESHOLD` (default 3), the

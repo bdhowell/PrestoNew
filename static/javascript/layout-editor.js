@@ -4,6 +4,7 @@
     const toolbar = document.getElementById("editor-controls");
     if (!toolbar) return;
 
+    const purchased = document.body.dataset.purchased === "true";
     const sources = document.getElementById("sources");
     if (sources) {
         sources.addEventListener("click", async () => {
@@ -43,6 +44,10 @@
             confirming = true;
             try {
                 const poster = document.getElementById("layout");
+                if (purchased) {
+                    await window.downloadPosterPdf(Number(poster.dataset.pid));
+                    return;
+                }
                 const name = (document.body.dataset.userName || "there").replace(
                     /[&<>"']/g,
                     character => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[character],
@@ -59,26 +64,42 @@
                         throw new Error("Poster changes could not be saved. Please try again.");
                     }
                     await window.flushPosterContent();
-                    const result = await fetch("/account/purchase", {
-                        method: "POST",
-                        headers: {"Content-Type": "application/json"},
-                        body: JSON.stringify({pid: Number(poster?.dataset.pid)}),
-                    });
-                    const body = await result.json();
-                    if (!result.ok || body.ok !== true || body.redirect !== "/account/download") {
-                        throw new Error(body.detail || "Your poster could not be purchased. Please try again.");
-                    }
-                    window.location.assign(body.redirect);
+                    window.location.assign("/account/download");
                     return;
                 }
                 window.wikkit.say("<p>All right. Keep working on your poster, and let me know when it&rsquo;s ready.</p>");
             } catch (error) {
-                console.error("Could not complete poster purchase", error);
-                window.wikkit.say("<p>I couldn&rsquo;t complete that request. Please try again.</p>");
+                if (error.redirect) {
+                    window.location.assign(error.redirect);
+                    return;
+                }
+                console.error("Could not print poster", error);
+                window.wikkit.say(error.say || "<p>I couldn&rsquo;t complete that request. Please try again.</p>");
             } finally {
                 confirming = false;
             }
         });
+    }
+
+    if (purchased) {
+        if (document.body.dataset.purchaseDownload === "true") {
+            document.addEventListener("DOMContentLoaded", async () => {
+                const name = document.createElement("span");
+                name.textContent = document.body.dataset.userName;
+                window.wikkit.say(`<p>Thank you, ${name.innerHTML}, for purchasing your poster!</p>`);
+                try {
+                    await window.downloadPosterPdf(Number(document.getElementById("layout").dataset.pid));
+                } catch (error) {
+                    if (error.redirect) {
+                        window.location.assign(error.redirect);
+                        return;
+                    }
+                    console.error("Purchased poster download failed", error);
+                    window.wikkit.say(error.say || "<p>Your purchase is saved, but the PDF could not be downloaded. Please try Print again.</p>");
+                }
+            }, {once: true});
+        }
+        return;
     }
 
     const controlGroups = ["extended", "appearance"]

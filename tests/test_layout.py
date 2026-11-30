@@ -540,11 +540,18 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertEqual(response.headers["location"], "/posters/list")
         self.store.get.assert_not_awaited()
 
-    def test_purchased_poster_redirects_to_open_for_download(self) -> None:
+    def test_purchased_poster_renders_read_only_and_downloads_purchase_once(self) -> None:
         self.store.get.return_value = replace(DRAFT, purchased=True)
+        self.session["purchase_download"] = 11
         response = self.client.get("/layout/layout", follow_redirects=False)
-        self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.headers["location"], "/posters/11/open")
+        self.assertEqual(response.status_code, 200)
+        document = html.fromstring(response.text)
+        self.assertEqual(document.find("body").get("data-purchased"), "true")
+        self.assertEqual(document.find("body").get("data-purchase-download"), "true")
+        self.assertNotIn("purchase_download", self.session)
+        self.assertNotIn("layout-content.js", response.text)
+        self.assertEqual(set(document.xpath('//*[@contenteditable]/@contenteditable')), {"false"})
+        self.assertNotIn("data-purchase-download", self.client.get("/layout/edit").text)
 
     def test_explicit_poster_is_selected_before_saving_resumption(self) -> None:
         self.session.clear()

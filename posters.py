@@ -413,6 +413,25 @@ class PosterStore:
         self.invalidate(uid, pid)
         return True
 
+    async def unprint(self, uid: int, pid: int) -> bool:
+        """Reverse the selected poster's purchase without deleting download history."""
+        connection = await self._connect()
+        async with connection:
+            cursor = await connection.execute(
+                "SELECT pid FROM poster WHERE uid = %s AND pid = %s FOR UPDATE",
+                (uid, pid),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            cursor = await connection.execute(
+                "DELETE FROM purchase WHERE uid = %s AND pid = %s RETURNING pid",
+                (uid, pid),
+            )
+            if await cursor.fetchone() is None:
+                return False
+        self.invalidate(uid, pid)
+        return True
+
     async def download_retry_at(
         self, pid: int, connection: psycopg.AsyncConnection | None = None,
     ) -> datetime | None:

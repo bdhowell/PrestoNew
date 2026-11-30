@@ -1,13 +1,14 @@
-{% extends "account/base.html" %}
+{% extends "page.html" %}
 
 {% block title %}Purchase your poster · {{ app_name() }}{% endblock %}
+{% block styles %}
+    <link rel="stylesheet" href="/static/css/layout.css">
+{% endblock %}
+{% block scripts %}
+    <script src="/static/javascript/account/purchase.js" defer></script>
+{% endblock %}
 {% block content %}
-    {% include "brand.html" %}
-    <section class="panel">
-        <h2>Purchase your poster</h2>
-        <p><strong>{{ poster.name }}</strong></p>
-        <p>Price: {{ price }}</p>
-        <p>Online payment is not available yet. You can return to your poster and continue editing.</p>
-        <p><a href="/layout/edit">Return to poster</a></p>
-    </section>
+    <button id="buy-poster" type="button" data-pid="{{ poster.pid }}"
+            aria-label="Buy your poster for {{ price }}" title="{{ price }}">Buy</button>
+    <p id="purchase-status" role="status" aria-live="polite"></p>
 {% endblock %}

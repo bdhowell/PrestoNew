@@ -509,6 +509,33 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(params, (7,))
         connection.execute.assert_awaited_once()
 
+    async def test_unprint_locks_owner_and_invalidates_only_after_purchase_removal(self) -> None:
+        store = posters.PosterStore()
+        for owner_row, purchase_row, expected in (
+            (None, (11,), False), ((11,), None, False), ((11,), (11,), True),
+        ):
+            connection = AsyncMock()
+            owner, purchase = AsyncMock(), AsyncMock()
+            owner.fetchone.return_value = owner_row
+            purchase.fetchone.return_value = purchase_row
+            connection.execute.side_effect = [owner, purchase]
+            with patch.object(store, "_connect", AsyncMock(return_value=connection)), patch.object(
+                store, "invalidate",
+            ) as invalidate:
+                self.assertEqual(await store.unprint(7, 11), expected)
+                self.assertIn("WHERE uid = %s AND pid = %s FOR UPDATE", connection.execute.call_args_list[0].args[0])
+                self.assertEqual(connection.execute.call_args_list[0].args[1], (7, 11))
+                if owner_row is None:
+                    self.assertEqual(connection.execute.await_count, 1)
+                else:
+                    self.assertEqual(connection.execute.call_args_list[1].args, (
+                        "DELETE FROM purchase WHERE uid = %s AND pid = %s RETURNING pid", (7, 11),
+                    ))
+                if expected:
+                    invalidate.assert_called_once_with(7, 11)
+                else:
+                    invalidate.assert_not_called()
+
     async def test_creation_rechecks_draft_under_owner_lock_and_inserts_null_dimensions(self) -> None:
         store = posters.PosterStore()
         connection = AsyncMock()
@@ -651,6 +678,22 @@ class PosterDatabaseTests(unittest.TestCase):
             "SELECT hash FROM download WHERE pid = %s ORDER BY did", (pid,),
         ).fetchall()
         self.assertEqual(rows, [("first",), ("second",)])
+
+    def test_unprint_restores_draft_preserving_other_purchases_and_downloads(self) -> None:
+        pid = self.create("Research")
+        other = self.create("Other")
+        self.purchase(pid)
+        self.purchase(other)
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "first", 1)))
+        self.assertTrue(asyncio.run(self.store.get(7, pid)).purchased)
+        self.assertFalse(asyncio.run(self.store.unprint(8, pid)))
+        self.assertTrue(asyncio.run(self.store.unprint(7, pid)))
+        self.assertFalse(asyncio.run(self.store.get(7, pid)).purchased)
+        self.assertTrue(asyncio.run(self.store.get(7, other)).purchased)
+        self.assertEqual(self.connection.execute(
+            "SELECT hash FROM download WHERE pid = %s", (pid,),
+        ).fetchall(), [("first",)])
+        self.assertFalse(asyncio.run(self.store.unprint(7, pid)))
 
     def test_concurrent_downloads_allow_only_one_success(self) -> None:
         pid = self.create("Research")

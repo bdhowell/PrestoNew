@@ -7,7 +7,8 @@
     const header = document.getElementById("poster-header");
     const status = document.getElementById("content-save-status");
     let geometry = JSON.parse(layout.dataset.initialGeometry);
-    const printRender = document.body.dataset.printRender === "true";
+    const printRender = document.body.dataset.printRender === "true"
+        || document.body.dataset.purchased === "true";
     let unsaved = false;
 
     const children = element => [...element.children]

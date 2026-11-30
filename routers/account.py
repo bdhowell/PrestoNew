@@ -200,30 +200,7 @@ def _poster_price() -> Decimal:
 async def purchase_page(request: Request) -> Response:
     if (redirect := _require_sign_in(request)) is not None:
         return redirect
-    session = identity.session(request)
-    pid = session.get("poster_id") if session is not None else None
-    if type(pid) is not int or pid <= 0:
-        raise HTTPException(409, "Please open a poster before purchasing it.")
-    try:
-        poster = await posters.store().get(request.state.user_id, pid)
-    except psycopg.Error:
-        logger.exception("Could not load poster %s for purchase", pid)
-        raise HTTPException(503, "Your poster could not be loaded. Please try again.") from None
-    if poster is None:
-        raise HTTPException(404, "Poster not found")
-    if poster.purchased:
-        return RedirectResponse("/account/download", status_code=303)
-    price = _poster_price()
-    says = f"""
-<p>
-This is the purchase page for your poster, {identity.display_name(request)}.
-Online payment will be available here in a future release.
-</p>
-"""
-    return render_page(
-        request, "account/purchase.html", "account-purchase", says,
-        poster=poster, price=f"${price:,.2f}",
-    )
+    return RedirectResponse("/account/download", status_code=303)
 
 
 @router.post("/purchase")
@@ -253,7 +230,8 @@ async def purchase_poster(request: Request) -> JSONResponse:
         logger.exception("Could not record purchase for poster %s", pid)
         raise HTTPException(503, "Your poster could not be purchased. Please try again.") from None
     session["poster_id"] = pid
-    return _reply(True, redirect="/account/download")
+    session["purchase_download"] = pid
+    return _reply(True, redirect="/layout/edit")
 
 
 @router.get("/download")
@@ -276,7 +254,19 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
         if poster is None:
             raise HTTPException(404, "Poster not found")
         if not poster.purchased:
-            raise HTTPException(409, "This poster has not been purchased.")
+            if "application/pdf" in request.headers.get("accept", ""):
+                return JSONResponse(
+                    {"detail": "This poster has not been purchased.",
+                     "redirect": f"/account/download?pid={selected_pid}"},
+                    status_code=409, headers={"Cache-Control": "private, no-store"},
+                )
+            if session is None:
+                raise HTTPException(503, "Purchasing a poster requires server-side sessions.")
+            session["poster_id"] = selected_pid
+            return render_page(
+                request, "account/purchase.html", "account-purchase",
+                poster=poster, price=f"${_poster_price():,.2f}",
+            )
         if poster.width is None or poster.height is None:
             raise HTTPException(409, "Poster dimensions have not been set.")
         retry_at = await posters.store().download_retry_at(selected_pid)

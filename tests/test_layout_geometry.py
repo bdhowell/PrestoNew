@@ -135,13 +135,15 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
     async def load(
         self, template: str = "arena", initial: dict | None = None,
         sizing: dict | None = None, edited: bool = False, print_render: bool = False,
+        purchased: bool = False,
     ) -> None:
         await self.page.goto("about:blank")
         await self.editor(template)
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
-        await self.page.evaluate("""({initial, sizing, edited, printRender}) => {
+        await self.page.evaluate("""({initial, sizing, edited, printRender, purchased}) => {
             if (printRender) document.body.dataset.printRender = "true";
+            if (purchased) document.body.dataset.purchased = "true";
             const layout = document.getElementById('layout');
             layout.dataset.initialGeometry = JSON.stringify(initial);
             if (sizing) layout.dataset.resizeSettings = JSON.stringify(sizing);
@@ -157,15 +159,28 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
                 geometryRequests.push({url, data});
                 return {ok: true, json: async () => ({ok: true, geometry: data.geometry})};
             };
-        }""", {"initial": initial, "sizing": sizing, "edited": edited, "printRender": print_render})
+        }""", {"initial": initial, "sizing": sizing, "edited": edited,
+               "printRender": print_render, "purchased": purchased})
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-geometry.js"))
         await self.page.evaluate("window.posterGeometryReady")
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-resize.js"))
         await self.page.evaluate("window.posterSizingReady")
-        if not print_render:
+        if not print_render and not purchased:
             await self.page.wait_for_function("document.querySelector('.resize-overlay')")
         await self.page.wait_for_timeout(50)
         self.assertEqual(self.errors, [])
+
+    async def test_purchased_layout_restores_geometry_without_writes_or_resize_handles(self) -> None:
+        await self.load()
+        initial = await self.page.evaluate("geometryRequests[0].data.geometry")
+        expected = await self.all_areas()
+        await self.load(initial=initial, purchased=True)
+        self.assertEqual(await self.page.evaluate("geometryRequests"), [])
+        self.assertEqual(await self.page.locator(".resize-overlay").count(), 0)
+        self.assertEqual(await self.all_areas(), expected)
+        await self.load(purchased=True)
+        self.assertEqual(await self.page.evaluate("geometryRequests"), [])
+        self.assertEqual(await self.page.locator(".resize-overlay").count(), 0)
 
     async def all_areas(self) -> dict:
         return await self.page.locator("#poster-header, #layout, #layout .pane, #layout .section, #layout .section-parent").evaluate_all(
