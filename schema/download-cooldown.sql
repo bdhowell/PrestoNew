@@ -1,0 +1,1 @@
+ALTER TABLE download ADD COLUMN IF NOT EXISTS next_download_at TIMESTAMPTZ;

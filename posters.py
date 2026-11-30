@@ -220,6 +220,12 @@ class Poster:
         return f"{width / scale:g} x {height / scale:g} {self.units}"
 
 
+class DownloadCooldown(Exception):
+    def __init__(self, retry_at: datetime) -> None:
+        super().__init__("Poster download cooldown is active")
+        self.retry_at = retry_at
+
+
 async def query_embedding(query: str) -> tuple[list[float] | None, str | None]:
     if not os.environ.get("OPENAI_API_KEY"):
         logger.info("Poster semantic search unavailable: OPENAI_API_KEY is not configured")
@@ -407,7 +413,22 @@ class PosterStore:
         self.invalidate(uid, pid)
         return True
 
-    async def record_download(self, uid: int, pid: int, digest: str) -> bool:
+    async def download_retry_at(
+        self, pid: int, connection: psycopg.AsyncConnection | None = None,
+    ) -> datetime | None:
+        if connection is None:
+            connection = await self._connect()
+            async with connection:
+                return await self.download_retry_at(pid, connection)
+        cursor = await connection.execute(
+            "SELECT max(next_download_at) FROM download "
+            "WHERE pid = %s AND next_download_at > clock_timestamp()",
+            (pid,),
+        )
+        row = await cursor.fetchone()
+        return row[0] if row else None
+
+    async def record_download(self, uid: int, pid: int, digest: str, interval: int) -> bool:
         """Record a download only while its poster is owned and purchased."""
         connection = await self._connect()
         async with connection:
@@ -419,10 +440,15 @@ class PosterStore:
             )
             if await cursor.fetchone() is None:
                 return False
+            retry_at = await self.download_retry_at(pid, connection)
+            if retry_at is not None:
+                raise DownloadCooldown(retry_at)
+            minutes = random.randint(1, interval)
             await connection.execute(
-                "INSERT INTO download (pid, uid, hash, created) "
-                "VALUES (%s, %s, %s, now())",
-                (pid, uid, digest),
+                "WITH timestamp AS (SELECT clock_timestamp() AS value) "
+                "INSERT INTO download (pid, uid, hash, created, next_download_at) "
+                "SELECT %s, %s, %s, value, value + %s * interval '1 minute' FROM timestamp",
+                (pid, uid, digest, minutes),
             )
         return True
 

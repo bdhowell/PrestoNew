@@ -116,7 +116,8 @@ CREATE TABLE download (
     pid       INTEGER REFERENCES poster(pid) ON DELETE CASCADE,
     uid       INTEGER NOT NULL REFERENCES "user"(uid) ON DELETE CASCADE, 
     hash      TEXT NOT NULL,
-    created   TIMESTAMPTZ NOT NULL
+    created   TIMESTAMPTZ NOT NULL,
+    next_download_at TIMESTAMPTZ
 );
 
 CREATE INDEX idx_download_pid ON download (pid);

@@ -626,22 +626,66 @@ class PosterDatabaseTests(unittest.TestCase):
             "INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (pid,)
         )
 
-    def test_download_recording_requires_owned_purchase_and_has_no_limit(self) -> None:
+    def test_download_recording_requires_owned_purchase_and_enforces_cooldown(self) -> None:
         pid = self.create("Research")
-        self.assertFalse(asyncio.run(self.store.record_download(7, pid, "draft")))
+        self.assertFalse(asyncio.run(self.store.record_download(7, pid, "draft", 3)))
         self.purchase(pid)
-        self.assertFalse(asyncio.run(self.store.record_download(8, pid, "other-owner")))
-        for digest in ("first", "second", "third"):
-            self.assertTrue(asyncio.run(self.store.record_download(7, pid, digest)))
+        self.assertFalse(asyncio.run(self.store.record_download(8, pid, "other-owner", 3)))
+        with patch.object(posters.random, "randint", return_value=2) as choose:
+            self.assertTrue(asyncio.run(self.store.record_download(7, pid, "first", 3)))
+        choose.assert_called_once_with(1, 3)
+        with self.assertRaises(posters.DownloadCooldown):
+            asyncio.run(self.store.record_download(7, pid, "blocked", 3))
+        created, retry_at = self.connection.execute(
+            "SELECT created, next_download_at FROM download WHERE pid = %s", (pid,),
+        ).fetchone()
+        self.assertEqual((retry_at - created).total_seconds(), 120)
+        other = self.create("Other")
+        self.purchase(other)
+        self.assertTrue(asyncio.run(self.store.record_download(7, other, "other-poster", 1)))
+        self.connection.execute(
+            "UPDATE download SET next_download_at = now() - interval '1 second' WHERE pid = %s", (pid,),
+        )
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "second", 1)))
         rows = self.connection.execute(
             "SELECT hash FROM download WHERE pid = %s ORDER BY did", (pid,),
         ).fetchall()
-        self.assertEqual(rows, [("first",), ("second",), ("third",)])
+        self.assertEqual(rows, [("first",), ("second",)])
+
+    def test_concurrent_downloads_allow_only_one_success(self) -> None:
+        pid = self.create("Research")
+        self.purchase(pid)
+
+        async def run():
+            return await asyncio.gather(
+                *(self.store.record_download(7, pid, str(i), 1) for i in range(5)),
+                return_exceptions=True,
+            )
+
+        results = asyncio.run(run())
+        self.assertEqual(sum(result is True for result in results), 1)
+        self.assertEqual(sum(isinstance(result, posters.DownloadCooldown) for result in results), 4)
+        self.assertEqual(self.connection.execute(
+            "SELECT count(*) FROM download WHERE pid = %s", (pid,),
+        ).fetchone()[0], 1)
+
+    def test_download_cooldown_migration_preserves_existing_records(self) -> None:
+        pid = self.create("Research")
+        self.purchase(pid)
+        self.connection.execute("ALTER TABLE download DROP COLUMN next_download_at")
+        self.connection.execute(
+            "INSERT INTO download (pid, uid, hash, created) VALUES (%s, 7, 'legacy', now())", (pid,),
+        )
+        migration = (ROOT / "schema/download-cooldown.sql").read_text()
+        self.connection.execute(migration)
+        self.connection.execute(migration)
+        self.assertIsNone(asyncio.run(self.store.download_retry_at(pid)))
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "new", 1)))
 
     def test_downloads_cleanup_removes_only_the_counter_and_is_repeatable(self) -> None:
         pid = self.create("Research")
         self.purchase(pid)
-        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "saved")))
+        self.assertTrue(asyncio.run(self.store.record_download(7, pid, "saved", 1)))
         self.connection.execute("ALTER TABLE poster ADD COLUMN downloads INTEGER NOT NULL DEFAULT 0")
         migration = (ROOT / "schema/poster-downloads-cleanup.sql").read_text()
         self.connection.execute(migration)

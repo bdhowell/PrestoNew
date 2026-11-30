@@ -2,6 +2,7 @@ import hashlib
 import os
 import unittest
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock, patch
@@ -30,6 +31,7 @@ class PurchaseRouteTests(unittest.TestCase):
         self.store.get.return_value = DRAFT
         self.store.purchase.return_value = True
         self.store.record_download.return_value = True
+        self.store.download_retry_at.return_value = None
         self.store_patch = patch.object(posters, "store", return_value=self.store)
         self.store_patch.start()
         self.addCleanup(self.store_patch.stop)
@@ -79,20 +81,51 @@ class PurchaseRouteTests(unittest.TestCase):
         self.assertEqual(response.headers["content-disposition"], 'attachment; filename="poster-11.pdf"')
         layout.assert_awaited_once_with("arena", 11, uid=7, request=ANY)
         self.store.record_download.assert_awaited_once_with(
-            7, 11, hashlib.sha256(b"%PDF-test").hexdigest()
+            7, 11, hashlib.sha256(b"%PDF-test").hexdigest(), 1
         )
 
-    def test_purchased_poster_can_be_downloaded_repeatedly(self) -> None:
+    def test_cooldown_notifies_user_and_prevents_rendering(self) -> None:
         self.store.get.return_value = PURCHASED
+        self.store.download_retry_at.return_value = datetime.now(timezone.utc) + timedelta(seconds=90)
+        with patch.dict(os.environ, {"PRINT_INTERVAL": "2", "PRINT_INTERVAL_THRESHOLD": "3"}):
+            with patch.object(account.layout_routes, "layout", AsyncMock()) as layout:
+                response = self.client.get("/account/download")
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("Ada, you have to wait two minutes, or until ", response.json()["say"])
+        self.assertIn("UTC", response.json()["say"])
+        self.assertGreater(int(response.headers["retry-after"]), 0)
+        layout.assert_not_awaited()
+        self.store.record_download.assert_not_awaited()
+
+    def test_cooldown_hides_time_at_threshold_and_handles_render_race(self) -> None:
+        self.store.get.return_value = PURCHASED
+        self.store.record_download.side_effect = posters.DownloadCooldown(
+            datetime.now(timezone.utc) + timedelta(seconds=30),
+        )
         with (
+            patch.dict(os.environ, {"PRINT_INTERVAL": "3", "PRINT_INTERVAL_THRESHOLD": "3"}),
             patch.object(account.layout_routes, "layout", AsyncMock(return_value="<html></html>")),
             patch.object(poster_rendering, "poster_pdf", AsyncMock(return_value=b"%PDF-test")),
         ):
-            for _ in range(3):
-                response = self.client.get("/account/download")
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.content, b"%PDF-test")
-        self.assertEqual(self.store.record_download.await_count, 3)
+            response = self.client.get("/account/download")
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("wait one minute before", response.json()["say"])
+        self.assertNotIn("until", response.json()["say"])
+
+    def test_browser_navigation_during_cooldown_redirects_to_wikkit(self) -> None:
+        self.store.get.return_value = PURCHASED
+        self.store.download_retry_at.return_value = datetime.now(timezone.utc) + timedelta(seconds=30)
+        response = self.client.get(
+            "/account/download?pid=11", headers={"Accept": "text/html"}, follow_redirects=False,
+        )
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/posters/list?download=11")
+
+    def test_invalid_cooldown_settings_fail_explicitly(self) -> None:
+        self.store.get.return_value = PURCHASED
+        with patch.dict(os.environ, {"PRINT_INTERVAL": "0"}):
+            response = self.client.get("/account/download")
+        self.assertEqual(response.status_code, 503)
 
     def test_unpurchased_poster_cannot_be_downloaded(self) -> None:
         response = self.client.get("/account/download")
@@ -101,6 +134,34 @@ class PurchaseRouteTests(unittest.TestCase):
 
 
 class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cooldown_is_spoken_by_wikkit(self) -> None:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.route("https://presto.test/posters/list", lambda route: route.fulfill(
+                    content_type="text/html", body="<html><body></body></html>",
+                ))
+                await page.goto("https://presto.test/posters/list")
+                await page.set_content(
+                    '<button data-new-poster>New</button><p class="poster-message"></p>'
+                    '<a href="/account/download?pid=11" data-download-poster>Poster</a>'
+                )
+                await page.evaluate("window.messages = []; window.wikkit = {say: async text => messages.push(text)}")
+                await page.route("https://presto.test/account/download?pid=11", lambda route: route.fulfill(
+                    status=429, content_type="application/json",
+                    body='{"detail":"Wait", "say":"<p>Ada, wait one minute.</p>"}',
+                ))
+                await page.add_script_tag(path=str(
+                    poster_rendering.ROOT / "static/javascript/posters/router.js",
+                ))
+                await page.locator("[data-download-poster]").click()
+                await page.wait_for_function("messages.length === 1")
+                self.assertEqual(await page.evaluate("messages"), ["<p>Ada, wait one minute.</p>"])
+                self.assertEqual(await page.locator(".poster-message").text_content(), "")
+            finally:
+                await browser.close()
+
     async def test_paid_poster_download_confirms_only_after_success(self) -> None:
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch()

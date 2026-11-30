@@ -82,10 +82,11 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-complexi
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-dpi.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-alias.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-downloads-cleanup.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/download-cooldown.sql
 ```
 
-The poster downloads cleanup removes the obsolete counter; purchased posters
-can be downloaded repeatedly and individual downloads remain recorded.
+The poster downloads cleanup removes the obsolete counter; individual downloads
+remain recorded. The download cooldown migration adds the per-poster wait.
 
 Apply the graphic placements migration before deploying the updated editor. It
 converts legacy placements in sections and auto-fit history to left, center, or
@@ -283,6 +284,11 @@ adjustments, including column, row, and section sizes. They retain the editor's
 font set, font sizing, and Google Fonts stylesheet; export requires access to
 Google Fonts and reports a rendering error rather than downloading a PDF with
 failed font loads.
+After each download, the same poster has a random cooldown of 1 through
+`PRINT_INTERVAL` minutes (default 1). Wikkit reports the remaining wait and,
+when `PRINT_INTERVAL` is below `PRINT_INTERVAL_THRESHOLD` (default 3), the
+ready time in UTC. Apply `schema/download-cooldown.sql` before deploying this
+change; existing download records do not impose a new cooldown.
 
 - Poppler (`pdftocairo`) for importing vector figures from PDFs
 - Playwright browser binaries installed

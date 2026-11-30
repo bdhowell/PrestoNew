@@ -13,6 +13,11 @@
             const response = await fetch(endpoint.href, {credentials: "same-origin"});
             if (!response.ok) {
                 const error = await response.json();
+                if (error.say) {
+                    await window.wikkit.say(error.say);
+                    message.textContent = "";
+                    return;
+                }
                 throw new Error(error.detail || "Your poster could not be downloaded. Please try again.");
             }
             if (response.headers.get("Content-Type")?.split(";")[0] !== "application/pdf") {
