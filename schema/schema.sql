@@ -103,6 +103,21 @@ CREATE TABLE userposter (
 CREATE INDEX idx_userposter_uid ON userposter (uid);
 CREATE INDEX idx_userposter_pid ON userposter (pid);
 
+CREATE TABLE sharing (
+    pid       INTEGER NOT NULL REFERENCES poster(pid) ON DELETE CASCADE,
+    name      TEXT NOT NULL,
+    email     TEXT NOT NULL,
+    sent      TIMESTAMPTZ NOT NULL,
+    expires   TIMESTAMPTZ,
+    updated   TIMESTAMPTZ,
+    UNIQUE (pid, email)
+);
+
+CREATE INDEX idx_sharing_email ON sharing (email);
+CREATE INDEX idx_sharing_sent ON sharing (sent);
+CREATE INDEX idx_sharing_expires ON sharing (expires);
+CREATE INDEX idx_sharing_updated ON sharing (updated);
+
 -- records the purchase of a poster so that it can be downloaded
 
 CREATE TABLE purchase (
