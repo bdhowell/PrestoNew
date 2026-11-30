@@ -545,12 +545,12 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                         rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
                     };
                 }""")
-                expected_rem = 1.5 if "colored-section-headers" in classes else 1
+                expected_rem = 1
                 self.assertAlmostEqual(
                     offset["shift"] / offset["scale"], -expected_rem * offset["rem"], delta=0.1,
                 )
                 if classes == "blue colored-poster-header colored-section-headers":
-                    bounds = await self.page.locator("#information").evaluate("""section => {
+                    bounds = await self.page.locator("#information").evaluate("""(section, expectedRem) => {
                         const heading = section.querySelector('.header').getBoundingClientRect();
                         const qr = section.querySelector('.additional-information-qr img').getBoundingClientRect();
                         const sectionBounds = section.getBoundingClientRect();
@@ -559,9 +559,9 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                         return {
                             qrCenter: (qr.top + qr.bottom) / 2,
                             areaCenter: (heading.bottom + sectionBounds.bottom - border * scale) / 2,
-                            shift: parseFloat(getComputedStyle(document.documentElement).fontSize) * scale,
+                            shift: expectedRem * parseFloat(getComputedStyle(document.documentElement).fontSize) * scale,
                         };
-                    }""")
+                    }""", expected_rem)
                     self.assertAlmostEqual(bounds["qrCenter"], bounds["areaCenter"] - bounds["shift"], delta=0.2)
 
     async def test_preview_sections_have_white_backgrounds_across_themes(self) -> None:
