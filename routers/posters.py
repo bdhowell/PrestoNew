@@ -316,7 +316,7 @@ async def preview(request: Request, pid: int) -> Response:
             continue
         cleaned = graphics.clean_section(text)
         alias = aliases.get(which)
-        if alias:
+        if alias or (which == "additional information" and additional_information_qr):
             body = dom.fragment_fromstring(cleaned, create_parent="div")
             if len(body) and body[0].tag in ("h2", "h3"):
                 body[0].drop_tree()
