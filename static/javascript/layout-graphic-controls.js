@@ -63,7 +63,7 @@
         if (graphic.dataset.type === "qrcode") return false;
         if (["materials and methods", "results"].includes(section)) return true;
         return graphic.dataset.type === "math"
-            && ["abstract", "introduction", "conclusion", "future plans"].includes(section);
+            && ["abstract", "introduction", "conclusion"].includes(section);
     }
 
     window.pastePosterGraphic = (editor, range, html) => {

@@ -21,7 +21,7 @@
     {% for which, content in sections if which != "title" %}
         {% set alias = (section_aliases | default({})).get(which) %}
         <section>
-            {% if which == "future plans" %}<h2>(Additional Information QR code)</h2>
+            {% if which == "qrcode" %}<h2>(Additional Information QR code)</h2>
             {% elif alias or (not content.startswith('<h2>') and not content.startswith('<h3>')) %}<h2>{{ alias or (which | title) }}</h2>{% endif %}
             {% if which == "additional information" %}{{ additional_information_qr | default("") }}{% endif %}
             <div class="section-content">{{ content }}</div>

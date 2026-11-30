@@ -71,7 +71,7 @@ class GraphicsSelectionTests(unittest.TestCase):
             content.GraphicSource(3, "qr.png", kind="qrcode", type="math"),
             content.GraphicSource(4, "formula2.png", type="math"),
         ]
-        for section in ("abstract", "introduction", "conclusion", "future plans"):
+        for section in ("abstract", "introduction", "conclusion"):
             with self.subTest(section=section):
                 self.assertEqual([item.sid for item in graphics.suitable_graphics(section, items)], [2, 4])
 
@@ -169,8 +169,9 @@ class GraphicsSelectionTests(unittest.TestCase):
 
     def test_review_qr_encodes_visible_text_without_the_generated_heading(self) -> None:
         for value, expected in (
-            ("<h2>Future plans</h2><p>https://example.test</p>", "https://example.test"),
-            ("<h2>Future plans</h2><p>Visit our lab</p>", "Visit our lab"),
+            ("<h2>(Additional Information QR code)</h2><p>https://example.test</p>",
+             "https://example.test"),
+            ("<h2>(Additional Information QR code)</h2><p>Visit our lab</p>", "Visit our lab"),
         ):
             with self.subTest(value=value):
                 markup = graphics.additional_information_qr(value)
@@ -181,7 +182,12 @@ class GraphicsSelectionTests(unittest.TestCase):
                 )
                 decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(image)
                 self.assertEqual(decoded, expected)
-        self.assertEqual(graphics.additional_information_qr("<h2>Future plans</h2><p> </p>"), "")
+        self.assertEqual(
+            graphics.additional_information_qr(
+                "<h2>(Additional Information QR code)</h2><p> </p>",
+            ),
+            "",
+        )
 
     def test_qr_replacement_preserves_text_and_other_graphics(self) -> None:
         section = '<p>Contact us</p>' + graphics.replace_qr("", 8) + "<p>More details</p>"

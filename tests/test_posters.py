@@ -88,7 +88,10 @@ class PosterRouteTests(unittest.TestCase):
                 self.assertEqual(response.headers["cache-control"], "private, no-store")
                 document = html.fromstring(response.text)
                 self.assertEqual(document.find("body").get("data-page"), "posters-view")
-                back = document.xpath('//nav/a')[0]
+                brand, back = document.xpath('//nav/a')
+                self.assertEqual(brand.get("class"), "menu-brand")
+                self.assertEqual(brand.get("href"), "/")
+                self.assertEqual(back.get("class"), "menu-back")
                 self.assertEqual(back.get("href"), "/posters/list")
                 self.assertIn("Back to posters", back.text_content())
                 self.assertTrue(back.xpath("./strong/span"))
@@ -292,7 +295,7 @@ class PosterRouteTests(unittest.TestCase):
     def test_preview_places_qr_beside_additional_information(self) -> None:
         self.store.content.return_value = ([
             ("title", "Research"),
-            ("future plans", "https://example.test"),
+            ("qrcode", "https://example.test"),
             ("additional information", "<p>Contact</p>"),
         ], [])
         response = self.client.get("/posters/11/preview")
@@ -932,6 +935,29 @@ class PosterDatabaseTests(unittest.TestCase):
         self.assertFalse(asyncio.run(self.store.save_section(7, pid, "results", "Purchased")))
         sections, _ = asyncio.run(self.store.content(7, pid))
         self.assertIn(("results", "<p>Quasar evidence</p>"), sections)
+
+    def test_qrcode_migration_preserves_and_saves_existing_sections(self) -> None:
+        pid = self.create("Research")
+        self.connection.execute("ALTER TYPE section_which RENAME VALUE 'qrcode' TO 'future plans'")
+        try:
+            self.connection.execute(
+                "INSERT INTO section (pid, which, content, updated) VALUES (%s, 'future plans', %s, now())",
+                (pid, "https://example.test/old"),
+            )
+            self.connection.execute((ROOT / "schema/section-qrcode.sql").read_text())
+        finally:
+            labels = self.connection.execute(
+                "SELECT enumlabel FROM pg_enum WHERE enumtypid = 'section_which'::regtype"
+            ).fetchall()
+            if ("future plans",) in labels:
+                self.connection.execute("ALTER TYPE section_which RENAME VALUE 'future plans' TO 'qrcode'")
+
+        self.assertIn(("qrcode", "https://example.test/old"), asyncio.run(self.store.content(7, pid))[0])
+        self.assertTrue(asyncio.run(self.store.save_section(7, pid, "qrcode", "https://example.test/new")))
+        self.assertTrue(asyncio.run(self.store.save_section_if_unchanged(
+            7, pid, "qrcode", "https://example.test/final", "https://example.test/new",
+        )))
+        self.assertIn(("qrcode", "https://example.test/final"), asyncio.run(self.store.content(7, pid))[0])
 
     def test_section_alias_persists_without_changing_content(self) -> None:
         pid = self.create("Research")

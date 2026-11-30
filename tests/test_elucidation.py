@@ -23,7 +23,7 @@ def poster_content(**changes) -> elucidation.PosterContent:
         "materials and methods": "<p>We measured outcomes.</p>",
         "results": "<p>The procedure worked.</p><p>We found an effect.</p><ul><li>An important result.</li></ul>",
         "conclusions": "<p>The evidence supports our hypothesis.</p>",
-        "future plans": "",
+        "qrcode": "",
         "literature cited": "<ol><li>Supplied citation.</li></ol>",
         "acknowledgements": ["Funding organization"],
         "further information": '<p>Contact <a href="mailto:ada@example.com">Ada</a>.</p>',
@@ -99,7 +99,7 @@ class ElucidationModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('href="javascript:', sections["introduction"])
         self.assertNotIn("<img", sections["introduction"])
         self.assertNotIn("<script>", sections["acknowledgements"])
-        self.assertEqual(sections["future plans"], "")
+        self.assertEqual(sections["qrcode"], "")
 
     async def test_author_fields_are_plain_and_duplicate_names_are_rejected(self) -> None:
         result = poster_content(authors=[{"name": "<b>Ada</b>", "institution": "A &amp; B", "errata": "Contact"}])
@@ -343,7 +343,7 @@ class ElucidationDatabaseTests(unittest.TestCase):
             "SELECT which::text, content FROM section WHERE pid = %s", (self.pid,),
         ).fetchall())
         self.assertEqual(sections, poster_content().sections())
-        result = poster_content(authors=[], acknowledgements=[], **{"future plans": ""})
+        result = poster_content(authors=[], acknowledgements=[], qrcode="")
         asyncio.run(self.store.save_elucidation(7, self.pid, snapshot, result))
         self.assertEqual(self.connection.execute(
             "SELECT count(*) FROM authors WHERE pid = %s", (self.pid,),

@@ -70,10 +70,10 @@ class ReviewRouteTests(unittest.TestCase):
     def test_review_places_fixed_qr_input_last(self) -> None:
         self.posters.content.return_value = ([
             ("additional information", "<p>Contact</p>"),
-            ("future plans", "https://example.test"),
+            ("qrcode", "https://example.test"),
             ("acknowledgements", "<p>Thanks</p>"),
         ], [])
-        self.posters.section_aliases.return_value = {"future plans": "Changed name"}
+        self.posters.section_aliases.return_value = {"qrcode": "Changed name"}
         response = self.client.get("/content/review")
         labels = [
             "Acknowledgements", "Additional Information", "(Additional Information QR code)",
@@ -82,8 +82,8 @@ class ReviewRouteTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertIn("(Additional Information QR code)</h2>", response.text)
         self.assertIn("Enter text or a URL", response.text)
-        self.assertNotIn('data-section-alias="future plans"', response.text)
-        self.assertNotIn('contenteditable="plaintext-only" title="Edit section name"\n                        data-section-alias="future plans"', response.text)
+        self.assertNotIn('data-section-alias="qrcode"', response.text)
+        self.assertNotIn('contenteditable="plaintext-only" title="Edit section name"\n                        data-section-alias="qrcode"', response.text)
 
     def test_review_renders_uploaded_and_extracted_source_graphics(self) -> None:
         self.sources.graphic_sources.return_value = [
@@ -552,7 +552,7 @@ class ReviewWorkflowTests(unittest.IsolatedAsyncioTestCase):
             ("Make Materials and Methods clearer", "materials and methods"),
             ("Revise the conclusions", "conclusion"),
             ("Change the acknowledgments", "acknowledgements"),
-            ("Revise (Additional Information QR code)", "future plans"),
+            ("Revise (Additional Information QR code)", "qrcode"),
             ("Make it shorter", None),
             ("Change results and methods", None),
             ("Revise (Additional Information QR code) and the introduction", None),
@@ -1075,7 +1075,7 @@ class ReviewBrowserTests(unittest.IsolatedAsyncioTestCase):
 
         await self.page.route("**/layout/content", reject_qr)
         editor = self.page.locator(".content")
-        await editor.evaluate("element => { element.dataset.section = 'future plans'; }")
+        await editor.evaluate("element => { element.dataset.section = 'qrcode'; }")
         await editor.fill("Changed")
         await self.page.wait_for_function(
             "() => document.querySelector('#content-save-status').textContent === 'Changes could not be saved.'",

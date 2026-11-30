@@ -148,6 +148,12 @@ class UserStore:
                     )
                     """
                 ).format(self.table))
+                await connection.execute(sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS idx_user_lower_email ON {} (lower(email))"
+                ).format(self.table))
+                await connection.execute(sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS idx_user_lower_username ON {} (lower(username))"
+                ).format(self.table))
             self._initialized = True
 
     async def _one(self, query: sql.Composable, params: tuple[object, ...]) -> User | None:

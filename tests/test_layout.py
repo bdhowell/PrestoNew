@@ -150,11 +150,11 @@ class LayoutRouteTests(unittest.TestCase):
 
     def test_qr_input_has_fixed_name_and_renders_in_additional_information(self) -> None:
         self.store.content.return_value = (
-            [("title", "Research"), ("future plans", "https://example.test"),
+            [("title", "Research"), ("qrcode", "https://example.test"),
              ("additional information", "<p>Contact</p>")],
             [],
         )
-        self.store.section_aliases.return_value = {"future plans": "Changed name"}
+        self.store.section_aliases.return_value = {"qrcode": "Changed name"}
         document = html.fromstring(self.client.get("/layout/edit").text)
         section = document.get_element_by_id("information")
         heading = section.find('.//div[@class="header"]')
@@ -165,7 +165,7 @@ class LayoutRouteTests(unittest.TestCase):
 
     def test_qr_input_section_name_cannot_be_changed(self) -> None:
         response = self.client.post("/layout/section-alias", json={
-            "pid": 11, "section": "future plans", "alias": "My QR",
+            "pid": 11, "section": "qrcode", "alias": "My QR",
         })
         self.assertEqual(response.status_code, 422)
         self.store.save_section_alias.assert_not_awaited()
@@ -205,16 +205,16 @@ class LayoutRouteTests(unittest.TestCase):
 
     def test_qr_input_accepts_text_and_generated_heading(self) -> None:
         self.store.save_section.return_value = True
-        value = "<h2>Future plans</h2><p>Visit our lab</p>"
+        value = "<h2>(Additional Information QR code)</h2><p>Visit our lab</p>"
         response = self.client.post("/layout/content", json={
-            "section": "future plans", "content": value,
+            "section": "qrcode", "content": value,
         })
         self.assertEqual(response.status_code, 200)
-        self.store.save_section.assert_awaited_once_with(7, 11, "future plans", value)
+        self.store.save_section.assert_awaited_once_with(7, 11, "qrcode", value)
 
     def test_qr_input_rejects_content_exceeding_qr_capacity(self) -> None:
         response = self.client.post("/layout/content", json={
-            "section": "future plans", "content": "<p>" + "x" * 10000 + "</p>",
+            "section": "qrcode", "content": "<p>" + "x" * 10000 + "</p>",
         })
         self.assertEqual(response.status_code, 422)
         self.assertIn("too long", response.json()["detail"])

@@ -226,27 +226,31 @@ class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator("#font-size").input_value(), "100")
         await self.page.locator("#font-sizing").select_option("title")
         self.assertEqual(await self.page.locator("#font-size").input_value(), "120")
-        baseline = await self.page.locator("#layout").evaluate(
-            "element => parseFloat(getComputedStyle(element).fontSize)",
-        )
-        for target, percentage in (("sections", 50), ("title", 150), ("authors", 75)):
-            await self.change_size(target, percentage)
-        await self.page.wait_for_function("saves.length === 3 && !document.getElementById('font-size-retry').offsetWidth")
-        for selector, factor in (("#layout", 0.5), ("#title", 3.0 * 1.5), ("#authors", 1.375 * 0.75)):
+        baseline = {}
+        for selector, multiplier in (("#layout", 1), ("#title", 1.2), ("#authors", 1)):
             size, spacing = await self.page.locator(selector).evaluate("""element => {
                 const style = getComputedStyle(element);
                 return [parseFloat(style.fontSize), parseFloat(style.lineHeight)];
             }""")
-            self.assertAlmostEqual(size, baseline * factor, delta=0.01)
-            self.assertAlmostEqual(spacing, size * 1.6, delta=0.01)
+            baseline[selector] = (size / multiplier, spacing / size)
+        for target, percentage in (("sections", 75), ("title", 125), ("authors", 80)):
+            await self.change_size(target, percentage)
+        await self.page.wait_for_function("saves.length === 3 && !document.getElementById('font-size-retry').offsetWidth")
+        for selector, factor in (("#layout", 0.75), ("#title", 1.25), ("#authors", 0.8)):
+            size, spacing = await self.page.locator(selector).evaluate("""element => {
+                const style = getComputedStyle(element);
+                return [parseFloat(style.fontSize), parseFloat(style.lineHeight)];
+            }""")
+            self.assertAlmostEqual(size, baseline[selector][0] * factor, delta=0.01)
+            self.assertAlmostEqual(spacing, size * baseline[selector][1], delta=0.01)
         await self.page.locator("#font-sizing").select_option("sections")
-        self.assertEqual(await self.page.locator("#font-size").input_value(), "50")
-        self.assertEqual(await self.page.locator("#font-size-value").inner_text(), "50%")
+        self.assertEqual(await self.page.locator("#font-size").input_value(), "75")
+        self.assertEqual(await self.page.locator("#font-size-value").inner_text(), "75%")
         self.assertEqual(await self.page.locator("#font-size").get_attribute("aria-label"), "Sections font size")
         self.assertEqual(await self.page.evaluate("saves.map(save => save.data)"), [
-            {"pid": 11, "target": "sections", "value": 0.5},
-            {"pid": 11, "target": "title", "value": 1.5},
-            {"pid": 11, "target": "authors", "value": 0.75},
+            {"pid": 11, "target": "sections", "value": 0.75},
+            {"pid": 11, "target": "title", "value": 1.25},
+            {"pid": 11, "target": "authors", "value": 0.8},
         ])
 
     async def test_saved_font_size_notifies_layout_profiler(self) -> None:
@@ -270,7 +274,7 @@ class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 ok: false, json: async () => ({detail: 'Storage unavailable.'}),
             });
         }""")
-        await self.change_size("title", 140)
+        await self.change_size("title", 120)
         await self.page.wait_for_function("!document.getElementById('font-size-retry').hidden")
         self.assertIn("Storage unavailable.", await self.page.locator("#content-save-status").inner_text())
         await self.page.evaluate("""() => {
@@ -282,7 +286,7 @@ class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.locator("#font-size-retry").click()
         await self.page.wait_for_function("document.getElementById('content-save-status').textContent === 'Font sizing saved.'")
         self.assertEqual(await self.page.evaluate("saves"), [
-            {"pid": 11, "target": "title", "value": 1.4},
+            {"pid": 11, "target": "title", "value": 1.2},
         ])
 
     async def test_inflight_changes_are_serialized_and_keep_latest_values(self) -> None:
@@ -295,8 +299,8 @@ class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):
             };
         }""")
         await self.change_size("sections", 110)
-        await self.change_size("sections", 140)
-        await self.change_size("authors", 60)
+        await self.change_size("sections", 120)
+        await self.change_size("authors", 80)
         self.assertEqual(await self.page.evaluate("saves.length"), 1)
         for count in (2, 3):
             await self.page.evaluate("finishSave()")
@@ -305,22 +309,22 @@ class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.wait_for_function("document.getElementById('content-save-status').textContent === 'Font sizing saved.'")
         self.assertEqual(await self.page.evaluate("saves"), [
             {"pid": 11, "target": "sections", "value": 1.1},
-            {"pid": 11, "target": "sections", "value": 1.4},
-            {"pid": 11, "target": "authors", "value": 0.6},
+            {"pid": 11, "target": "sections", "value": 1.2},
+            {"pid": 11, "target": "authors", "value": 0.8},
         ])
 
     async def test_controls_fit_small_screens_and_font_changes_refit_content(self) -> None:
         await self.load_controls()
         await self.page.set_viewport_size({"width": 360, "height": 700})
-        await self.change_size("sections", 150)
+        await self.change_size("sections", 125)
         await self.page.wait_for_function("document.getElementById('content-save-status').textContent === 'Font sizing saved.'")
         await self.set_zoom("fit")
         await self.assert_content_bounds()
         bounds = await self.page.locator("#font-size-controls").bounding_box()
         self.assertGreaterEqual(bounds["x"], 0)
         self.assertLessEqual(bounds["x"] + bounds["width"], 360)
-        self.assertEqual(await self.page.locator("#font-size").get_attribute("max"), "150")
-        self.assertEqual(await self.page.locator("#font-size").get_attribute("min"), "50")
+        self.assertEqual(await self.page.locator("#font-size").get_attribute("max"), "125")
+        self.assertEqual(await self.page.locator("#font-size").get_attribute("min"), "75")
 
     async def test_font_controls_are_on_right_of_extended_tray_and_toggle_with_it(self) -> None:
         await self.load_controls()
@@ -340,7 +344,7 @@ class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator(":focus").get_attribute("id"), "extended")
 
     async def test_keyboard_slider_adjusts_selected_target_and_serializes_initial_state(self) -> None:
-        await self.load_controls(sections=0.8, title=1.3, authors=1.1)
+        await self.load_controls(sections=0.8, title=1.2, authors=1.1)
         await self.page.locator("#font-sizing").select_option("authors")
         await self.page.locator("#font-size").focus()
         await self.page.keyboard.press("ArrowRight")
@@ -350,9 +354,30 @@ class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):
             "pid": 11, "target": "authors", "value": 1.11,
         })
         await self.page.locator("#font-sizing").select_option("title")
-        self.assertEqual(await self.page.locator("#font-size").input_value(), "130")
+        self.assertEqual(await self.page.locator("#font-size").input_value(), "120")
         await self.page.locator("#font-sizing").select_option("sections")
         self.assertEqual(await self.page.locator("#font-size").input_value(), "80")
+
+    async def test_pointer_snaps_at_midpoint_but_keyboard_can_move_past_it(self) -> None:
+        await self.load_controls()
+        slider = self.page.locator("#font-size")
+        bounds = await slider.bounding_box()
+        center = bounds["x"] + bounds["width"] / 2
+        y = bounds["y"] + bounds["height"] / 2
+        await self.page.mouse.move(bounds["x"] + 10, y)
+        await self.page.mouse.down()
+        await self.page.mouse.move(center + 3, y)
+        self.assertEqual(await slider.input_value(), "100")
+        await self.page.mouse.move(center + 15, y)
+        self.assertGreater(int(await slider.input_value()), 102)
+        await self.page.mouse.up()
+        await slider.focus()
+        await self.page.keyboard.press("Home")
+        for _ in range(25):
+            await self.page.keyboard.press("ArrowRight")
+        self.assertEqual(await slider.input_value(), "100")
+        await self.page.keyboard.press("ArrowRight")
+        self.assertEqual(await slider.input_value(), "101")
 
     async def test_saved_multipliers_apply_to_read_only_documents(self) -> None:
         poster = replace(DRAFT, font_sizing={"sections": 0.6, "title": 1.5, "authors": 1.2})

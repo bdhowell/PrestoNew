@@ -283,7 +283,7 @@
                 });
                 const result = await response.json();
                 if (!response.ok || result.ok !== true) {
-                    if (response.status === 422 && element.dataset.section === "future plans"
+                    if (response.status === 422 && element.dataset.section === "qrcode"
                         && typeof result.detail === "string") {
                         validationMessage = result.detail;
                     }

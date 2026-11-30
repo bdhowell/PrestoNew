@@ -14,6 +14,7 @@
     let saving = false;
     let timer = null;
     let failed = false;
+    let dragging = false;
 
     function update() {
         const label = target.selectedOptions[0].textContent;
@@ -62,9 +63,13 @@
     }
 
     target.addEventListener("change", update);
+    slider.addEventListener("pointerdown", () => { dragging = true; });
+    window.addEventListener("pointerup", () => { dragging = false; });
+    window.addEventListener("pointercancel", () => { dragging = false; });
     slider.addEventListener("input", () => {
         window.cancelFitQueue?.();
         const name = target.value;
+        if (dragging && Math.abs(Number(slider.value) - 100) <= 2) slider.value = "100";
         const value = Number(slider.value) / 100;
         const headerHeight = name === "authors"
             ? document.getElementById("poster-header").getBoundingClientRect().height : null;
