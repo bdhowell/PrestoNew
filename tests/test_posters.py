@@ -536,6 +536,22 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     invalidate.assert_not_called()
 
+    async def test_record_download_checks_purchase_after_locking_owned_poster(self) -> None:
+        store = posters.PosterStore()
+        connection = AsyncMock()
+        owner, purchase = AsyncMock(), AsyncMock()
+        owner.fetchone.return_value = (11,)
+        purchase.fetchone.return_value = None
+        connection.execute.side_effect = [owner, purchase]
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)):
+            self.assertFalse(await store.record_download(7, 11, "draft", 3))
+        self.assertEqual(connection.execute.await_args_list[0].args, (
+            "SELECT pid FROM poster WHERE uid = %s AND pid = %s FOR UPDATE", (7, 11),
+        ))
+        self.assertEqual(connection.execute.await_args_list[1].args, (
+            "SELECT 1 FROM purchase WHERE uid = %s AND pid = %s", (7, 11),
+        ))
+
     async def test_creation_rechecks_draft_under_owner_lock_and_inserts_null_dimensions(self) -> None:
         store = posters.PosterStore()
         connection = AsyncMock()

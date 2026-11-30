@@ -452,9 +452,13 @@ class PosterStore:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
-                "SELECT p.pid FROM poster p "
-                "WHERE p.uid = %s AND p.pid = %s AND EXISTS "
-                "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) FOR UPDATE",
+                "SELECT pid FROM poster WHERE uid = %s AND pid = %s FOR UPDATE",
+                (uid, pid),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            cursor = await connection.execute(
+                "SELECT 1 FROM purchase WHERE uid = %s AND pid = %s",
                 (uid, pid),
             )
             if await cursor.fetchone() is None:
