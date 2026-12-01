@@ -127,6 +127,42 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         await self.page.evaluate("document.dispatchEvent(new DragEvent('dragend'))")
         self.assertFalse(await self.page.evaluate("dragImages[0].element.isConnected"))
 
+    async def test_dragging_math_graphic_scales_to_fit_preview(self) -> None:
+        await self.page.add_style_tag(content=".graphic-math { font-size: 80px; }")
+        await self.page.evaluate("""() => {
+            window.dragImages = [];
+            DataTransfer.prototype.setDragImage = function(element, x, y) {
+                dragImages.push({element, x, y});
+            };
+            const graphic = document.createElement("span");
+            graphic.className = "graphic";
+            graphic.dataset.sid = "23";
+            graphic.dataset.type = "math";
+            graphic.draggable = true;
+            graphic.innerHTML = '<span class="graphic-math">' + "x + ".repeat(20) + "</span>";
+            document.querySelector('[data-section="results"]').append(graphic);
+            graphic.dispatchEvent(new DragEvent("dragstart", {
+                bubbles: true, dataTransfer: new DataTransfer(),
+            }));
+        }""")
+        preview = await self.page.evaluate("""() => {
+            const {element} = dragImages[0];
+            const content = element.querySelector("span");
+            const bounds = content.getBoundingClientRect();
+            return {
+                transform: content.style.transform,
+                width: bounds.width,
+                height: bounds.height,
+                previewWidth: element.clientWidth - 8,
+                previewHeight: element.clientHeight - 8,
+            };
+        }""")
+        self.assertNotEqual(preview["transform"], "scale(1)")
+        self.assertGreater(preview["width"], 0)
+        self.assertGreater(preview["height"], 0)
+        self.assertLessEqual(preview["width"], preview["previewWidth"])
+        self.assertLessEqual(preview["height"], preview["previewHeight"])
+
     async def test_alignment_options_place_graphics_left_center_or_right(self) -> None:
         await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
         await self.page.add_style_tag(content="""

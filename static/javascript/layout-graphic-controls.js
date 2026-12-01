@@ -357,8 +357,25 @@
                 objectFit: "contain", margin: "0",
             });
         }
+        const previewMath = previewGraphic.querySelector(".graphic-math, mjx-container");
+        let mathContent = null;
+        if (previewMath) {
+            mathContent = document.createElement("span");
+            Object.assign(mathContent.style, {
+                display: "inline-block", flex: "0 0 auto", width: "max-content", height: "max-content",
+                maxWidth: "none", maxHeight: "none", transformOrigin: "center",
+            });
+            mathContent.append(...previewGraphic.childNodes);
+            previewGraphic.append(mathContent);
+        }
         dragPreview.append(previewGraphic);
         document.body.append(dragPreview);
+        if (mathContent) {
+            const {width, height} = mathContent.getBoundingClientRect();
+            const scale = Math.min(1, (dragPreview.clientWidth - 8) / width,
+                (dragPreview.clientHeight - 8) / height);
+            mathContent.style.transform = `scale(${scale})`;
+        }
         event.dataTransfer.setDragImage(dragPreview, 60, 45);
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("text/plain", graphic.querySelector("img")?.alt || "Poster graphic");
