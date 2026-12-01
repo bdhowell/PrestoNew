@@ -465,7 +465,10 @@ class SharingBrowserTests(unittest.IsolatedAsyncioTestCase):
             try:
                 page = await browser.new_page()
                 await page.set_content("""
-                    <form id="sharing-form" data-pid="11"><button type="submit">Send</button></form>
+                    <form id="sharing-form" data-pid="11">
+                      <button type="button" id="sharing-cancel">Cancel</button>
+                      <button type="submit">Send</button>
+                    </form>
                     <p id="sharing-status"></p>
                     <ul class="sharing-list" data-editor="false">
                       <li draggable="true" data-email="bob@example.com" data-name="Bob">
@@ -480,6 +483,10 @@ class SharingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 """)
                 await page.evaluate("""() => {
                     window.saved = [];
+                    window.backCalls = 0;
+                    Object.defineProperty(window.history, "back", {
+                        configurable: true, value: () => backCalls++,
+                    });
                     window.fetch = async (url, options) => {
                         saved.push({url, data: JSON.parse(options.body)});
                         return {ok: true, json: async () => ({ok: true})};
@@ -508,5 +515,7 @@ class SharingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await item.locator("button").click()
                 await page.wait_for_function("document.getElementById('sharing-status').textContent === 'Save failed'")
                 self.assertEqual(await page.locator('.sharing-list[data-editor="false"] > li').count(), 1)
+                await page.locator("#sharing-cancel").click()
+                self.assertEqual(await page.evaluate("backCalls"), 1)
             finally:
                 await browser.close()
