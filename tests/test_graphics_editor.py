@@ -104,6 +104,29 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await graphic.locator("img").get_attribute("src"), "/layout/source?sid=22")
         self.assertTrue((await self.page.locator('[data-section="results"]').inner_html()).startswith("Hello"))
 
+    async def test_dragging_graphic_uses_small_preview(self) -> None:
+        await self.page.evaluate("""() => {
+            window.dragImages = [];
+            DataTransfer.prototype.setDragImage = function(element, x, y) {
+                dragImages.push({element, x, y});
+            };
+            const graphic = document.createElement("span");
+            graphic.className = "graphic";
+            graphic.dataset.sid = "22";
+            graphic.draggable = true;
+            graphic.innerHTML = '<img src="/layout/source?sid=22" alt="Chart">';
+            document.querySelector('[data-section="results"]').append(graphic);
+            graphic.dispatchEvent(new DragEvent("dragstart", {
+                bubbles: true, dataTransfer: new DataTransfer(),
+            }));
+        }""")
+        self.assertEqual(await self.page.evaluate("""() => {
+            const {element, x, y} = dragImages[0];
+            return [element.style.width, element.style.height, x, y, element.isConnected];
+        }"""), ["120px", "90px", 60, 45, True])
+        await self.page.evaluate("document.dispatchEvent(new DragEvent('dragend'))")
+        self.assertFalse(await self.page.evaluate("dragImages[0].element.isConnected"))
+
     async def test_alignment_options_place_graphics_left_center_or_right(self) -> None:
         await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
         await self.page.add_style_tag(content="""
