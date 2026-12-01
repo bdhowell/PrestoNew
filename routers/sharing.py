@@ -151,12 +151,12 @@ async def permission(request: Request) -> JSONResponse:
 
 @router.get("/poster/share")
 async def accept(request: Request, token: str = Query(max_length=4096)) -> Response:
+    data = identity.session(request)
     try:
         invitation = sharing.decode(token)
         if not await sharing.store().valid(invitation):
             raise ValueError("This sharing link is invalid or expired.")
         recipient = await users.store().get_by_email(invitation.email)
-        data = identity.session(request)
         uid = getattr(request.state, "user_id", None)
         if recipient is None or uid is None or uid != recipient.uid or recipient.verified is None:
             if data is None:
@@ -171,6 +171,8 @@ async def accept(request: Request, token: str = Query(max_length=4096)) -> Respo
         if data is not None:
             data.pop("sharing_token", None)
     except ValueError as error:
+        if data is not None and data.get("sharing_token") == token:
+            data.pop("sharing_token", None)
         raise HTTPException(400, str(error)) from None
     except (psycopg.Error, RuntimeError):
         logger.exception("Could not accept sharing invitation")

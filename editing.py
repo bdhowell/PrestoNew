@@ -149,7 +149,11 @@ async def renew_request(connection: HTTPConnection) -> None:
 
 
 async def request_lease(connection: HTTPConnection) -> AsyncIterator[None]:
-    await renew_request(connection)
+    try:
+        await renew_request(connection)
+    except HTTPException as error:
+        if error.status_code != 503:
+            raise
     if connection.scope["type"] != "http":
         yield
         return

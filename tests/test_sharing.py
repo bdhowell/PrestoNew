@@ -163,9 +163,13 @@ class SharingRouteTests(unittest.TestCase):
         self.assertEqual(response.headers["location"], "/posters/list")
         self.shares.accept.assert_awaited_once_with(self.invitation, 8)
         self.assertNotIn("sharing_token", self.session)
+        self.session["sharing_token"] = invitation_token
         self.shares.valid.return_value = False
         self.assertEqual(self.client.get("/poster/share", params={"token": invitation_token}).status_code, 400)
+        self.assertNotIn("sharing_token", self.session)
+        self.session["sharing_token"] = invitation_token
         self.assertEqual(self.client.get("/poster/share", params={"token": "tampered"}).status_code, 400)
+        self.assertEqual(self.session["sharing_token"], invitation_token)
 
     def test_viewers_render_read_only_and_editors_contend_for_the_same_lease(self) -> None:
         self.poster = replace(DRAFT, owner=False, editor=False)
@@ -193,6 +197,36 @@ class SharingRouteTests(unittest.TestCase):
 
 
 class LocalLeaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_renewal_outage_does_not_block_requests_but_editing_still_fails_closed(self) -> None:
+        reached_edit = asyncio.Event()
+
+        async def identity(connection: HTTPConnection) -> None:
+            connection.state.user_id = 7
+            connection.scope["session"] = {"editing_pid": 11}
+
+        app = FastAPI(dependencies=[Depends(identity), Depends(editing.request_lease)])
+
+        @app.get("/read")
+        async def read() -> dict:
+            return {"ok": True}
+
+        @app.get("/edit")
+        async def edit(request: HTTPConnection) -> dict:
+            reached_edit.set()
+            await editing.require(request, 11, 7)
+            return {"ok": True}
+
+        store = AsyncMock()
+        store.get.return_value = DRAFT
+        failure = HTTPException(503, "Lease service unavailable")
+        with patch.object(posters, "store", return_value=store), patch.object(
+            editing, "touch", AsyncMock(side_effect=failure),
+        ), patch.dict(os.environ, {"MULTIPLE_SERVERS": "false"}):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                self.assertEqual((await client.get("/read")).status_code, 200)
+                self.assertEqual((await client.get("/edit")).status_code, 503)
+        self.assertTrue(reached_edit.is_set())
+
     async def test_atomic_acquisition_renewal_expiry_and_independent_posters(self) -> None:
         clock = [0.0]
         leases = editing.LocalLeases(timer=lambda: clock[0])
@@ -301,6 +335,30 @@ class RedisLeaseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(await first.touch(pid, uid, acquire=True))
             finally:
                 await first.release(pid, 9)
+
+
+class SharingStoreUnitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_accept_locks_user_then_poster_then_invitation(self) -> None:
+        invitation = sharing.Invitation(
+            11, "grace@example.com", datetime.now(timezone.utc),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+        connection = AsyncMock()
+        cursors = [AsyncMock() for _ in range(5)]
+        for cursor, row in zip(cursors, [(8,), (11,), (True,), None, None]):
+            cursor.fetchone.return_value = row
+        connection.execute.side_effect = cursors
+        store = sharing.SharingStore()
+
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)):
+            self.assertTrue(await store.accept(invitation, 8))
+
+        statements = [call.args[0] for call in connection.execute.await_args_list]
+        self.assertIn('FROM "user"', statements[0])
+        self.assertIn("FOR UPDATE", statements[0])
+        self.assertIn("FROM poster", statements[1])
+        self.assertIn("FOR KEY SHARE", statements[1])
+        self.assertIn("FOR UPDATE OF s", statements[2])
 
 
 @unittest.skipUnless(os.environ.get("POSTERS_TEST_DATABASE_URL"), "Set POSTERS_TEST_DATABASE_URL for isolated PostgreSQL tests")

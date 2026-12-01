@@ -137,8 +137,6 @@ async def view_poster(request: Request, pid: int = Query(gt=0)) -> Response:
         return RedirectResponse("/account/signin", status_code=303)
     try:
         poster = await _owned(request, pid)
-        if not poster.purchased and poster.owner:
-            return RedirectResponse(f"/posters/{pid}/open", status_code=303)
         if poster.width is None or poster.height is None:
             raise HTTPException(409, "This poster cannot be viewed because its dimensions are missing.")
         template = poster.template if poster.template in posters.TEMPLATES else "arena"

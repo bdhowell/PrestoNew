@@ -87,6 +87,16 @@ class SharingStore(PosterStore):
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
+                'SELECT uid FROM "user" WHERE uid = %s AND verified IS NOT NULL FOR UPDATE', (uid,),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            cursor = await connection.execute(
+                "SELECT pid FROM poster WHERE pid = %s FOR KEY SHARE", (invitation.pid,),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            cursor = await connection.execute(
                 "SELECT s.editor FROM sharing s JOIN \"user\" u ON lower(u.email) = lower(s.email) "
                 "WHERE s.pid = %s AND s.email = %s AND s.created = %s AND s.expires = %s "
                 "AND s.expires > clock_timestamp() AND u.uid = %s AND u.verified IS NOT NULL "

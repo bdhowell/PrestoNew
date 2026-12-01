@@ -116,8 +116,8 @@ class PosterRouteTests(unittest.TestCase):
 
     def test_viewer_checks_ownership_inputs_and_handles_drafts_and_errors(self) -> None:
         response = self.client.get("/posters/view?pid=11", follow_redirects=False)
-        self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.headers["location"], "/posters/11/open")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(html.fromstring(response.text).find("body").get("data-read-only"), "true")
         for query in ("", "?pid=0", "?pid=-1", "?pid=abc"):
             self.assertEqual(self.client.get("/posters/view" + query).status_code, 422)
         self.store.get.return_value = None
