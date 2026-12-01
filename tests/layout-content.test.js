@@ -15,10 +15,12 @@ function deferred() {
     return {promise, resolve};
 }
 
-function harness() {
+function harness({pendingFit = false, suppress = false} = {}) {
     const events = {};
+    const windowEvents = {};
     const timers = new Map();
     const saves = [];
+    const fits = [];
     const requests = [];
     const errors = [];
     const status = {textContent: ""};
@@ -30,7 +32,10 @@ function harness() {
         closest: () => section,
     };
     const layout = {dataset: {pid: "1"}};
-    const window = {addEventListener() {}, location: {search: ""}};
+    const window = {
+        addEventListener: (name, handler) => { windowEvents[name] = handler; },
+        location: {search: suppress ? "?suppress=true" : ""},
+    };
     let timerId = 0;
     vm.runInNewContext(source, {
         window,
@@ -57,13 +62,26 @@ function harness() {
                 saves.push({body, ...response});
                 return response.promise;
             }
+            if (pendingFit && url === "/magic/1/auto-fit") {
+                const response = deferred();
+                fits.push(response);
+                return response.promise;
+            }
             return {ok: true, json: async () => url.endsWith("/start")
                 ? {ok: true, run_id: "run-1"}
                 : {ok: true, conflicts: {}, command: {payload: {revisions: {}}}}};
         },
     });
     return {
-        window, saves, requests, errors, timers,
+        window, saves, fits, requests, errors, timers,
+        beforeUnload() {
+            const event = {
+                defaultPrevented: false,
+                preventDefault() { this.defaultPrevented = true; },
+            };
+            windowEvents.beforeunload?.(event);
+            return event;
+        },
         input(value) {
             editor.innerHTML = value;
             events.input();
@@ -77,6 +95,45 @@ function harness() {
         },
     };
 }
+
+test("background auto-fit does not prompt when leaving a saved poster", async () => {
+    const h = harness({pendingFit: true});
+    assert.equal(h.beforeUnload().defaultPrevented, false);
+    await h.window.queueFitProfile({overflowing_sections: ["methods"]});
+    await settle();
+    assert.equal(h.fits.length, 1);
+    assert.equal(h.beforeUnload().defaultPrevented, false);
+    h.fits[0].resolve({ok: true, json: async () => ({ok: true, sizings: {}})});
+    await settle();
+});
+
+test("leaving prompts for unsaved and in-flight text but not after saving", async () => {
+    const h = harness();
+    h.input("Edited text");
+    assert.equal(h.beforeUnload().defaultPrevented, true);
+    const saving = h.window.flushPosterContent();
+    assert.equal(h.beforeUnload().defaultPrevented, true);
+    h.saveResponse(0);
+    await saving;
+    assert.equal(h.beforeUnload().defaultPrevented, false);
+});
+
+test("leaving still prompts after a text save fails", async () => {
+    const h = harness();
+    h.input("Edited text");
+    const saving = h.window.flushPosterContent();
+    const rejected = assert.rejects(saving, /Save your text changes/);
+    h.saveResponse(0, false);
+    await rejected;
+    assert.equal(h.beforeUnload().defaultPrevented, true);
+});
+
+test("unsaved text is protected when auto-fit is suppressed", () => {
+    const h = harness({suppress: true});
+    assert.equal(h.beforeUnload().defaultPrevented, false);
+    h.input("Edited text");
+    assert.equal(h.beforeUnload().defaultPrevented, true);
+});
 
 test("flushing waits for a follow-up save started by an in-flight save", async () => {
     const h = harness();

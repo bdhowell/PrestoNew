@@ -144,6 +144,8 @@ without that parameter. Content editing and saving remain available.
 After profiling, the editor queues overflowing editable sections one at a time
 and caches suggestions without changing the poster. The section context menu
 applies a ready suggestion or moves a pending section to the front of the queue.
+Background suggestions do not trigger a leave-page warning; unsaved text or
+text saves still in progress do.
 The Auto-fit button requests the queued suggestions. If a section has changed
 since its suggestion was made, the editor asks before overwriting it.
 Literature Cited, Acknowledgements, and Additional Information are still checked

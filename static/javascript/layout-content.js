@@ -127,6 +127,13 @@
     }
     window.flushPosterContent = flush;
 
+    window.addEventListener("beforeunload", event => {
+        if ([...states.values()].some(state => state.dirty || state.saving)) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
+    });
+
     if (["true", "yes"].includes(new URLSearchParams(window.location.search).get("suppress"))) {
         const button = document.getElementById("auto-fit");
         if (button) button.disabled = true;
@@ -389,10 +396,4 @@
     };
 
     document.getElementById("auto-fit")?.addEventListener("click", () => window.autoFitPoster());
-    window.addEventListener("beforeunload", event => {
-        if (active || queue.length) {
-            event.preventDefault();
-            event.returnValue = "";
-        }
-    });
 })();
