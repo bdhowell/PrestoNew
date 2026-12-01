@@ -132,6 +132,8 @@ My posters shows thumbnails for both drafts and purchased posters in either
 display mode. Click a purchased poster to open its read-only viewer, with the
 site menubar, a scrollable poster, Zoom controls, and Back to posters. The
 separate Print button still downloads its printable PDF.
+Thumbnails refresh from the saved editor layout when My posters opens,
+including shared and purchased posters, saved font sizes, and pane sizing.
 
 ### Poster auto-fit
 

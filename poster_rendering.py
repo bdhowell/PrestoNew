@@ -98,9 +98,11 @@ async def balance_header_widths(rendered: str, width: float) -> dict[str, float]
             await browser.close()
 
 
-async def poster_thumbnail(rendered: str) -> bytes:
+async def poster_thumbnail(rendered: str, *, logo: str | None = None) -> bytes:
     """Contain a proportionally scaled poster on a contrasting square PNG."""
     document = dom.document_fromstring(rendered)
+    if document.xpath('//*[@id="poster-canvas"]'):
+        return await _render_poster(rendered, logo=logo, thumbnail=True)
     for link in document.xpath("//link[@rel='stylesheet']"):
         href = link.get("href", "")
         if href.startswith("/static/"):
@@ -176,6 +178,12 @@ async def poster_thumbnail(rendered: str) -> bytes:
 
 async def poster_pdf(rendered: str, *, logo: str | None = None) -> bytes:
     """Render the owner's saved poster layout as a single print-ready PDF page."""
+    return await _render_poster(rendered, logo=logo)
+
+
+async def _render_poster(
+    rendered: str, *, logo: str | None = None, thumbnail: bool = False,
+) -> bytes:
     document = dom.document_fromstring(rendered)
     canvases = document.xpath('//*[@id="poster-canvas"]')
     canvas = canvases[0] if canvases else None
@@ -296,6 +304,27 @@ async def poster_pdf(rendered: str, *, logo: str | None = None) -> bytes:
                 for url in failed_assets
             ):
                 raise ValueError("Poster fonts could not be loaded")
+            if thumbnail:
+                await page.evaluate("""() => {
+                    const canvas = document.getElementById("poster-canvas");
+                    const width = canvas.offsetWidth;
+                    const height = canvas.offsetHeight;
+                    const frame = document.createElement("div");
+                    frame.id = "thumbnail-frame";
+                    frame.style.cssText = "position:relative;width:640px;height:640px;"
+                        + "overflow:hidden;background:#d6d8da";
+                    frame.append(canvas);
+                    document.body.replaceChildren(frame);
+                    document.body.style.cssText = "display:block;width:640px;height:640px;margin:0";
+                    const scale = Math.min(616 / width, 616 / height);
+                    canvas.style.position = "absolute";
+                    canvas.style.transformOrigin = "top left";
+                    canvas.style.transform = `scale(${scale})`;
+                    canvas.style.left = `${(640 - width * scale) / 2}px`;
+                    canvas.style.top = `${(640 - height * scale) / 2}px`;
+                }""")
+                await page.set_viewport_size({"width": THUMBNAIL_WIDTH, "height": THUMBNAIL_HEIGHT})
+                return await page.locator("#thumbnail-frame").screenshot(type="png", animations="disabled")
             return await page.pdf(
                 prefer_css_page_size=True, print_background=True,
                 margin={"top": 0, "right": 0, "bottom": 0, "left": 0},

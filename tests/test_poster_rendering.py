@@ -359,6 +359,36 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertAlmostEqual((left + right) / 2, 320, delta=1)
                 self.assertAlmostEqual((top + bottom) / 2, 320, delta=1)
 
+    async def test_thumbnail_reflects_saved_editor_font_and_pane_sizing(self) -> None:
+        store = AsyncMock()
+        store.content.return_value = (
+            [("title", "Saved poster"), ("results", "<p>Results of the experiment</p>")], [],
+        )
+        store.section_aliases.return_value = {}
+        variants = [
+            DRAFT,
+            replace(DRAFT, font_sizing={"sections": 1.5}),
+            replace(DRAFT, layout_settings={"arena": {"left": 0.1}}),
+        ]
+        images = []
+        for poster in variants:
+            store.get.return_value = poster
+            with patch.object(posters, "store", return_value=store), patch.object(
+                layout, "balance_header_widths", AsyncMock(return_value={}),
+            ):
+                rendered = await layout.layout("arena", 11, uid=7, read_only=True)
+            document = html.document_fromstring(rendered)
+            for element in document.xpath("//script | //link[not(starts-with(@href, '/static/'))]"):
+                element.getparent().remove(element)
+            image = Image.open(BytesIO(await poster_thumbnail(
+                html.tostring(document, encoding="unicode"),
+            ))).convert("RGB")
+            self.assertEqual(image.size, (640, 640))
+            self.assertEqual(image.getpixel((0, 0)), (214, 216, 218))
+            images.append(image)
+        for image in images[1:]:
+            self.assertIsNotNone(ImageChops.difference(images[0], image).getbbox())
+
     async def test_preview_authors_flow_horizontally_and_wrap_as_a_list(self) -> None:
         rendered = layout.templates.env.get_template("posters/document.html").render(
             poster=DRAFT, width=3600, height=2400,

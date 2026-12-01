@@ -1,5 +1,6 @@
 """Poster listing, creation, deletion, and read-only previews."""
 
+import base64
 import html
 import logging
 from typing import Literal
@@ -56,9 +57,25 @@ async def _ensure_thumbnail(request: Request, uid: int, pid: int) -> None:
         state = await sources.thumbnail_state(uid, pid)
         if state is None or not state.stale:
             return
-        preview_response = await preview(request, pid)
-        rendered = await graphics.embed_sources(preview_response.body.decode("utf-8"), uid, pid)
-        image = await poster_rendering.poster_thumbnail(rendered)
+        poster = await _owned(request, pid)
+        if poster.width is None or poster.height is None:
+            preview_response = await preview(request, pid)
+            rendered = preview_response.body.decode("utf-8")
+        else:
+            template = poster.template if poster.template in posters.TEMPLATES else "arena"
+            rendered = await layout.layout(template, pid, uid=uid, request=request, read_only=True)
+        rendered = await graphics.embed_sources(rendered, uid, pid)
+        logo = None
+        if poster.logo:
+            logo_type = {
+                "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                "svg": "image/svg+xml", "image/png": "image/png",
+                "image/jpeg": "image/jpeg", "image/svg+xml": "image/svg+xml",
+            }.get(poster.logotype or "")
+            if logo_type is None:
+                raise ValueError(f"Poster {pid} has an unsupported logo type")
+            logo = f"data:{logo_type};base64,{base64.b64encode(poster.logo).decode('ascii')}"
+        image = await poster_rendering.poster_thumbnail(rendered, logo=logo)
         if await sources.save_thumbnail(uid, pid, image, state.revision):
             return
     raise content.SourceConflictError("The poster changed while its thumbnail was being generated.")
@@ -85,18 +102,17 @@ async def poster_list(
     try:
         uid = _uid(request)
         items = await posters.store().list(uid, query, embedding, sort, direction)
-        draft_pid = await posters.store().unpurchased(uid)
-        if draft_pid is not None:
-            await _ensure_thumbnail(request, uid, draft_pid)
+        for poster in items:
+            await _ensure_thumbnail(request, uid, poster.pid)
     except (
         psycopg.Error, content.SourceDeletionError, content.SourceConflictError,
         PlaywrightError, OSError, content.GoogleAPIError, content.GoogleAuthError,
         RuntimeError, ValueError,
     ):
-        logger.exception("Could not list posters or refresh the current poster thumbnail")
+        logger.exception("Could not list posters or refresh poster thumbnails")
         return render_page(
             request, "posters/list.html", "posters-list",
-            "<p>I couldn&rsquo;t load your posters or refresh the current poster thumbnail. "
+            "<p>I couldn&rsquo;t load your posters or refresh their thumbnails. "
             "Please try again.</p>",
             status_code=503, items=[], q=q, sort=sort, direction=direction, view=view,
             notice="Your posters could not be loaded. Please reload to try again.",
