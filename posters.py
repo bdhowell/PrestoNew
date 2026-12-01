@@ -434,6 +434,24 @@ class PosterStore:
         self.invalidate(uid, pid)
         return True
 
+    async def unpurchase_last(self) -> tuple[int, int] | None:
+        """Reverse the newest purchase, primarily for local debugging."""
+        connection = await self._connect()
+        async with connection:
+            cursor = await connection.execute(
+                "DELETE FROM purchase p "
+                "WHERE (p.pid, p.uid) = ("
+                "  SELECT pid, uid FROM purchase "
+                "  ORDER BY created DESC, pid DESC LIMIT 1"
+                ") RETURNING p.pid, p.uid",
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        pid, uid = row
+        self.invalidate(uid, pid)
+        return pid, uid
+
     async def download_retry_at(
         self, pid: int, connection: psycopg.AsyncConnection | None = None,
     ) -> datetime | None:

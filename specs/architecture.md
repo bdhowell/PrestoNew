@@ -1165,6 +1165,10 @@ It requires a direct loopback client, a `localhost`, `127.0.0.1`, or `[::1]` Hos
 no `Forwarded` or `X-Forwarded-*` headers, and same-origin JSON with the exact body
 `{"confirm": "purge"}`. Do not enable it on a shared or production server.
 It rejects cloud source storage, unsafe roots, and symlinked/non-directory shards.
+
+`POST /system/unpurchase` reverses the newest purchase record directly for local
+debugging. It requires the same direct-loopback opt-in guard and no authentication,
+session selection, or request body. It returns 404 if no purchase exists.
 The deployment must preserve the real peer address; do not strip forwarding
 headers or expose this endpoint through a local proxy.
 

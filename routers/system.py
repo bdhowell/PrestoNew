@@ -70,9 +70,29 @@ async def unprint(request: Request) -> JSONResponse:
     )
 
 
+@router.post("/unpurchase")
+async def unpurchase(request: Request) -> JSONResponse:
+    require_local(request)
+    try:
+        result = await posters.store().unpurchase_last()
+    except psycopg.Error:
+        logger.exception("Could not reverse the latest local purchase")
+        raise HTTPException(503, "The latest purchase could not be reversed.") from None
+    if result is None:
+        raise HTTPException(404, "No purchase was found.")
+    pid, uid = result
+    session = identity.session(request)
+    if session is not None:
+        session.pop("purchase_download", None)
+    return JSONResponse(
+        {"ok": True, "pid": pid, "uid": uid, "redirect": "/layout/edit"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def require_local(request: Request) -> None:
     if os.environ.get("SYSTEM_PURGE_ENABLED") != "true":
-        raise HTTPException(403, "Local system purging is disabled.")
+        raise HTTPException(403, "Local system maintenance is disabled.")
     if any(
         name.lower() == "forwarded" or name.lower().startswith("x-forwarded-")
         for name in request.headers
