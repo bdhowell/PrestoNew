@@ -44,7 +44,11 @@ class PurchaseRouteTests(unittest.TestCase):
         application = FastAPI(dependencies=[Depends(identity)])
         application.include_router(account.router)
         application.include_router(system.router)
-        self.client = TestClient(application)
+        self.client = TestClient(
+            application,
+            base_url="http://localhost",
+            client=("127.0.0.1", 50000),
+        )
 
     def test_purchase_page_is_a_placeholder_and_displays_configured_price(self) -> None:
         with patch.dict(os.environ, {"POSTER_PRICE": "12.50"}):
@@ -169,6 +173,17 @@ class PurchaseRouteTests(unittest.TestCase):
         ).status_code, 403)
         self.session.clear()
         self.assertEqual(self.client.post("/system/unprint", json={}).status_code, 409)
+
+    def test_local_unpurchase_requires_no_auth_or_json_body(self) -> None:
+        self.store.unpurchase_last.return_value = (11, 7)
+        with patch.dict(os.environ, {"SYSTEM_PURGE_ENABLED": "true"}):
+            response = self.client.post("/system/unpurchase")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"ok": True, "pid": 11, "uid": 7, "redirect": "/layout/edit"},
+        )
+        self.store.unpurchase_last.assert_awaited_once_with()
 
 
 class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):

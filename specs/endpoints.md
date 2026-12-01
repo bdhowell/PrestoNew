@@ -126,9 +126,10 @@ parameter and response details.
 | GET | `/system/catalog` | Show the local source catalog, optionally for `?pid={pid}`. |
 | GET | `/system/catalog/{pid}/{sid}/thumbnail` | Return a local catalog graphic thumbnail. |
 | POST | `/system/purge` | Purge local development data when explicitly enabled. |
+| POST | `/system/unpurchase` | Reverse the newest purchase locally, without authentication. |
 
-System catalog and purge routes require direct localhost access; purge is
-disabled unless `SYSTEM_PURGE_ENABLED=true`.
+System maintenance routes require direct localhost access and are disabled
+unless `SYSTEM_PURGE_ENABLED=true`.
 
 ## Framework and static routes
 

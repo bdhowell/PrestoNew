@@ -592,6 +592,21 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     invalidate.assert_not_called()
 
+    async def test_unpurchase_last_deletes_newest_purchase_and_invalidates_cache(self) -> None:
+        store = posters.PosterStore()
+        connection = AsyncMock()
+        connection.execute.return_value.fetchone.return_value = (11, 7)
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)), patch.object(
+            store,
+            "invalidate",
+        ) as invalidate:
+            self.assertEqual(await store.unpurchase_last(), (11, 7))
+        statement = connection.execute.call_args.args[0]
+        self.assertIn("DELETE FROM purchase", statement)
+        self.assertIn("ORDER BY created DESC, pid DESC LIMIT 1", statement)
+        self.assertIn("RETURNING p.pid, p.uid", statement)
+        invalidate.assert_called_once_with(7, 11)
+
     async def test_record_download_checks_purchase_after_locking_owned_poster(self) -> None:
         store = posters.PosterStore()
         connection = AsyncMock()
