@@ -123,7 +123,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.evaluate("""() => {
             const {element, x, y} = dragImages[0];
             return [element.style.width, element.style.height, x, y, element.isConnected];
-        }"""), ["120px", "90px", 60, 45, True])
+        }"""), ["120px", "90px", 0, 0, True])
         await self.page.evaluate("document.dispatchEvent(new DragEvent('dragend'))")
         self.assertFalse(await self.page.evaluate("dragImages[0].element.isConnected"))
 

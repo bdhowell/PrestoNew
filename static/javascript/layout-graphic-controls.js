@@ -376,7 +376,7 @@
                 (dragPreview.clientHeight - 8) / height);
             mathContent.style.transform = `scale(${scale})`;
         }
-        event.dataTransfer.setDragImage(dragPreview, 60, 45);
+        event.dataTransfer.setDragImage(dragPreview, 0, 0);
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("text/plain", graphic.querySelector("img")?.alt || "Poster graphic");
     });
