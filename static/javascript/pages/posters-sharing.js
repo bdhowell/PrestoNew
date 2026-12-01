@@ -4,6 +4,7 @@
     const form = document.getElementById("sharing-form");
     const status = document.getElementById("sharing-status");
     const lists = Array.from(document.querySelectorAll(".sharing-list"));
+    document.getElementById("sharing-cancel")?.addEventListener("click", () => window.history.back());
     let dragged = null;
     let saving = false;
 

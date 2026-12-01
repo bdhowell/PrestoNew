@@ -14,6 +14,7 @@
     let overlay = null;
     let operation = null;
     let draggedGraphic = null;
+    let dragPreview = null;
     const directions = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
     const placementControls = [
         ["graphics-left", "left"],
@@ -333,6 +334,49 @@
         if (!graphic || !editorFor(graphic)) return;
         draggedGraphic = graphic;
         deselect();
+        dragPreview?.remove();
+        dragPreview = document.createElement("div");
+        Object.assign(dragPreview.style, {
+            position: "fixed", left: "-10000px", top: "0", width: "120px", height: "90px",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            overflow: "hidden", boxSizing: "border-box", padding: "4px", background: "white",
+            pointerEvents: "none",
+        });
+        dragPreview.setAttribute("aria-hidden", "true");
+        const previewGraphic = graphic.cloneNode(true);
+        previewGraphic.removeAttribute("class");
+        Object.assign(previewGraphic.style, {
+            display: "flex", alignItems: "center", justifyContent: "center",
+            width: "100%", height: "100%", maxWidth: "none", margin: "0", overflow: "hidden",
+        });
+        const previewImage = previewGraphic.querySelector("img");
+        if (previewImage) {
+            previewImage.draggable = false;
+            Object.assign(previewImage.style, {
+                width: "100%", height: "100%", maxWidth: "100%", maxHeight: "100%",
+                objectFit: "contain", margin: "0",
+            });
+        }
+        const previewMath = previewGraphic.querySelector(".graphic-math, mjx-container");
+        let mathContent = null;
+        if (previewMath) {
+            mathContent = document.createElement("span");
+            Object.assign(mathContent.style, {
+                display: "inline-block", flex: "0 0 auto", width: "max-content", height: "max-content",
+                maxWidth: "none", maxHeight: "none", transformOrigin: "center",
+            });
+            mathContent.append(...previewGraphic.childNodes);
+            previewGraphic.append(mathContent);
+        }
+        dragPreview.append(previewGraphic);
+        document.body.append(dragPreview);
+        if (mathContent) {
+            const {width, height} = mathContent.getBoundingClientRect();
+            const scale = Math.min(1, (dragPreview.clientWidth - 8) / width,
+                (dragPreview.clientHeight - 8) / height);
+            mathContent.style.transform = `scale(${scale})`;
+        }
+        event.dataTransfer.setDragImage(dragPreview, 60, 45);
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("text/plain", graphic.querySelector("img")?.alt || "Poster graphic");
     });
@@ -346,7 +390,11 @@
         event.preventDefault();
         drop(event, draggedGraphic);
     });
-    document.addEventListener("dragend", () => { draggedGraphic = null; });
+    document.addEventListener("dragend", () => {
+        draggedGraphic = null;
+        dragPreview?.remove();
+        dragPreview = null;
+    });
 
     layout.addEventListener("click", event => {
         const graphic = event.target instanceof Element ? event.target.closest(".graphic[data-sid]") : null;
