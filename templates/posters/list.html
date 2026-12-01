@@ -59,7 +59,7 @@
         <a href="/posters/{{ poster.pid }}/open" aria-label="Edit {{ poster.name }}">Edit</a>
         {% endif %}
         {% if poster.owner %}
-        <a class="poster-share" href="/posters/sharing?pid={{ poster.pid }}" aria-label="Share {{ poster.name }}">Share</a>
+        <button type="button" class="poster-share" data-share-poster="{{ poster.pid }}" aria-label="Share {{ poster.name }}">Share</button>
         {% if poster.purchased %}
         <button type="button" data-download-poster data-download-url="/account/download?pid={{ poster.pid }}"
                 data-poster-name="{{ poster.name }}" aria-label="Print {{ poster.name }}">Print</button>

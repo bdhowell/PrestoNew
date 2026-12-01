@@ -69,6 +69,12 @@ class PosterRouteTests(unittest.TestCase):
             self.assertNotIn('data-download-url="/account/download?pid=11"', response.text)
             self.assertIn('href="/posters/view?pid=12"', response.text)
             document = html.fromstring(response.text)
+            for pid in (11, 12):
+                share = document.xpath(f'//*[@data-poster-id="{pid}"]/button[@data-share-poster="{pid}"]')
+                self.assertEqual(len(share), 1)
+                self.assertEqual(share[0].get("type"), "button")
+                self.assertEqual(share[0].text_content(), "Share")
+            self.assertFalse(document.xpath('//a[contains(@class, "poster-share")]'))
             purchased_link = document.xpath('//*[@data-poster-id="12"]/a')[0]
             self.assertIsNone(purchased_link.get("data-download-poster"))
             self.assertIn('&lt;Research&gt;', response.text)
