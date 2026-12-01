@@ -1066,6 +1066,14 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
                 "suggested_improvements": ["Add a key"],
             },
         })
+        self.assertEqual(graphic.stale_assessments, [])
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)):
+            previous = (await store.graphic_sources(
+                7, 11, include_stale_assessments=True,
+            ))[0]
+        self.assertEqual(set(previous.assessments), {"materials and methods", "results"})
+        self.assertEqual(previous.assessments["results"]["rating"], "highly")
+        self.assertEqual(previous.stale_assessments, ["results"])
 
     async def test_graphic_sources_use_evaluated_or_extracted_latex(self) -> None:
         store = content.SourceStore()

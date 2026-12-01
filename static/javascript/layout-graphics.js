@@ -165,7 +165,11 @@
                 throw new Error(result.detail || "Your graphics could not be loaded.");
             }
             if (!dialog.open || target?.editor !== editor) return;
-            status.textContent = result.graphics.length ? "" : "No suitable source graphics are available for this section.";
+            status.textContent = !result.graphics.length
+                ? "No suitable source graphics are available for this section."
+                : result.graphics.some(graphic => graphic.stale_assessments?.length)
+                    ? "Some graphics use previous assessments; relevance may have changed since your last edits."
+                    : "";
             for (const graphic of result.graphics) {
                 const button = document.createElement("button");
                 button.type = "button";
@@ -174,6 +178,11 @@
                 const caption = document.createElement("span");
                 caption.textContent = graphic.filename;
                 button.append(graphicContents(graphic), caption);
+                if (graphic.stale_assessments?.length) {
+                    const notice = document.createElement("small");
+                    notice.textContent = "Assessment out of date";
+                    button.append(notice);
+                }
                 button.addEventListener("click", () => select(graphic, button));
                 button.addEventListener("dblclick", () => showPreview(graphic));
                 grid.append(button);

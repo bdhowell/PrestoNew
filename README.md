@@ -257,8 +257,9 @@ apply immediately to stored scores; penalty-power changes affect newly processed
 images. Existing placed graphics remain editable.
 Saving or resizing a placed graphic checks poster ownership and section/type
 restrictions, not its current assessment rating; text saves can make assessments
-stale. The Materials and Methods/Results insertion picker still requires a
-suitable current assessment.
+stale. The Materials and Methods/Results insertion picker also accepts a
+previously suitable assessment, with an out-of-date notice when the poster has
+changed. The evaluation page still requires current assessments.
 Known-density raster images are downsampled, never upsampled, to
 `IMAGE_COMPLEXITY_REFERENCE_DPI` (default `144`) before complexity scoring.
 Images without known density retain their original pixels.

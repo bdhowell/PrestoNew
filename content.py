@@ -202,6 +202,7 @@ class GraphicSource:
     math_expressions: list[str] = field(default_factory=list)
     table_html: str = ""
     complexity: float | None = None
+    stale_assessments: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -903,7 +904,9 @@ class SourceStore(PosterStore):
             return None
         return await run_in_threadpool(SourceFiles().read, row[0]), row[1]
 
-    async def graphic_sources(self, uid: int, pid: int) -> list[GraphicSource]:
+    async def graphic_sources(
+        self, uid: int, pid: int, *, include_stale_assessments: bool = False,
+    ) -> list[GraphicSource]:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
@@ -947,6 +950,7 @@ class SourceStore(PosterStore):
             if source_type is None:
                 continue
             assessments = {}
+            stale_assessments = []
             for item in grouped:
                 section = item[6]
                 if section is None or item[13] is None:
@@ -956,7 +960,9 @@ class SourceStore(PosterStore):
                     default=None,
                 )
                 if latest_change is None or item[13] < latest_change:
-                    continue
+                    if not include_stale_assessments:
+                        continue
+                    stale_assessments.append(section)
                 assessments[section] = {
                     "rating": item[7],
                     "explanation": item[8],
@@ -971,6 +977,7 @@ class SourceStore(PosterStore):
                 expressions if source_type == "math" else [],
                 clean_graphic_table(row[17] or "") if source_type == "tables" else "",
                 row[19],
+                stale_assessments,
             ))
         return graphics
 

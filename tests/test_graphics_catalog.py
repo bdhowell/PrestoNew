@@ -222,7 +222,26 @@ class GraphicsCatalogRouteTests(unittest.TestCase):
         self.assertEqual([item["sid"] for item in response.json()["graphics"]], [21])
         self.assertEqual(response.json()["graphics"][0]["math_expressions"], ["x^2"])
         self.store.get.assert_awaited_once_with(7, 11)
-        self.sources.graphic_sources.assert_awaited_once_with(7, 11)
+        self.sources.graphic_sources.assert_awaited_once_with(
+            7, 11, include_stale_assessments=True,
+        )
+
+    def test_catalog_keeps_previously_eligible_images_and_marks_stale_assessments(self) -> None:
+        self.sources.graphic_sources.return_value = [
+            content.GraphicSource(
+                22, "chart.png", assessments={"results": {"rating": "highly"}},
+                stale_assessments=["results"], complexity=0.1,
+            ),
+            content.GraphicSource(
+                23, "weak.png", assessments={"results": {"rating": "weakly"}},
+                stale_assessments=["results"], complexity=0.1,
+            ),
+            content.GraphicSource(24, "unassessed.png"),
+        ]
+        response = self.client.get("/layout/graphics", params={"pid": 11, "section": "results"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["sid"] for item in response.json()["graphics"]], [22])
+        self.assertEqual(response.json()["graphics"][0]["stale_assessments"], ["results"])
 
     def test_catalog_checks_identity_ownership_and_draft(self) -> None:
         params = {"pid": 11, "section": "results"}

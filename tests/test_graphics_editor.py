@@ -127,6 +127,32 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         await self.page.evaluate("document.dispatchEvent(new DragEvent('dragend'))")
         self.assertFalse(await self.page.evaluate("dragImages[0].element.isConnected"))
 
+    async def test_replacing_deleted_graphic_shows_previous_assessments_with_a_notice(self) -> None:
+        await self.page.evaluate("""() => {
+            const editor = document.querySelector('[data-section="results"]');
+            editor.insertAdjacentHTML("beforeend", '<span class="graphic" data-sid="22"></span>');
+            editor.querySelector(".graphic").remove();
+            editor.dispatchEvent(new Event("input", {bubbles: true}));
+            window.fetch = async () => ({ok: true, json: async () => ({
+                ok: true, graphics: [{
+                    sid: 23, type: "png", filename: "replacement.png",
+                    math_expressions: [], stale_assessments: ["results"],
+                }],
+            })});
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        choice = self.page.locator(".graphics-choice")
+        self.assertEqual(await choice.count(), 1)
+        self.assertIn("previous assessments", await self.page.locator("#graphics-status").text_content())
+        self.assertIn("Assessment out of date", await choice.text_content())
+        await choice.click()
+        await self.page.locator("#graphics-insert").click()
+        self.assertEqual(
+            await self.page.locator('[data-section="results"] .graphic').get_attribute("data-sid"),
+            "23",
+        )
+
     async def test_dragging_math_graphic_scales_to_fit_preview(self) -> None:
         await self.page.add_style_tag(content=".graphic-math { font-size: 80px; }")
         await self.page.evaluate("""() => {

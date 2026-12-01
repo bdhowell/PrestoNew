@@ -670,7 +670,9 @@ async def available_graphics(
         raise HTTPException(422, "Graphics are not available for this section.")
     try:
         poster = await owned(request, pid, draft=True)
-        sources = await content.store().graphic_sources(uid_for(request), poster.pid)
+        sources = await content.store().graphic_sources(
+            uid_for(request), poster.pid, include_stale_assessments=True,
+        )
         candidates = graphics.suitable_graphics(section, sources)
         available = []
         for item in candidates:
