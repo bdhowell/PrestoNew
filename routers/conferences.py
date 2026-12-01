@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 import conferences
 import common
 import identity
+import editing
 import posters
 from common import clean_response
 from conferences import Conference
@@ -122,7 +123,10 @@ async def selected_draft(request: Request) -> int | None:
     if pid is None or uid is None:
         return None
     poster = await posters.store().get(uid, pid)
-    return pid if poster is not None and not poster.purchased else None
+    if poster is None or poster.purchased or not poster.editor:
+        return None
+    await editing.require(request, pid, uid)
+    return pid
 
 
 @router.get("/find")
@@ -172,11 +176,15 @@ async def continue_without(bot: Chatbot, message: str) -> None:
 async def choose(bot: Chatbot, uid: int, pid: int, conference: Conference) -> bool:
     """Store and attach the conference, remember it, and move on to dimensions."""
     try:
+        poster = await posters.store().get(uid, pid)
+        if poster is None or poster.purchased or not poster.editor:
+            raise LookupError("You no longer have permission to edit this poster.")
+        await editing.require(bot.websocket, pid, uid)
         conference = await conferences.store().select(uid, pid, conference)
         if bot.long_term_memory is None:
             raise LookupError("Poster memory is unavailable.")
         await bot.long_term_memory.set("conference", conference.memory())
-    except LookupError as error:
+    except (LookupError, HTTPException) as error:
         await bot.send({"say": f"<p>I&rsquo;m sorry, I couldn&rsquo;t select that conference. {error}</p>"})
         return False
     except psycopg.Error:

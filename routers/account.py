@@ -116,6 +116,9 @@ async def resumption_page(request: Request) -> str:
     pid = session.get("poster_id") if session is not None else None
     if uid is None or session is None:
         return "/conferences/find"
+    sharing_token = session.get("sharing_token")
+    if isinstance(sharing_token, str):
+        return "/poster/share?" + urlencode({"token": sharing_token})
     try:
         if type(pid) is not int or pid <= 0:
             pid = await posters.store().unpurchased(uid)
@@ -124,6 +127,8 @@ async def resumption_page(request: Request) -> str:
         poster = await posters.store().get(uid, pid)
         if poster is None:
             return "/conferences/find"
+        if not poster.owner:
+            return "/posters/list"
         session["poster_id"] = poster.pid
         page = poster.resumption
         clear = page is not None and ("xyzzy", "arpa") in parse_qsl(urlsplit(page).query)
@@ -222,6 +227,8 @@ async def purchase_poster(request: Request) -> JSONResponse:
         poster = await store.get(uid, pid)
         if poster is None:
             raise HTTPException(404, "Poster not found")
+        if not poster.owner:
+            raise HTTPException(403, "Only the owner can purchase a poster.")
         if not poster.purchased and not await store.purchase(
             uid, pid, _poster_price(), f"placeholder-{uuid.uuid4()}",
         ):
@@ -253,6 +260,8 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
         poster = await posters.store().get(uid, selected_pid)
         if poster is None:
             raise HTTPException(404, "Poster not found")
+        if not poster.owner:
+            raise HTTPException(403, "Only the owner can download a poster.")
         if not poster.purchased:
             if "application/pdf" in request.headers.get("accept", ""):
                 return JSONResponse(
@@ -323,11 +332,11 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
 
 
 @router.get("/register", response_class=HTMLResponse)
-async def register_page(request: Request) -> HTMLResponse:
+async def register_page(request: Request, email: str = "") -> HTMLResponse:
     says = """
 <p>Please fill out and submit the registration form so that we can get started on your poster.</p>
 """
-    return render_page(request, "account/register.html", "account-register", says)
+    return render_page(request, "account/register.html", "account-register", says, email=email)
 
 
 @router.post("/register")

@@ -719,6 +719,24 @@ class PosterDatabaseTests(unittest.TestCase):
             "INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (pid,)
         )
 
+    def test_sharing_migration_preserves_existing_invitations(self) -> None:
+        pid = self.create("Research")
+        self.connection.execute("ALTER TABLE sharing DROP COLUMN message")
+        self.connection.execute("ALTER TABLE sharing RENAME COLUMN created TO sent")
+        self.connection.execute("ALTER INDEX idx_sharing_created RENAME TO idx_sharing_sent")
+        self.connection.execute(
+            "INSERT INTO sharing (pid, name, email, sent) "
+            "VALUES (%s, 'Ada', 'recipient@example.test', '2024-01-02T03:04:05Z')", (pid,),
+        )
+        migration = (ROOT / "schema/sharing.sql").read_text()
+        self.connection.execute(migration)
+        self.connection.execute(migration)
+        row = self.connection.execute(
+            "SELECT email, created = '2024-01-02T03:04:05Z'::timestamptz, message "
+            "FROM sharing WHERE pid = %s", (pid,),
+        ).fetchone()
+        self.assertEqual(row, ("recipient@example.test", True, None))
+
     def test_download_recording_requires_owned_purchase_and_enforces_cooldown(self) -> None:
         pid = self.create("Research")
         self.assertFalse(asyncio.run(self.store.record_download(7, pid, "draft", 3)))

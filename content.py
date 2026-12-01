@@ -296,7 +296,7 @@ class SourceStore(PosterStore):
             cursor = await connection.execute(
                 "SELECT p.moreinfopng IS NOT NULL OR EXISTS "
                 "(SELECT 1 FROM source s WHERE s.pid = p.pid AND s.kind = 'qrcode') "
-                "FROM poster p WHERE p.uid = %s AND p.pid = %s",
+                "FROM poster p WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s",
                 (uid, pid),
             )
             row = await cursor.fetchone()
@@ -321,7 +321,8 @@ class SourceStore(PosterStore):
         try:
             async with connection:
                 cursor = await connection.execute(
-                    "SELECT p.moreinfopng FROM poster p WHERE p.uid = %s AND p.pid = %s "
+                    "SELECT p.moreinfopng FROM poster p "
+                    "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                     "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) FOR UPDATE",
                     (uid, pid),
                 )
@@ -437,7 +438,8 @@ class SourceStore(PosterStore):
         async with connection:
             cursor = await connection.execute(
                 "SELECT s.storage_uri, s.mimetype FROM source s JOIN poster p USING (pid) "
-                "WHERE p.uid = %s AND s.sid = %s AND s.kind <> 'thumbnail'", (uid, sid),
+                "WHERE poster_access(p.uid, p.pid, %s) AND s.sid = %s "
+                "AND s.kind <> 'thumbnail'", (uid, sid),
             )
             row = await cursor.fetchone()
         if row is None or not row[0]:
@@ -454,7 +456,7 @@ class SourceStore(PosterStore):
                 "(SELECT t.updated FROM source t "
                 " WHERE t.pid = p.pid AND t.kind = 'thumbnail' "
                 "AND t.storage_uri IS NOT NULL) "
-                "FROM poster p WHERE p.uid = %s AND p.pid = %s "
+                "FROM poster p WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)",
                 (uid, pid),
             )
@@ -480,7 +482,7 @@ class SourceStore(PosterStore):
         try:
             async with connection:
                 cursor = await connection.execute(
-                    "SELECT p.pid FROM poster p WHERE p.uid = %s AND p.pid = %s "
+                    "SELECT p.pid FROM poster p WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s "
                     "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
                     "FOR UPDATE", (uid, pid),
                 )
@@ -493,7 +495,7 @@ class SourceStore(PosterStore):
                     "(SELECT t.updated FROM source t "
                     " WHERE t.pid = p.pid AND t.kind = 'thumbnail' "
                     "AND t.storage_uri IS NOT NULL) "
-                    "FROM poster p WHERE p.uid = %s AND p.pid = %s",
+                    "FROM poster p WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s",
                     (uid, pid),
                 )
                 row = await cursor.fetchone()
@@ -551,7 +553,7 @@ class SourceStore(PosterStore):
         async with connection:
             cursor = await connection.execute(
                 "SELECT s.storage_uri FROM source s JOIN poster p USING (pid) "
-                "WHERE p.uid = %s AND p.pid = %s AND s.kind = 'thumbnail'",
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s AND s.kind = 'thumbnail'",
                 (uid, pid),
             )
             row = await cursor.fetchone()
@@ -573,7 +575,7 @@ class SourceStore(PosterStore):
             cursor = await connection.execute(
                 "SELECT " + self._SOURCE_COLUMNS +
                 " FROM source s JOIN poster p USING (pid) LEFT JOIN source parent ON parent.sid = s.parent "
-                "WHERE p.uid = %s AND p.pid = %s AND s.kind <> 'thumbnail' "
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s AND s.kind <> 'thumbnail' "
                 "ORDER BY s.added, s.sid", (uid, pid),
             )
             items = [
@@ -614,7 +616,8 @@ class SourceStore(PosterStore):
                 if await cursor.fetchone() is None:
                     raise ValueError("Poster owner no longer exists.")
                 cursor = await connection.execute(
-                    "SELECT pid FROM poster p WHERE p.uid = %s AND p.pid = %s AND NOT EXISTS "
+                    "SELECT pid FROM poster p WHERE poster_access(p.uid, p.pid, %s, TRUE) "
+                    "AND p.pid = %s AND NOT EXISTS "
                     "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) FOR UPDATE", (uid, pid),
                 )
                 if await cursor.fetchone() is None:
@@ -643,7 +646,8 @@ class SourceStore(PosterStore):
             async with connection:
                 # Serialize extraction and edits for this poster, including retries in other tabs.
                 cursor = await connection.execute(
-                    "SELECT p.pid FROM poster p WHERE p.uid = %s AND p.pid = %s AND NOT EXISTS "
+                    "SELECT p.pid FROM poster p WHERE poster_access(p.uid, p.pid, %s, TRUE) "
+                    "AND p.pid = %s AND NOT EXISTS "
                     "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) FOR UPDATE", (uid, pid),
                 )
                 if await cursor.fetchone() is None:
@@ -803,7 +807,8 @@ class SourceStore(PosterStore):
             cursor = await connection.execute(
                 "SELECT CASE WHEN s.parent IS NULL THEN s.text END, s.mimetype "
                 "FROM source s JOIN poster p USING (pid) "
-                "WHERE p.uid = %s AND p.pid = %s AND s.kind NOT IN ('thumbnail', 'qrcode') "
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s "
+                "AND s.kind NOT IN ('thumbnail', 'qrcode') "
                 "ORDER BY s.added, s.sid", (uid, pid),
             )
             rows = await cursor.fetchall()
@@ -822,7 +827,8 @@ class SourceStore(PosterStore):
                 return await self.source_text(uid, pid, connection)
         cursor = await connection.execute(
             "SELECT s.sid, s.filename, s.text, s.mimetype, s.extracted FROM source s JOIN poster p USING (pid) "
-            "WHERE p.uid = %s AND p.pid = %s AND s.parent IS NULL AND s.kind NOT IN ('thumbnail', 'qrcode') "
+            "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s "
+            "AND s.parent IS NULL AND s.kind NOT IN ('thumbnail', 'qrcode') "
             "ORDER BY s.added, s.sid",
             (uid, pid),
         )
@@ -842,7 +848,8 @@ class SourceStore(PosterStore):
         async with connection:
             await connection.execute('SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (uid,))
             cursor = await connection.execute(
-                "SELECT pid FROM poster p WHERE p.uid = %s AND p.pid = %s AND NOT EXISTS "
+                "SELECT pid FROM poster p WHERE poster_access(p.uid, p.pid, %s, TRUE) "
+                "AND p.pid = %s AND NOT EXISTS "
                 "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) FOR UPDATE", (uid, pid),
             )
             if await cursor.fetchone() is None:
@@ -874,7 +881,7 @@ class SourceStore(PosterStore):
         async with connection:
             cursor = await connection.execute(
                 "SELECT s.storage_uri, s.mimetype FROM source s JOIN poster p USING (pid) "
-                "WHERE p.uid = %s AND p.pid = %s AND s.sid = %s "
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s AND s.sid = %s "
                 "AND s.width IS NOT NULL AND s.height IS NOT NULL "
                 "AND s.kind <> 'thumbnail'", (uid, pid, sid),
             )
@@ -888,7 +895,7 @@ class SourceStore(PosterStore):
         async with connection:
             cursor = await connection.execute(
                 "SELECT s.storage_uri, s.mimetype FROM source s JOIN poster p USING (pid) "
-                "WHERE p.uid = %s AND p.pid = %s AND s.sid = %s "
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s AND s.sid = %s "
                 "AND s.width IS NOT NULL AND s.height IS NOT NULL "
                 "AND s.mimetype IN ('image/svg+xml', 'image/png', 'image/jpeg', 'image/gif') "
                 "AND s.kind <> 'thumbnail'", (uid, pid, sid),
@@ -919,7 +926,7 @@ class SourceStore(PosterStore):
                 "LEFT JOIN source parent ON parent.sid = s.parent "
                 "LEFT JOIN assessment a ON a.sid = s.sid "
                 "AND a.section IN ('materials and methods', 'results') "
-                "WHERE p.uid = %s AND p.pid = %s AND s.width IS NOT NULL "
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s AND s.width IS NOT NULL "
                 "AND s.height IS NOT NULL AND s.storage_uri IS NOT NULL "
                 "AND s.mimetype IN ('image/svg+xml', 'image/png', 'image/jpeg', 'image/gif') "
                 "AND s.kind <> 'thumbnail' "
@@ -991,7 +998,7 @@ class SourceStore(PosterStore):
                 "LEFT JOIN source parent ON parent.sid = s.parent "
                 "LEFT JOIN assessment a ON a.sid = s.sid "
                 "AND a.section IN ('materials and methods', 'results') "
-                "WHERE p.uid = %s AND p.pid = %s AND s.width IS NOT NULL "
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s AND s.width IS NOT NULL "
                 "AND s.height IS NOT NULL AND s.storage_uri IS NOT NULL "
                 "AND s.mimetype IN ('image/png', 'image/jpeg') "
                 "AND s.kind NOT IN ('thumbnail', 'qrcode') "
@@ -1068,7 +1075,7 @@ class SourceStore(PosterStore):
                 cursor = await connection.execute(
                     "SELECT s.sid, s.hash, p.cid, s.filename, s.mimetype, s.storage_uri, s.description, s.dpi, s.parent "
                     "FROM source s JOIN poster p USING (pid) "
-                    "WHERE p.uid = %s AND p.pid = %s AND s.sid = %s "
+                    "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND s.sid = %s "
                     "AND s.width IS NOT NULL AND s.height IS NOT NULL "
                     "AND s.mimetype IN ('image/png', 'image/jpeg') "
                     "AND s.kind NOT IN ('thumbnail', 'qrcode') "

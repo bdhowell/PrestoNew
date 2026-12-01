@@ -565,7 +565,7 @@ class ReviewWorkflowTests(unittest.IsolatedAsyncioTestCase):
         }))
     async def test_rewrite_sends_owner_scoped_snapshot_and_revision(self) -> None:
         bot = SimpleNamespace(
-            websocket=SimpleNamespace(state=SimpleNamespace(user_id=7, poster_id=11)),
+            websocket=SimpleNamespace(scope={}, state=SimpleNamespace(user_id=7, poster_id=11)),
             request_response=AsyncMock(side_effect=["Shorten the findings", asyncio.CancelledError]),
             send=AsyncMock(),
         )
@@ -591,7 +591,7 @@ class ReviewWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_rewrite_failure_and_missing_identity_are_explicit(self) -> None:
         for uid, failure in ((None, False), (7, True)):
             bot = SimpleNamespace(
-                websocket=SimpleNamespace(state=SimpleNamespace(user_id=uid, poster_id=11)),
+                websocket=SimpleNamespace(scope={}, state=SimpleNamespace(user_id=uid, poster_id=11)),
                 request_response=AsyncMock(side_effect=["Revise results", asyncio.CancelledError]),
                 send=AsyncMock(),
             )

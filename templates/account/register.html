@@ -9,7 +9,7 @@
                 <small class="field-error" data-for="username"></small>
             </label>
             <label>Email
-                <input name="email" type="email" autocomplete="email" required maxlength="254">
+                <input name="email" type="email" autocomplete="email" required maxlength="254" value="{{ email|default('') }}">
                 <small class="field-error" data-for="email"></small>
             </label>
             <label>Password

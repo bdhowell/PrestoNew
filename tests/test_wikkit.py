@@ -20,6 +20,7 @@ with patch.dict(os.environ, {"SESSION_BACKEND": "none"}):
     from app import app
 from llm import IntentDispatchResult
 import identity
+import editing
 import posters
 from routers import wikkit
 import wikkit as chatbot
@@ -1465,11 +1466,21 @@ class WikkitSocketTests(unittest.TestCase):
 class WikkitAsyncTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.websocket = WebSocket({"type": "websocket", "state": {
+            "user_id": 7, "poster_id": 11,
             "user": {"name": "Ada", "active": False, "count": 0},
             "poster": SimpleNamespace(title="A poster", author={"name": "Grace"}),
             "session": {"id": 42},
         }}, receive=AsyncMock(), send=AsyncMock())
         self.session = chatbot.Chatbot(self.websocket)
+        store = AsyncMock()
+        store.get.return_value = SimpleNamespace(editor=True, purchased=False)
+        self.poster_store = store
+        mocked = patch.object(posters, "store", return_value=store)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+        mocked = patch.object(editing, "_local", editing.LocalLeases())
+        mocked.start()
+        self.addCleanup(mocked.stop)
 
     async def test_embedded_memory_scopes_and_acknowledgements(self) -> None:
         self.session.user_memory = AsyncMock()
@@ -1498,6 +1509,21 @@ class WikkitAsyncTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(await self.session._remember_control(json.dumps({"memory": data})))
                     self.assertFalse(send.await_args.args[0]["memory"]["ok"])
         self.assertEqual(self.session.short_term_memory, {})
+
+    async def test_poster_memory_requires_edit_privilege_and_edit_lease(self) -> None:
+        self.session.long_term_memory = AsyncMock()
+        frame = json.dumps({"memory": {
+            "id": 1, "scope": "poster", "name": "answer", "value": "Ada",
+        }})
+        with patch.object(self.websocket, "send_json", new_callable=AsyncMock) as send:
+            self.poster_store.get.return_value = SimpleNamespace(editor=False, purchased=False)
+            await self.session._remember_control(frame)
+            self.assertFalse(send.await_args.args[0]["memory"]["ok"])
+            self.poster_store.get.return_value = SimpleNamespace(editor=True, purchased=False)
+            await editing._local.touch(11, 8, acquire=True)
+            await self.session._remember_control(frame)
+            self.assertIn("another user", send.await_args.args[0]["memory"]["error"])
+        self.session.long_term_memory.set.assert_not_awaited()
 
     async def test_embedded_memory_unavailable_and_storage_failures_are_reported(self) -> None:
         with patch.object(self.websocket, "send_json", new_callable=AsyncMock) as send:

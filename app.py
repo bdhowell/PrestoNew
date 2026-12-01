@@ -16,8 +16,9 @@ load_dotenv(BASE_DIR / ".env")
 
 import layout  # noqa: E402
 import magic  # noqa: E402
+import editing  # noqa: E402
 from content import SourceFiles  # noqa: E402
-from routers import account, conferences, content, images, posters, system, wikkit  # noqa: E402  (loaded after .env so routers see its settings)
+from routers import account, conferences, content, images, posters, sharing, system, wikkit  # noqa: E402  (loaded after .env so routers see its settings)
 from identity import identity_context  # noqa: E402
 from posters import poster_context  # noqa: E402
 from memory import memory_context  # noqa: E402
@@ -37,6 +38,7 @@ app = FastAPI(
     dependencies=[
         Depends(identity_context),
         Depends(poster_context),
+        Depends(editing.request_lease),
         Depends(memory_context, scope="function"),
     ],
 )
@@ -52,6 +54,7 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(wikkit.router)
 app.include_router(account.router)
 app.include_router(posters.router)
+app.include_router(sharing.router)
 app.include_router(layout.router)
 app.include_router(magic.router)
 app.include_router(content.router)

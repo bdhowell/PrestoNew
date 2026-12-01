@@ -103,18 +103,29 @@ CREATE TABLE userposter (
 CREATE INDEX idx_userposter_uid ON userposter (uid);
 CREATE INDEX idx_userposter_pid ON userposter (pid);
 
+CREATE FUNCTION poster_access(owner_id INTEGER, poster_id INTEGER, user_id INTEGER,
+                              needs_edit BOOLEAN DEFAULT FALSE)
+RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
+    SELECT owner_id = user_id OR EXISTS (
+        SELECT 1 FROM userposter u WHERE u.pid = poster_id AND u.uid = user_id
+        AND (NOT needs_edit OR u.editor = 1)
+    )
+$$;
+
 CREATE TABLE sharing (
     pid       INTEGER NOT NULL REFERENCES poster(pid) ON DELETE CASCADE,
     name      TEXT NOT NULL,
     email     TEXT NOT NULL,
-    sent      TIMESTAMPTZ NOT NULL,
+    message   TEXT,
+    editor    INTEGER NOT NULL DEFAULT 0 CHECK (editor IN (0, 1)),
+    created   TIMESTAMPTZ NOT NULL,
     expires   TIMESTAMPTZ,
     updated   TIMESTAMPTZ,
     UNIQUE (pid, email)
 );
 
 CREATE INDEX idx_sharing_email ON sharing (email);
-CREATE INDEX idx_sharing_sent ON sharing (sent);
+CREATE INDEX idx_sharing_created ON sharing (created);
 CREATE INDEX idx_sharing_expires ON sharing (expires);
 CREATE INDEX idx_sharing_updated ON sharing (updated);
 

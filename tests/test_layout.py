@@ -1192,9 +1192,23 @@ class DimensionWorkflowTests(unittest.IsolatedAsyncioTestCase):
             await routes.dimensions_workflow(self.bot)
         self.assertIn("could not be saved", self.bot.send.await_args.args[0]["say"])
 
+    async def test_permission_revoked_while_waiting_does_not_acquire_a_lease(self) -> None:
+        for workflow in (routes.dimensions_workflow, routes.dimensions_edit_workflow):
+            with self.subTest(workflow=workflow.__name__):
+                self.store.get.side_effect = [
+                    replace(DRAFT, owner=False), replace(DRAFT, owner=False, editor=False),
+                ]
+                self.bot.request_response.return_value = "36 in x 48 in"
+                with patch.object(routes.editing, "require", AsyncMock()) as acquire, \
+                        self.assertLogs("layout", "ERROR"):
+                    await workflow(self.bot)
+                acquire.assert_not_awaited()
+                self.store.set_dimensions.assert_not_awaited()
+                self.assertIn("could not be saved", self.bot.send.await_args.args[0]["say"])
+
 
 class LayoutStorageTests(unittest.IsolatedAsyncioTestCase):
-    async def test_cache_is_owner_scoped_bounded_and_invalidated_on_write(self) -> None:
+    async def test_poster_access_is_rechecked_without_waiting_for_cache_expiry(self) -> None:
         store = posters.PosterStore()
         connection = AsyncMock()
         connection.execute.return_value.fetchone.return_value = (
@@ -1205,16 +1219,10 @@ class LayoutStorageTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(store, "_connect", AsyncMock(return_value=connection)) as connect:
             with patch.object(posters.time, "monotonic", return_value=10):
                 self.assertEqual(await store.get(7, 11), DRAFT)
-                self.assertEqual(await store.get(7, 11), DRAFT)
-                self.assertEqual(connect.await_count, 1)
-            with patch.object(posters.time, "monotonic", return_value=13):
-                await store.get(7, 11)
+                connection.execute.return_value.fetchone.return_value = None
+                self.assertIsNone(await store.get(7, 11))
                 self.assertEqual(connect.await_count, 2)
-                await store.get(8, 11)
-                self.assertEqual(connect.await_count, 3)
-                store.invalidate(8, 11)
-                await store.get(8, 11)
-                self.assertEqual(connect.await_count, 4)
+                self.assertEqual(connection.execute.await_args.args[1], (7, 11))
 
     async def test_dimension_storage_is_owner_scoped_and_chooses_orientation(self) -> None:
         store = posters.PosterStore()
@@ -1226,7 +1234,7 @@ class LayoutStorageTests(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertTrue(await store.set_dimensions(7, 11, width, height, "cm"))
                 statement, params = connection.execute.await_args.args
-                self.assertIn("p.uid = %s AND p.pid = %s", statement)
+                self.assertIn("poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s", statement)
                 self.assertIn("NOT EXISTS", statement)
                 self.assertEqual(params, (width, height, "cm", template, 7, 11))
             self.assertTrue(await store.set_dimensions(7, 11, 150, 100, "cm", "central"))
@@ -1251,7 +1259,7 @@ class LayoutStorageTests(unittest.IsolatedAsyncioTestCase):
         ) as read:
             self.assertEqual(await store.source_file(7, 22), (b"image", "image/png"))
             statement, params = connection.execute.await_args.args
-            self.assertIn("p.uid = %s AND s.sid = %s", statement)
+            self.assertIn("poster_access(p.uid, p.pid, %s) AND s.sid = %s", statement)
             self.assertEqual(params, (7, 22))
             read.assert_called_once_with("/stored/file")
             connection.execute.return_value.fetchone.return_value = None

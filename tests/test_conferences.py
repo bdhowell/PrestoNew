@@ -164,7 +164,7 @@ class ConferenceRouteTests(unittest.TestCase):
         self.assertIn('id="conferences-list"', response.text)
         self.assertIn("/static/javascript/pages/conferences-query.js", response.text)
         self.assertIn('<a href="/layout/dimensions">Continue without conference information</a>', response.text)
-        self.posters.get.assert_awaited_once_with(7, 11)
+        self.posters.get.assert_awaited_with(7, 11)
         self.posters.set_resumption.assert_awaited_once_with(7, 11, "http://testserver/conferences/query?xyzzy=arpa")
         self.posters.get.return_value = posters.Poster(11, "Research", None, None, None, None, None, True, None)
         response = self.client.get("/conferences/query", follow_redirects=False)
@@ -187,6 +187,11 @@ class ConferenceRouteTests(unittest.TestCase):
 
 class QueryWorkflowTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
+        poster_store = AsyncMock()
+        poster_store.get.return_value = DRAFT
+        mocked = patch.object(posters, "store", return_value=poster_store)
+        mocked.start()
+        self.addCleanup(mocked.stop)
         self.store = AsyncMock()
         self.store.search.return_value = []
         self.store.select.side_effect = lambda uid, pid, item: item if item.cid else Conference(
@@ -203,7 +208,7 @@ class QueryWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def run_workflow(self, *replies: str, poster_id: int | None = 11) -> SimpleNamespace:
         replies = list(replies)
         bot = SimpleNamespace(
-            websocket=SimpleNamespace(state=SimpleNamespace(user_id=7, poster_id=poster_id, user={"user-name": "<Ada>"})),
+            websocket=SimpleNamespace(scope={}, state=SimpleNamespace(user_id=7, poster_id=poster_id, user={"user-name": "<Ada>"})),
             long_term_memory=AsyncMock(), prompts=[], sent=[],
         )
 

@@ -42,8 +42,8 @@
 {% endif %}
 <div class="poster-items {{ view }}">
 {% for poster in items %}
-    <article class="poster-card{% if not poster.purchased %} current{% endif %}" data-poster-id="{{ poster.pid }}">
-        <a class="poster-link" href="{{ '/posters/view?pid=' ~ poster.pid if poster.purchased else '/posters/' ~ poster.pid ~ '/open' }}">
+    <article class="poster-card{% if not poster.purchased and poster.owner %} current{% endif %}" data-poster-id="{{ poster.pid }}">
+        <a class="poster-link" href="{{ '/posters/view?pid=' ~ poster.pid if poster.purchased or not poster.owner else '/posters/' ~ poster.pid ~ '/open' }}">
             <div class="poster-thumbnail" aria-hidden="true">
                 {% if poster.purchased %}
                 <iframe src="/posters/{{ poster.pid }}/preview" title="Preview of {{ poster.name }}" loading="lazy" tabindex="-1" data-thumbnail></iframe>
@@ -52,14 +52,20 @@
                 {% endif %}
             </div>
             <h2>{{ poster.name }}</h2>
-            <p>{% if not poster.purchased %}<strong>Current unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
+            <p>{% if not poster.owner %}Shared with you ({{ 'can edit' if poster.editor and not poster.purchased else 'view only' }}){% elif not poster.purchased %}<strong>Current unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
             <p>Conference: {% if poster.conference_date %}{{ poster.conference_date.strftime("%B %d, %Y") }}{% else %}Not set{% endif %}</p>
         </a>
+        {% if not poster.owner and poster.editor and not poster.purchased %}
+        <a href="/posters/{{ poster.pid }}/open" aria-label="Edit {{ poster.name }}">Edit</a>
+        {% endif %}
+        {% if poster.owner %}
+        <a class="poster-share" href="/posters/sharing?pid={{ poster.pid }}" aria-label="Share {{ poster.name }}">Share</a>
         {% if poster.purchased %}
         <button type="button" data-download-poster data-download-url="/account/download?pid={{ poster.pid }}"
                 data-poster-name="{{ poster.name }}" aria-label="Print {{ poster.name }}">Print</button>
         {% endif %}
         <button type="button" data-delete-poster="{{ poster.pid }}" aria-label="Delete {{ poster.name }}">Delete</button>
+        {% endif %}
     </article>
 {% else %}
     <p>{{ "No posters match your search." if q else "You haven't created any posters yet." }}</p>

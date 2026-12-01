@@ -16,6 +16,7 @@ from psycopg import sql
 from starlette.requests import HTTPConnection
 
 import magic
+import editing
 import posters
 from tests.test_layout import DRAFT
 
@@ -433,6 +434,14 @@ class AutoFitTests(unittest.IsolatedAsyncioTestCase):
 class AutoFitRouteTests(unittest.TestCase):
     def setUp(self):
         self.uid = 7
+        store = AsyncMock()
+        store.get.return_value = DRAFT
+        mocked = patch.object(posters, "store", return_value=store)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+        mocked = patch.object(editing, "_local", editing.LocalLeases())
+        mocked.start()
+        self.addCleanup(mocked.stop)
 
         async def identity(connection: HTTPConnection):
             connection.state.user_id = self.uid
@@ -1007,7 +1016,10 @@ class AutoFitDatabaseTests(unittest.TestCase):
         cls.connection.execute("""
             CREATE TABLE poster (pid INTEGER PRIMARY KEY, uid INTEGER, updated TIMESTAMPTZ, embedding TEXT);
             CREATE TABLE purchase (pid INTEGER REFERENCES poster(pid));
-            CREATE TABLE userposter (pid INTEGER REFERENCES poster(pid), uid INTEGER, settings JSONB);
+            CREATE TABLE userposter (
+                pid INTEGER REFERENCES poster(pid), uid INTEGER, settings JSONB,
+                editor INTEGER NOT NULL DEFAULT 1
+            );
             CREATE TYPE section_which AS ENUM ('results', 'introduction');
             CREATE TABLE section (
                 pid INTEGER REFERENCES poster(pid) ON DELETE CASCADE, which section_which,
@@ -1015,6 +1027,8 @@ class AutoFitDatabaseTests(unittest.TestCase):
                 UNIQUE (pid, which)
             );
         """)
+        access_migration = (ROOT / "schema/sharing.sql").read_text()
+        cls.connection.execute(access_migration[access_migration.index("CREATE OR REPLACE FUNCTION"):])
         migration = (ROOT / "schema/auto-fit.sql").read_bytes()
         cls.connection.execute(migration)
         cls.connection.execute(migration)

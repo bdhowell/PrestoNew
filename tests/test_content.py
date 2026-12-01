@@ -988,7 +988,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
                            kind="text", legibility=0.75),
         ])
         statement, params = connection.execute.call_args.args
-        self.assertIn("p.uid = %s AND p.pid = %s", statement)
+        self.assertIn("poster_access(p.uid, p.pid, %s) AND p.pid = %s", statement)
         self.assertIn("ORDER BY s.added, s.sid", statement)
         self.assertEqual(params, (7, 11))
 
@@ -1020,7 +1020,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
         statement, params = connection.execute.await_args.args
         self.assertNotIn("evaluation", statement)
         self.assertIn("LEFT JOIN assessment a", statement)
-        self.assertIn("p.uid = %s AND p.pid = %s", statement)
+        self.assertIn("poster_access(p.uid, p.pid, %s) AND p.pid = %s", statement)
         self.assertIn("s.width IS NOT NULL", statement)
         self.assertIn("s.height IS NOT NULL", statement)
         self.assertIn("s.storage_uri IS NOT NULL", statement)

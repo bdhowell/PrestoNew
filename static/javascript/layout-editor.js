@@ -5,6 +5,19 @@
     if (!toolbar) return;
 
     const purchased = document.body.dataset.purchased === "true";
+    const share = document.getElementById("share");
+    if (share) {
+        share.addEventListener("click", async () => {
+            try {
+                if (window.flushPosterContent) await window.flushPosterContent();
+                const pid = document.getElementById("layout").dataset.pid;
+                window.location.assign(`/posters/sharing?pid=${encodeURIComponent(pid)}`);
+            } catch (error) {
+                console.error("Could not open poster sharing", error);
+                window.wikkit.say("<p>Your poster changes could not be saved. Please try again.</p>");
+            }
+        });
+    }
     const sources = document.getElementById("sources");
     if (sources) {
         sources.addEventListener("click", async () => {

@@ -893,7 +893,8 @@ async def _fit_snapshot(
     connection: psycopg.AsyncConnection, uid: int, pid: int, *, lock: bool = False,
 ) -> tuple[str, str | None, dict[str, str]]:
     cursor = await connection.execute(
-        "SELECT to_jsonb(p)::text FROM poster p WHERE p.uid = %s AND p.pid = %s "
+        "SELECT to_jsonb(p)::text FROM poster p "
+        "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
         "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)"
         + (" FOR UPDATE" if lock else ""), (uid, pid),
     )
@@ -902,7 +903,8 @@ async def _fit_snapshot(
         raise HTTPException(409, "This poster can no longer be edited.")
     poster_state = row[0]
     cursor = await connection.execute(
-        "SELECT settings::text FROM userposter WHERE uid = %s AND pid = %s"
+        "SELECT u.settings::text FROM userposter u JOIN poster p USING (pid) "
+        "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND u.uid = p.uid"
         + (" FOR UPDATE" if lock else ""), (uid, pid),
     )
     row = await cursor.fetchone()
@@ -1129,6 +1131,7 @@ async def poster_auto_fit(request: Request, response: Response, pid: int) -> dic
         or any(not isinstance(name, str) or name not in layout.SECTION_WHICH for name in sections)
     ):
         raise HTTPException(422, "Choose valid poster sections.")
+    await layout.owned(request, pid, draft=True)
     try:
         if run_id is None:
             result = await auto_fit(pid, sections, uid=uid)
@@ -1178,11 +1181,7 @@ def _run_id(value: object) -> uuid.UUID:
 @router.post("/{pid}/auto-fit/start")
 async def start_fit_run(request: Request, response: Response, pid: int) -> dict:
     uid = layout.uid_for(request)
-    poster = await posters.store().get(uid, pid)
-    if poster is None:
-        raise HTTPException(404, "Poster not found")
-    if poster.purchased:
-        raise HTTPException(409, "Purchased posters cannot be edited.")
+    await layout.owned(request, pid, draft=True)
     run_id = uuid.uuid4()
     try:
         connection = await posters.store()._connect()
@@ -1203,6 +1202,7 @@ async def start_fit_run(request: Request, response: Response, pid: int) -> dict:
 async def apply_fit_suggestion(request: Request, response: Response, pid: int) -> dict:
     uid = layout.uid_for(request)
     data = await layout.read_json(request)
+    await layout.owned(request, pid, draft=True)
     run_id = _run_id(data.get("run_id"))
     sizing_id = data.get("sizing_id")
     expected = data.get("expected")
@@ -1259,6 +1259,7 @@ async def apply_fit_suggestion(request: Request, response: Response, pid: int) -
 async def cancel_fit_run(request: Request, response: Response, pid: int) -> dict:
     uid = layout.uid_for(request)
     data = await layout.read_json(request)
+    await layout.owned(request, pid, draft=True)
     run_id = _run_id(data.get("run_id"))
     decisions = data.get("decisions", {})
     cancel_only = data.get("cancel_only", False)
