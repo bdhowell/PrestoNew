@@ -13,13 +13,15 @@ Example:
 
 Inputs: local paths, bytes, or binary streams. Bytes/streams require filename.
 Outputs: JSON-compatible dict, extraction.json, full Docling document JSON,
-text with inline element markers, and picture/table/formula crops where
-available. PDF pictures are stored as SVG when their cropped page content is
-pure vector, otherwise as PNG rendered from the PDF at native resolution
-(VECTOR_RENDER_DPI for formulas, tables and other vector content). All output asset paths are relative to output_dir. Each call creates
-a separate run directory. Element IDs are Docling JSON pointers scoped to that
-run. The full document retains original text, hierarchy, provenance, annotations,
-chart data and native references.
+plain text with inline element markers, structured Markdown with extracted
+element asset links, and picture/table/formula crops where available. PDF
+pictures are stored as SVG when their cropped page content is pure vector,
+otherwise as PNG rendered from the PDF at native resolution (VECTOR_RENDER_DPI
+for formulas, tables and other vector content). All output asset paths are
+relative to output_dir. Each call creates a separate run directory. Element IDs
+are Docling JSON pointers scoped to that run. The full document retains
+original text, hierarchy, provenance, annotations, chart data and native
+references.
 
 iWork files are submitted directly to the configured Docling service.
 Service support depends on its version; unsupported conversions fail explicitly.
@@ -439,6 +441,19 @@ def _build_manifest_for_pdf(document: Any, directory: Path, pdf: Any) -> dict[st
             'warnings': warnings}
 
 
+def _markdown_with_asset_index(document: Any, elements: list[dict[str, Any]]) -> str:
+    markdown = document.export_to_markdown()
+    if elements:
+        rows = []
+        for element in elements:
+            links = [f'[asset {index}]({asset})'
+                     for index, asset in enumerate(element['assets'], start=1)]
+            assets = ', '.join(links) if links else 'no extracted crop'
+            rows.append(f"- `{element['id']}` ({element['kind']}): {assets}")
+        markdown += '\n\n## Extracted elements and assets\n\n' + '\n'.join(rows)
+    return markdown
+
+
 def extract_document(
     source: str | Path | bytes | BinaryIO,
     *,
@@ -469,6 +484,8 @@ def extract_document(
     Set allow_partial explicitly
     to retain incomplete conversions. Failures raise ExtractionError; no successful
     manifest is written for a failed conversion.
+    The output includes source_text.txt with inline element markers and
+    source_text.md with structured Markdown and links to extracted assets.
     """
     from docling.datamodel.service.options import ConvertDocumentsOptions
     from docling.service_client import DoclingServiceClient, StatusWatcherKind
@@ -567,10 +584,13 @@ def extract_document(
                         processed_sha256=digest.hexdigest(), status=status,
                         errors=[_json(e) for e in conversion.errors],
                         output_directory=str(run_dir),
-                        docling_document='document.json', text_file='source_text.txt')
+                        docling_document='document.json', text_file='source_text.txt',
+                        markdown_file='source_text.md')
         manifest['warnings'] = warnings + manifest['warnings']
+        markdown_text = _markdown_with_asset_index(document, manifest['elements'])
         document.save_as_json(run_dir / 'document.json', image_mode=ImageRefMode.EMBEDDED)
         (run_dir / 'source_text.txt').write_text(manifest['linked_text'], encoding='utf-8')
+        (run_dir / 'source_text.md').write_text(markdown_text, encoding='utf-8')
         (run_dir / 'extraction.json').write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
         return manifest
