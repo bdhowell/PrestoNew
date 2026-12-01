@@ -69,6 +69,12 @@ class PosterRouteTests(unittest.TestCase):
             self.assertNotIn('data-download-url="/account/download?pid=11"', response.text)
             self.assertIn('href="/posters/view?pid=12"', response.text)
             document = html.fromstring(response.text)
+            for pid in (11, 12):
+                share = document.xpath(f'//*[@data-poster-id="{pid}"]/button[@data-share-poster="{pid}"]')
+                self.assertEqual(len(share), 1)
+                self.assertEqual(share[0].get("type"), "button")
+                self.assertEqual(share[0].text_content(), "Share")
+            self.assertFalse(document.xpath('//a[contains(@class, "poster-share")]'))
             purchased_link = document.xpath('//*[@data-poster-id="12"]/a')[0]
             self.assertIsNone(purchased_link.get("data-download-poster"))
             self.assertIn('&lt;Research&gt;', response.text)
@@ -110,8 +116,8 @@ class PosterRouteTests(unittest.TestCase):
 
     def test_viewer_checks_ownership_inputs_and_handles_drafts_and_errors(self) -> None:
         response = self.client.get("/posters/view?pid=11", follow_redirects=False)
-        self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.headers["location"], "/posters/11/open")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(html.fromstring(response.text).find("body").get("data-read-only"), "true")
         for query in ("", "?pid=0", "?pid=-1", "?pid=abc"):
             self.assertEqual(self.client.get("/posters/view" + query).status_code, 422)
         self.store.get.return_value = None
@@ -718,6 +724,24 @@ class PosterDatabaseTests(unittest.TestCase):
         self.connection.execute(
             "INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (pid,)
         )
+
+    def test_sharing_migration_preserves_existing_invitations(self) -> None:
+        pid = self.create("Research")
+        self.connection.execute("ALTER TABLE sharing DROP COLUMN message")
+        self.connection.execute("ALTER TABLE sharing RENAME COLUMN created TO sent")
+        self.connection.execute("ALTER INDEX idx_sharing_created RENAME TO idx_sharing_sent")
+        self.connection.execute(
+            "INSERT INTO sharing (pid, name, email, sent) "
+            "VALUES (%s, 'Ada', 'recipient@example.test', '2024-01-02T03:04:05Z')", (pid,),
+        )
+        migration = (ROOT / "schema/sharing.sql").read_text()
+        self.connection.execute(migration)
+        self.connection.execute(migration)
+        row = self.connection.execute(
+            "SELECT email, created = '2024-01-02T03:04:05Z'::timestamptz, message "
+            "FROM sharing WHERE pid = %s", (pid,),
+        ).fetchone()
+        self.assertEqual(row, ("recipient@example.test", True, None))
 
     def test_download_recording_requires_owned_purchase_and_enforces_cooldown(self) -> None:
         pid = self.create("Research")

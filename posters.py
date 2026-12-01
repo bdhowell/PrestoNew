@@ -1,4 +1,4 @@
-"""Owner-scoped poster storage and hybrid full-text/vector search."""
+"""Permission-scoped poster storage and hybrid full-text/vector search."""
 
 import logging
 import math
@@ -185,6 +185,8 @@ class Poster:
     font_sizing: dict[str, float] | None = None
     layout_geometry: dict[str, dict[str, object]] | None = None
     theme_settings: dict[str, object] | None = None
+    owner: bool = True
+    editor: bool = True
 
     @property
     def font_sizes(self) -> FontSizing:
@@ -253,7 +255,7 @@ class PosterStore:
         self._last: tuple[int, Poster, float] | None = None
 
     def invalidate(self, uid: int, pid: int) -> None:
-        if self._last is not None and (self._last[0], self._last[1].pid) == (uid, pid):
+        if self._last is not None and self._last[1].pid == pid:
             self._last = None
 
     def clear_cache(self) -> None:
@@ -288,17 +290,17 @@ class PosterStore:
                (SELECT u.settings->'layout-geometry' FROM userposter u
                 WHERE u.uid = p.uid AND u.pid = p.pid),
                (SELECT u.settings->'theme-settings' FROM userposter u
-                WHERE u.uid = p.uid AND u.pid = p.pid)
+                WHERE u.uid = p.uid AND u.pid = p.pid),
+               p.uid = viewer.uid AS owner,
+               poster_access(p.uid, p.pid, viewer.uid, TRUE) AS editor
         FROM poster p
+        CROSS JOIN (SELECT %s::integer AS uid) viewer
         LEFT JOIN section t ON t.pid = p.pid AND t.which = 'title'
-        WHERE p.uid = %s
+        WHERE poster_access(p.uid, p.pid, viewer.uid)
     """
 
     async def get(self, uid: int, pid: int) -> Poster | None:
-        if self._last is not None:
-            owner, poster, expires = self._last
-            if (owner, poster.pid) == (uid, pid) and time.monotonic() < expires:
-                return poster
+        # Permissions must be rechecked even immediately after a sharing change.
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(self._ROWS + " AND p.pid = %s", (uid, pid))
@@ -503,7 +505,7 @@ class PosterStore:
             await connection.execute(
                 "UPDATE poster p SET template = coalesce(template, %s), "
                 "theme = coalesce(theme, %s), updated = now() "
-                "WHERE uid = %s AND pid = %s AND NOT EXISTS "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s AND NOT EXISTS "
                 "(SELECT 1 FROM purchase b WHERE b.pid = p.pid)",
                 (template, theme, uid, pid),
             )
@@ -552,12 +554,12 @@ class PosterStore:
         async with connection:
             cursor = await connection.execute(
                 "SELECT s.which::text, s.content FROM section s JOIN poster p USING (pid) "
-                "WHERE p.uid = %s AND p.pid = %s ORDER BY s.which", (uid, pid),
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s ORDER BY s.which", (uid, pid),
             )
             sections = await cursor.fetchall()
             cursor = await connection.execute(
                 "SELECT a.name, a.affiliation FROM authors a JOIN poster p USING (pid) "
-                "WHERE p.uid = %s AND p.pid = %s ORDER BY a.aid", (uid, pid),
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s ORDER BY a.aid", (uid, pid),
             )
             authors = await cursor.fetchall()
         return sections, authors
@@ -567,7 +569,7 @@ class PosterStore:
         async with connection:
             cursor = await connection.execute(
                 "SELECT s.which::text, s.alias FROM section s JOIN poster p USING (pid) "
-                "WHERE p.uid = %s AND p.pid = %s AND s.alias IS NOT NULL", (uid, pid),
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s AND s.alias IS NOT NULL", (uid, pid),
             )
             return dict(await cursor.fetchall())
 
@@ -577,7 +579,7 @@ class PosterStore:
             cursor = await connection.execute(
                 "INSERT INTO section (pid, which, alias, content, updated) "
                 "SELECT p.pid, %s::section_which, %s, '', now() FROM poster p "
-                "WHERE p.uid = %s AND p.pid = %s "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
                 "ON CONFLICT (pid, which) DO UPDATE SET alias = excluded.alias RETURNING xid",
                 (which, alias, uid, pid),
@@ -585,7 +587,8 @@ class PosterStore:
             if await cursor.fetchone() is None:
                 return False
             await connection.execute(
-                "UPDATE poster SET updated = now() WHERE uid = %s AND pid = %s", (uid, pid),
+                "UPDATE poster p SET updated = now() "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s", (uid, pid),
             )
         self.invalidate(uid, pid)
         return True
@@ -597,7 +600,7 @@ class PosterStore:
             cursor = await connection.execute(
                 "INSERT INTO section (pid, which, content, updated, embedding) "
                 "SELECT p.pid, %s::section_which, %s, now(), NULL FROM poster p "
-                "WHERE p.uid = %s AND p.pid = %s "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
                 "ON CONFLICT (pid, which) DO UPDATE SET content = excluded.content, "
                 "updated = excluded.updated, embedding = NULL RETURNING xid",
@@ -606,8 +609,8 @@ class PosterStore:
             if await cursor.fetchone() is None:
                 return False
             await connection.execute(
-                "UPDATE poster SET updated = now(), embedding = NULL "
-                "WHERE uid = %s AND pid = %s", (uid, pid),
+                "UPDATE poster p SET updated = now(), embedding = NULL "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s", (uid, pid),
             )
         self.invalidate(uid, pid)
         return True
@@ -620,7 +623,7 @@ class PosterStore:
             cursor = await connection.execute(
                 "INSERT INTO section (pid, which, content, updated, embedding) "
                 "SELECT p.pid, %s::section_which, %s, now(), NULL FROM poster p "
-                "WHERE p.uid = %s AND p.pid = %s "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
                 "AND (EXISTS (SELECT 1 FROM section s WHERE s.pid = p.pid "
                 "AND s.which = %s::section_which AND s.content = %s) "
@@ -634,7 +637,8 @@ class PosterStore:
             if await cursor.fetchone() is None:
                 return False
             await connection.execute(
-                "UPDATE poster SET updated = now(), embedding = NULL WHERE uid = %s AND pid = %s",
+                "UPDATE poster p SET updated = now(), embedding = NULL "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s",
                 (uid, pid),
             )
         self.invalidate(uid, pid)
@@ -645,7 +649,7 @@ class PosterStore:
         async with connection:
             cursor = await connection.execute(
                 "SELECT c.name, c.details FROM poster p JOIN conference c USING (cid) "
-                "WHERE p.uid = %s AND p.pid = %s", (uid, pid),
+                "WHERE poster_access(p.uid, p.pid, %s) AND p.pid = %s", (uid, pid),
             )
             row = await cursor.fetchone()
         return (row[0], row[1] or {}) if row else ("", {})
@@ -661,7 +665,7 @@ class PosterStore:
         async with connection:
             cursor = await connection.execute(
                 "UPDATE poster p SET theme = %s, updated = now() "
-                "WHERE p.uid = %s AND p.pid = %s AND NOT EXISTS "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND NOT EXISTS "
                 "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) RETURNING p.pid",
                 (theme, uid, pid),
             )
@@ -669,13 +673,13 @@ class PosterStore:
             if saved:
                 await connection.execute(
                     "INSERT INTO userposter (uid, pid, editor, settings) "
-                    "VALUES (%s, %s, 1, %s) "
+                    "SELECT p.uid, p.pid, 1, %s FROM poster p WHERE p.pid = %s "
                     "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
                     "userposter.settings, '{theme-settings}', "
                     "excluded.settings->'theme-settings')",
                     (
-                        uid, pid,
                         Jsonb({"theme-settings": settings.model_dump()}),
+                        pid,
                     ),
                 )
         self.invalidate(uid, pid)
@@ -689,7 +693,7 @@ class PosterStore:
         async with connection:
             cursor = await connection.execute(
                 "UPDATE poster p SET fonts = %s, updated = now() "
-                "WHERE p.uid = %s AND p.pid = %s AND NOT EXISTS "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND NOT EXISTS "
                 "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) RETURNING p.pid",
                 (fonts, uid, pid),
             )
@@ -707,7 +711,7 @@ class PosterStore:
             cursor = await connection.execute(
                 "INSERT INTO userposter (uid, pid, editor, settings) "
                 "SELECT p.uid, p.pid, 1, %s FROM poster p "
-                "WHERE p.uid = %s AND p.pid = %s "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
                 "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
                 "userposter.settings, '{font-sizing}', "
@@ -718,7 +722,8 @@ class PosterStore:
             saved = await cursor.fetchone() is not None
             if saved:
                 await connection.execute(
-                    "UPDATE poster SET updated = now() WHERE uid = %s AND pid = %s", (uid, pid),
+                    "UPDATE poster p SET updated = now() "
+                    "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s", (uid, pid),
                 )
         self.invalidate(uid, pid)
         return saved
@@ -734,7 +739,8 @@ class PosterStore:
             cursor = await connection.execute(
                 "INSERT INTO userposter (uid, pid, editor, settings) "
                 "SELECT p.uid, p.pid, 1, %s FROM poster p "
-                "WHERE p.uid = %s AND p.pid = %s AND coalesce(p.template, 'arena') = %s "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
+                "AND coalesce(p.template, 'arena') = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
                 "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
                 "userposter.settings, '{layout-geometry}', "
@@ -758,7 +764,8 @@ class PosterStore:
             cursor = await connection.execute(
                 "INSERT INTO userposter (uid, pid, editor, settings) "
                 "SELECT p.uid, p.pid, 1, %s FROM poster p "
-                "WHERE p.uid = %s AND p.pid = %s AND coalesce(p.template, 'arena') = %s "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
+                "AND coalesce(p.template, 'arena') = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
                 "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
                 "userposter.settings, '{layout-resizing}', "
@@ -769,7 +776,8 @@ class PosterStore:
             saved = await cursor.fetchone() is not None
             if saved:
                 await connection.execute(
-                    "UPDATE poster SET updated = now() WHERE uid = %s AND pid = %s", (uid, pid),
+                    "UPDATE poster p SET updated = now() "
+                    "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s", (uid, pid),
                 )
         self.invalidate(uid, pid)
         return saved
@@ -792,7 +800,7 @@ class PosterStore:
             cursor = await connection.execute(
                 "UPDATE poster p SET width = %s, height = %s, units = %s, "
                 "template = %s, updated = now() "
-                "WHERE p.uid = %s AND p.pid = %s AND NOT EXISTS "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND NOT EXISTS "
                 "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) RETURNING p.pid",
                 (
                     unit_width, unit_height, units,

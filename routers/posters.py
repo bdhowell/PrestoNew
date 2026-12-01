@@ -76,6 +76,8 @@ async def poster_list(
     download_poster = None
     if download is not None:
         download_poster = await _owned(request, download)
+        if not download_poster.owner:
+            raise HTTPException(403, "Only the owner can download a poster.")
         if not download_poster.purchased:
             return RedirectResponse(f"/posters/{download}/open", status_code=303)
     query = " ".join(q.split())
@@ -135,8 +137,6 @@ async def view_poster(request: Request, pid: int = Query(gt=0)) -> Response:
         return RedirectResponse("/account/signin", status_code=303)
     try:
         poster = await _owned(request, pid)
-        if not poster.purchased:
-            return RedirectResponse(f"/posters/{pid}/open", status_code=303)
         if poster.width is None or poster.height is None:
             raise HTTPException(409, "This poster cannot be viewed because its dimensions are missing.")
         template = poster.template if poster.template in posters.TEMPLATES else "arena"
@@ -225,7 +225,11 @@ async def open_poster(request: Request, pid: int) -> RedirectResponse:
     if getattr(request.state, "user_id", None) is None:
         return RedirectResponse("/account/signin", status_code=303)
     poster = await _owned(request, pid)
+    if not poster.editor:
+        return RedirectResponse(f"/posters/view?pid={pid}", status_code=303)
     if poster.purchased:
+        if not poster.owner:
+            return RedirectResponse(f"/posters/view?pid={pid}", status_code=303)
         return RedirectResponse(f"/posters/list?download={pid}", status_code=303)
     _select(request, pid)
     return RedirectResponse("/layout/edit", status_code=303)
@@ -253,6 +257,8 @@ async def confirm_delete(request: Request) -> JSONResponse:
     if "response" not in data:
         try:
             poster = await _owned(request, pid)
+            if not poster.owner:
+                raise HTTPException(403, "Only the owner can delete a poster.")
         except psycopg.Error:
             logger.exception("Could not load poster %s for deletion", pid)
             raise HTTPException(503, "Your poster could not be loaded. Please try again.") from None

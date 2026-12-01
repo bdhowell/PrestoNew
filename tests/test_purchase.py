@@ -201,7 +201,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                 window.wikkit = connect();
             });</script></head>
             <body data-purchased="true" data-user-name="Ada &lt;img src=x&gt;">
-                <div id="editor-controls"><button id="print">Print</button></div>
+                <div id="editor-controls"><button id="download">Download Poster</button></div>
                 <div id="layout" data-pid="11"></div>
             </body></html>
         """
@@ -266,12 +266,12 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                     ])
                     store.purchase.assert_awaited_once()
                     async with page.expect_download():
-                        await page.locator("#print").click()
+                        await page.locator("#download").click()
                     store.purchase.assert_awaited_once()
                     self.assertEqual(store.record_download.await_count, 2)
                     self.assertEqual(errors, [])
                     store.get.return_value = DRAFT
-                    await page.locator("#print").click()
+                    await page.locator("#download").click()
                     await page.wait_for_url("**/account/download?pid=11")
                     self.assertTrue(await page.locator("#buy-poster").is_visible())
                     store.purchase.assert_awaited_once()
@@ -525,7 +525,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(snapshots[0][id][name], value)
 
-    async def test_print_button_waits_for_choice_and_cancel_keeps_editing(self) -> None:
+    async def test_download_button_waits_for_choice_and_cancel_keeps_editing(self) -> None:
         controls = "".join(
             f'<button id="{name}"></button>'
             for name in (
@@ -542,7 +542,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 await page.set_content(
                     '<body data-user-name="Ada &lt;img src=x&gt;">'
-                    '<div id="editor-controls"><button id="print">Print</button>'
+                    '<div id="editor-controls"><button id="download">Download Poster</button>'
                     f"{controls}</div><div id=\"layout\" data-pid=\"11\"></div>"
                     '<output id="content-save-status"></output></body>'
                 )
@@ -558,7 +558,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                 await page.add_script_tag(
                     path=str(Path("static/javascript/layout-editor.js").resolve())
                 )
-                await page.locator("#print").click()
+                await page.locator("#download").click()
                 await page.wait_for_function("window.messages.length === 2")
                 messages = await page.evaluate("window.messages")
                 self.assertIn("Ada &lt;img src=x&gt;", messages[0])
@@ -580,7 +580,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                         };
                     }"""
                 )
-                await page.locator("#print").click()
+                await page.locator("#download").click()
                 await page.wait_for_function(
                     "window.purchaseEvents.length === 1 && window.messages.length === 4"
                 )

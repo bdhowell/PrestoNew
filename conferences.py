@@ -391,7 +391,8 @@ class ConferenceStore(PosterStore):
                     assert row is not None
                     conference = replace(conference, cid=row[0])
             cursor = await connection.execute(
-                "UPDATE poster p SET cid = %s, updated = now() WHERE p.uid = %s AND p.pid = %s "
+                "UPDATE poster p SET cid = %s, updated = now() "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) RETURNING p.pid",
                 (conference.cid, uid, pid),
             )

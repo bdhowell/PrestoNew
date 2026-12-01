@@ -1,0 +1,45 @@
+{% extends "page.html" %}
+{% block title %}Share poster - {{ app_name() }}{% endblock %}
+{% block content %}
+<h1>Share {{ poster.name }}</h1>
+<p><a href="/posters/list">Back to posters</a></p>
+<form id="sharing-form" data-pid="{{ poster.pid }}">
+    <label>Email addresses
+        <textarea name="emails" required maxlength="12750" rows="3" placeholder="Separate addresses with commas, spaces, or new lines"></textarea>
+    </label>
+    <label>Message
+        <textarea name="message" maxlength="10000" rows="4"></textarea>
+    </label>
+    <label>Invitation expires
+        <input type="datetime-local" name="expires" required>
+    </label>
+    <label>Privilege
+        <select name="editor">
+            <option value="false">Can view</option>
+            <option value="true">Can also edit unpurchased posters</option>
+        </select>
+    </label>
+    <button type="submit">Send invitations</button>
+</form>
+<p id="sharing-status" role="status" aria-live="polite"></p>
+<p>Drag people between lists to change their privileges, or use their move button.
+    Invitation expiration does not remove access already accepted.</p>
+{% if poster.purchased %}<p>This poster has been purchased and cannot be edited.</p>{% endif %}
+<div class="sharing-lists">
+    {% for label, people, editor in [("Can view", viewers, false), ("Can also edit", editors, true)] %}
+    <section aria-labelledby="sharing-{{ 'editors' if editor else 'viewers' }}-heading">
+        <h2 id="sharing-{{ 'editors' if editor else 'viewers' }}-heading">{{ label }}</h2>
+        <ul class="sharing-list" data-editor="{{ 'true' if editor else 'false' }}" aria-label="{{ label }}">
+            {% for person in people %}
+            <li draggable="true" data-email="{{ person.email }}" data-name="{{ person.name }}">
+                <strong>{{ person.name }}</strong>
+                <span>{{ person.email }}</span>
+                {% if person.pending %}<span>Invitation pending</span>{% endif %}
+                <button type="button" class="sharing-move">Move to {{ 'Can view' if editor else 'Can also edit' }}</button>
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endfor %}
+</div>
+{% endblock %}

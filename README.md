@@ -84,6 +84,7 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-alias.s
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-qrcode.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-downloads-cleanup.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/download-cooldown.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/sharing.sql
 ```
 
 The QR-code section migration renames the legacy `future plans` enum value.
@@ -328,6 +329,18 @@ Create a .env file in the project root:
 APPLICATION_NAME=AutoPoster
 DATABASE_URL=postgresql://localhost/poster
 SECRET_KEY=replace-with-a-random-secret
+SHARING_ENCRYPTION_KEY=
+PUBLIC_BASE_URL=
+MAIL_BACKEND=console
+MAIL_FROM=wikkit@localhost
+SMTP_HOST=localhost
+SMTP_PORT=25
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_SECURITY=none
+MULTIPLE_SERVERS=FALSE
+MULTIUSER_TIMEOUT=300
+MEMORYSTORE_REDIS_URL=
 SESSION_BACKEND=redis
 REDIS_URL=redis://localhost:6379/0
 SERVER_HOST=0.0.0.0
@@ -347,6 +360,60 @@ AUTOCOMPLETE_MERGE_METHOD=rrf
 AUTOCOMPLETE_MERGE_RRF_K=60
 AUTOCOMPLETE_MERGE_FTS_WEIGHT=1
 AUTOCOMPLETE_MERGE_VECTOR_WEIGHT=1
+```
+
+`MAIL_BACKEND=console` logs messages instead of sending them. To deliver email,
+configure `MAIL_BACKEND=smtp`, `MAIL_FROM`, and the SMTP settings; `SMTP_SECURITY`
+accepts `none`, `starttls`, or `ssl`. Set `PUBLIC_BASE_URL` to the public
+application URL for links in outbound email. `SHARING_ENCRYPTION_KEY` is
+a Fernet key. Generate one with
+`bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`
+and keep it in the untracked `.env` file or your deployment's secret manager.
+All application instances must use the same key. Changing it invalidates
+outstanding invitation links; never put the actual key in the tracked `ENV` template.
+
+## Shared posters and edit leases
+
+Apply `schema/sharing.sql` before deploying shared-poster support. It preserves
+existing sharing timestamps, adds invitation messages and editor privileges,
+and installs the shared authorization predicate.
+
+Owners manage access at `/posters/sharing?pid=PID`, also available through Share
+on the poster list and editor toolbar. Invitations accept multiple addresses,
+a message, an expiration time, and view/edit privileges. `/posters/share`
+creates and emails one encrypted invitation per recipient. The link opens
+`/poster/share`, which requires the invited, email-verified account. New users
+register and confirm their address before acceptance. Invitation expiration
+does not expire accepted access. Drag recipients between the two sorted lists
+(or use their move buttons) to change view/edit privileges.
+
+Shared drafts do not count toward the recipient's one-owned-draft limit.
+Purchased posters remain read-only. Only owners can manage sharing, delete,
+purchase, reverse purchases, or download the print-ready PDF. Shared editors
+modify the poster's common layout settings, not a separate private layout.
+
+Before editing, a user must acquire the poster's PID/UID lease. Other editors
+receive HTTP 423 while that lease is held; viewing remains available.
+`MULTIUSER_TIMEOUT` is the lease lifetime in seconds (default 300).
+Requests by the lease holder refresh it; long-running editing requests keep
+it alive until they finish. Idle WebSockets do not keep an edit lease alive.
+Expired leases can be acquired by another editor, and subsequent saves from
+the previous editor must reacquire the lease.
+
+With `MULTIPLE_SERVERS=FALSE`, an `asyncio.Lock` guards a process-local
+`cachetools.TLRUCache`. Set `MULTIPLE_SERVERS=TRUE` or `YES` whenever more than
+one container **or worker process** handles requests. In that mode,
+`MEMORYSTORE_REDIS_URL` must point to a shared Google Memorystore for Redis
+instance (use `rediss://` with in-transit encryption). Atomic Redis scripts
+validate and refresh leases; Redis failures return HTTP 503 rather than
+falling back to process-local locks. The legacy spelling `MULTPLE_SERVERS`
+is accepted only when `MULTIPLE_SERVERS` is absent.
+
+Run the focused sharing tests with isolated PostgreSQL schemas and Redis:
+
+```sh
+POSTERS_TEST_DATABASE_URL=postgresql://localhost/presto \
+TEST_REDIS_URL=redis://localhost:6379/15 bin/python -m unittest tests.test_sharing
 ```
 
 ## Server-side sessions

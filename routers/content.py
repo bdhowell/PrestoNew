@@ -23,6 +23,7 @@ import common
 import content
 import evaluation as graphic_evaluation
 import identity
+import editing
 import posters
 import source_processing
 import elucidation
@@ -91,6 +92,9 @@ async def selected_draft(request: Request) -> tuple[int, int]:
         raise HTTPException(404, "Poster not found")
     if poster.purchased:
         raise HTTPException(409, "Purchased posters cannot accept new content.")
+    if not poster.editor:
+        raise HTTPException(403, "You have view-only access to this poster.")
+    await editing.require(request, pid, uid)
     return uid, pid
 
 
@@ -660,9 +664,10 @@ async def review_workflow(bot: Chatbot) -> None:
         which = None
         try:
             poster = await posters.store().get(uid, pid)
-            if poster is None or poster.purchased:
+            if poster is None or poster.purchased or not poster.editor:
                 await bot.send({"say": "<p>This poster is no longer available for editing.</p>"})
                 continue
+            await editing.require(bot.websocket, pid, uid)
             aliases = await posters.store().section_aliases(uid, pid)
             which = review_section(feedback, aliases)
             if which is None:
@@ -686,6 +691,8 @@ async def review_workflow(bot: Chatbot) -> None:
                 "pid": pid, "section": which, "original": original, "expected": expected,
                 "content": revised,
             }}})
+        except HTTPException as error:
+            await bot.send({"say": f"<p>{escape(str(error.detail))}</p>"})
         except (psycopg.Error, openai.OpenAIError, elucidation.ElucidationError):
             logger.exception("Could not revise section %s for poster %s", which, pid)
             await bot.send({

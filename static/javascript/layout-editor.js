@@ -5,6 +5,19 @@
     if (!toolbar) return;
 
     const purchased = document.body.dataset.purchased === "true";
+    const share = document.getElementById("share");
+    if (share) {
+        share.addEventListener("click", async () => {
+            try {
+                if (window.flushPosterContent) await window.flushPosterContent();
+                const pid = document.getElementById("layout").dataset.pid;
+                window.location.assign(`/posters/sharing?pid=${encodeURIComponent(pid)}`);
+            } catch (error) {
+                console.error("Could not open poster sharing", error);
+                window.wikkit.say("<p>Your poster changes could not be saved. Please try again.</p>");
+            }
+        });
+    }
     const sources = document.getElementById("sources");
     if (sources) {
         sources.addEventListener("click", async () => {
@@ -36,10 +49,10 @@
         });
     }
 
-    const print = document.getElementById("print");
-    if (print) {
+    const download = document.getElementById("download");
+    if (download) {
         let confirming = false;
-        print.addEventListener("click", async () => {
+        download.addEventListener("click", async () => {
             if (confirming) return;
             confirming = true;
             try {
@@ -55,7 +68,7 @@
                 window.wikkit.say(
                     `<p>${name}, are you ready to purchase your poster? ` +
                     "After purchasing, you can download a printable PDF but you won't be able to make changes.</p>" +
-                    '<p class="centered"><button data-sends="ready">I\'m Ready to Print</button> ' +
+                    '<p class="centered"><button data-sends="ready">I\'m Ready to Download</button> ' +
                     '<button data-sends="cancel">My Poster Isn\'t Finished</button></p>',
                 );
                 const response = await window.wikkit.requestResponse();
@@ -73,7 +86,7 @@
                     window.location.assign(error.redirect);
                     return;
                 }
-                console.error("Could not print poster", error);
+                console.error("Could not download poster", error);
                 window.wikkit.say(error.say || "<p>I couldn&rsquo;t complete that request. Please try again.</p>");
             } finally {
                 confirming = false;
@@ -95,7 +108,7 @@
                         return;
                     }
                     console.error("Purchased poster download failed", error);
-                    window.wikkit.say(error.say || "<p>Your purchase is saved, but the PDF could not be downloaded. Please try Print again.</p>");
+                    window.wikkit.say(error.say || "<p>Your purchase is saved, but the PDF could not be downloaded. Please try Download again.</p>");
                 }
             }, {once: true});
         }

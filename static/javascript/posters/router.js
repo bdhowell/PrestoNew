@@ -87,6 +87,12 @@
         }
     });
 
+    for (const button of document.querySelectorAll("[data-share-poster]")) {
+        button.addEventListener("click", () => {
+            location.assign(`/posters/sharing?pid=${button.dataset.sharePoster}`);
+        });
+    }
+
     for (const button of document.querySelectorAll("[data-delete-poster]")) {
         button.addEventListener("click", async () => {
             const buttons = document.querySelectorAll("[data-delete-poster]");

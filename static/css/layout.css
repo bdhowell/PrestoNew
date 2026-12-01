@@ -324,7 +324,7 @@ input[name="height"] {
     margin-left: auto;
 }
 
-#editor-controls #print {
+#editor-controls :is(#download, #share) {
     color: rgb(255, 100, 100);
 }
 
@@ -1004,7 +1004,7 @@ body[data-page="account-purchase"] {
     text-align: center;
 }
 
-body[data-purchased="true"] #editor-controls > :not(#print):not(#content-save-status),
+body[data-purchased="true"] #editor-controls > :not(#download):not(#content-save-status),
 body[data-purchased="true"] dialog {
     display: none;
 }

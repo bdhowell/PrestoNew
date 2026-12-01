@@ -1,4 +1,16 @@
 APPLICATION_NAME="AutoPoster"
+SHARING_ENCRYPTION_KEY=""
+PUBLIC_BASE_URL=""
+MAIL_BACKEND="console"
+MAIL_FROM="wikkit@localhost"
+SMTP_HOST="localhost"
+SMTP_PORT=25
+SMTP_USERNAME=""
+SMTP_PASSWORD=""
+SMTP_SECURITY="none"
+MULTIPLE_SERVERS="FALSE" # running under multiple containers when TRUE or YES
+MULTIUSER_TIMEOUT=300 # seconds till user timeout
+MEMORYSTORE_REDIS_URL=""
 DATABASE_URL="postgresql://root:Fr33d0m@localhost/presto"
 DB_USER="root"
 DB_PASSWORD="Fr33d0m"

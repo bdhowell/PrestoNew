@@ -9,7 +9,10 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+
+import editing
+import posters
 
 from intents import IntentStack
 from llm import IntentDispatchResult
@@ -239,7 +242,16 @@ class Chatbot:
                 self.short_term_memory[name] = value
             else:
                 assert store is not None
+                if scope == "poster":
+                    uid = getattr(self.websocket.state, "user_id", None)
+                    pid = getattr(self.websocket.state, "poster_id", None)
+                    poster = await posters.store().get(uid, pid) if type(uid) is int and type(pid) is int else None
+                    if poster is None or not poster.editor or poster.purchased:
+                        raise HTTPException(403, "This poster is not available for editing.")
+                    await editing.require(self.websocket, pid, uid)
                 await store.set(name, value)
+        except HTTPException as error:
+            await self.send({"memory": {"id": request_id, "ok": False, "error": str(error.detail)}})
         except Exception:
             logger.exception("Failed to store embedded control value")
             await self.send({"memory": {

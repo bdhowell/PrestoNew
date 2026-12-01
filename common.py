@@ -40,6 +40,9 @@ async def resume(request: Request, url: str | URL | None = None, clear: bool = T
             separator = ""
         value = f"{page}{separator}xyzzy=arpa{fragment_separator}{fragment}"
     try:
+        poster = await posters.store().get(uid, pid)
+        if poster is not None and not poster.owner:
+            return
         saved = await posters.store().set_resumption(uid, pid, value)
     except psycopg.Error:
         logger.exception("Could not save poster resumption URL")
@@ -52,6 +55,9 @@ async def clear_resume(request: Request) -> None:
     """Clear the saved resumption URL for the signed-in user's selected poster."""
     uid, pid = _resumption_identity(request)
     try:
+        poster = await posters.store().get(uid, pid)
+        if poster is not None and not poster.owner:
+            return
         cleared = await posters.store().set_resumption(uid, pid, None)
     except psycopg.Error:
         logger.exception("Could not clear poster resumption URL")

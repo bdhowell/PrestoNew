@@ -18,9 +18,11 @@ from lxml import html as dom
 from playwright.async_api import Error as PlaywrightError
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import HTTPConnection
 
 import common
 import content
+import editing
 import graphics
 import identity
 import posters
@@ -57,7 +59,7 @@ def manual_adjustment_message(which: str) -> str:
     return f"I&rsquo;m sorry, {{{{user.username}}}}, you have to adjust {label} yourself."
 
 
-def uid_for(request: Request) -> int:
+def uid_for(request: HTTPConnection) -> int:
     uid = getattr(request.state, "user_id", None)
     if type(uid) is not int:
         raise HTTPException(401, "Please sign in to access your poster.")
@@ -73,7 +75,7 @@ def profile_validation_interval() -> int:
     return value
 
 
-async def owned(request: Request, pid: int | None = None, *, draft: bool = False) -> posters.Poster:
+async def owned(request: HTTPConnection, pid: int | None = None, *, draft: bool = False) -> posters.Poster:
     uid = uid_for(request)
     session = identity.session(request)
     selected = pid if pid is not None else (session.get("poster_id") if session is not None else None)
@@ -84,6 +86,10 @@ async def owned(request: Request, pid: int | None = None, *, draft: bool = False
         raise HTTPException(404, "Poster not found")
     if draft and poster.purchased:
         raise HTTPException(409, "Purchased posters cannot be edited.")
+    if draft:
+        if not poster.editor:
+            raise HTTPException(403, "You have view-only access to this poster.")
+        await editing.require(request, poster.pid, uid)
     return poster
 
 
@@ -289,6 +295,10 @@ async def edit_layout(
         if pid is not None:
             raise HTTPException(404, "Poster not found")
         return RedirectResponse("/posters/list", status_code=303)
+    if not poster.editor or (poster.purchased and not poster.owner):
+        return RedirectResponse(f"/posters/view?pid={poster.pid}", status_code=303)
+    if not poster.purchased:
+        await editing.require(request, poster.pid, uid)
     if pid is not None:
         session = identity.session(request)
         if session is None:
@@ -341,6 +351,9 @@ async def template_page(request: Request) -> Response:
         raise HTTPException(503, "Your poster could not be loaded.") from None
     if poster.purchased:
         return RedirectResponse(f"/posters/{poster.pid}/open", status_code=303)
+    if not poster.editor:
+        return RedirectResponse(f"/posters/view?pid={poster.pid}", status_code=303)
+    await editing.require(request, poster.pid, uid_for(request))
     if poster.width is None or poster.height is None:
         return RedirectResponse("/layout/dimensions", status_code=303)
     try:
@@ -914,6 +927,9 @@ async def dimensions_page(request: Request) -> Response:
         raise HTTPException(503, "Your poster could not be loaded.") from None
     if poster.purchased:
         return RedirectResponse(f"/posters/{poster.pid}/open", status_code=303)
+    if not poster.editor:
+        return RedirectResponse(f"/posters/view?pid={poster.pid}", status_code=303)
+    await editing.require(request, poster.pid, uid_for(request))
     await common.resume(request)
     sizes = json.loads((Path(__file__).resolve().parent / "stipulations" / "sizes.json").read_text())
     rules = await rules_for(uid_for(request), poster.pid)
@@ -974,7 +990,7 @@ async def dimensions_edit_workflow(bot: Chatbot) -> None:
         return
     try:
         poster = await posters.store().get(uid, pid)
-        if poster is None or poster.purchased:
+        if poster is None or poster.purchased or not poster.editor:
             await bot.send({"say": "<p>This poster is not available for editing.</p>"})
             return
         rules = await rules_for(uid, pid)
@@ -995,6 +1011,7 @@ async def dimensions_edit_workflow(bot: Chatbot) -> None:
             else:
                 errors = rules.errors(width, height, units)
                 if not errors:
+                    await owned(bot.websocket, pid, draft=True)
                     await save_dimensions(uid, pid, width, height, units)
                     await bot.send({"command": {"does": "redirect", "payload": "/layout/template?from=dimensions"}})
                     return
@@ -1016,7 +1033,7 @@ async def dimensions_workflow(bot: Chatbot) -> None:
         return
     try:
         poster = await posters.store().get(uid, pid)
-        if poster is None or poster.purchased:
+        if poster is None or poster.purchased or not poster.editor:
             await bot.send({"say": "<p>This poster is not available for editing.</p>"})
             return
         rules = await rules_for(uid, pid)
@@ -1028,6 +1045,7 @@ async def dimensions_workflow(bot: Chatbot) -> None:
             errors = rules.errors(width, height, rules.units)
             if errors:
                 raise ValueError(" ".join(errors))
+            await owned(bot.websocket, pid, draft=True)
             await save_dimensions(uid, pid, width, height, rules.units)
             await bot.request_response(
                 f"<p>Okay, {name}, {conference} requires a poster height of "
@@ -1075,6 +1093,7 @@ async def dimensions_workflow(bot: Chatbot) -> None:
                             continue
                 errors = rules.errors(width, height, units)
                 if not errors:
+                    await owned(bot.websocket, pid, draft=True)
                     await save_dimensions(uid, pid, width, height, units)
                     await bot.send({"say": "<p>Done!</p>"})
                     break
