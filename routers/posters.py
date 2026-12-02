@@ -102,18 +102,15 @@ async def poster_list(
     try:
         uid = _uid(request)
         items = await posters.store().list(uid, query, embedding, sort, direction)
-        for poster in items:
-            await _ensure_thumbnail(request, uid, poster.pid)
     except (
         psycopg.Error, content.SourceDeletionError, content.SourceConflictError,
         PlaywrightError, OSError, content.GoogleAPIError, content.GoogleAuthError,
         RuntimeError, ValueError,
     ):
-        logger.exception("Could not list posters or refresh poster thumbnails")
+        logger.exception("Could not list posters")
         return render_page(
             request, "posters/list.html", "posters-list",
-            "<p>I couldn&rsquo;t load your posters or refresh their thumbnails. "
-            "Please try again.</p>",
+            "<p>I couldn&rsquo;t load your posters. Please try again.</p>",
             status_code=503, items=[], q=q, sort=sort, direction=direction, view=view,
             notice="Your posters could not be loaded. Please reload to try again.",
         )
@@ -326,8 +323,13 @@ async def _delete_confirmed(request: Request, uid: int, pid: int) -> JSONRespons
 async def poster_thumbnail(request: Request, pid: int) -> Response:
     uid = _uid(request)
     try:
+        await _ensure_thumbnail(request, uid, pid)
         image = await content.store().poster_thumbnail(uid, pid)
-    except content.STORAGE_ERRORS:
+    except (
+        psycopg.Error, content.SourceDeletionError, content.SourceConflictError,
+        PlaywrightError, OSError, content.GoogleAPIError, content.GoogleAuthError,
+        RuntimeError, ValueError,
+    ):
         logger.exception("Could not load poster thumbnail for poster %s", pid)
         raise HTTPException(503, "The poster thumbnail could not be loaded.") from None
     if image is None:

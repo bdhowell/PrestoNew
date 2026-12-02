@@ -279,6 +279,58 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         current = await graphic.evaluate("element => element.getBoundingClientRect().width")
         self.assertAlmostEqual(current - zoomed, 30, delta=0.5)
 
+    async def test_growth_searches_below_previous_width_after_section_shrinks(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .section { width: 400px; height: 400px; overflow: auto; }
+            .section .graphic { margin: 0; max-width: 100%; }
+        """)
+        await self.page.evaluate("""() => {
+            window.requestAnimationFrame = callback => { window.growthFrame = callback; return 1; };
+            window.cancelAnimationFrame = () => { window.growthFrame = null; };
+            window.advanceGrowth = timestamp => {
+                const callback = window.growthFrame;
+                window.growthFrame = null;
+                callback(timestamp);
+            };
+            const editor = document.querySelector('[data-section="results"]');
+            editor.innerHTML = '';
+            const section = document.createElement('div');
+            section.className = 'section';
+            editor.replaceWith(section);
+            section.append(editor);
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        await self.page.evaluate("window.advanceGrowth(0); window.advanceGrowth(500)")
+        previous_width = int(await graphic.get_attribute("data-width"))
+        await self.page.locator(".section").evaluate("section => section.style.height = '40px'")
+        await self.page.evaluate("window.advanceGrowth(750)")
+        fitted_width = int(await graphic.get_attribute("data-width"))
+        self.assertLess(fitted_width, previous_width)
+        self.assertLessEqual(fitted_width * int(await graphic.get_attribute("data-height")), 6400)
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+
+        await graphic.evaluate("element => element.remove()")
+        await self.page.locator(".section").evaluate("section => section.style.height = '400px'")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        await self.page.evaluate("window.advanceGrowth(0); window.advanceGrowth(500)")
+        await self.page.locator(".section").evaluate(
+            "section => { section.style.width = '1px'; section.style.height = '1px'; }",
+        )
+        await self.page.evaluate("window.advanceGrowth(750)")
+        self.assertEqual(await graphic.get_attribute("data-width"), "1")
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+        self.assertTrue(await self.page.evaluate("messages.some(message => message.includes('could not fit'))"))
+
     async def test_selecting_a_growing_graphic_stops_automatic_growth(self) -> None:
         await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
         await self.page.add_style_tag(content="""

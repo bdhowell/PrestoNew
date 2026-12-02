@@ -44,13 +44,14 @@
                 || a.dataset.email.toLocaleLowerCase().localeCompare(b.dataset.email.toLocaleLowerCase()));
             target.append(...sorted);
             item.querySelector("button").textContent =
-                `Move to ${target.dataset.editor === "true" ? "Can view or edit" : "Can view only"}`;
+                `Move to ${target.dataset.editor === "true" ? "Can view only" : "Can view or edit"}`;
             status.textContent = "Sharing privilege saved.";
         } catch (error) {
             console.error("Could not change sharing privilege", error);
             status.textContent = error.message;
         } finally {
             saving = false;
+            deleteButton.disabled = !selected;
         }
     }
 
@@ -68,6 +69,7 @@
         });
         list.addEventListener("keydown", event => {
             if (!["Enter", " "].includes(event.key)) return;
+            if (event.target.closest(".sharing-move")) return;
             const item = event.target.closest("li");
             if (!item) return;
             event.preventDefault();
@@ -100,19 +102,21 @@
 
     deleteButton?.addEventListener("click", async () => {
         if (!selected || saving) return;
+        const recipient = selected;
         saving = true;
         deleteButton.disabled = true;
         status.textContent = "Deleting sharing access...";
         try {
-            await post("/posters/sharing/revoke", {email: selected.dataset.email});
-            selected.remove();
-            selected = null;
+            await post("/posters/sharing/revoke", {email: recipient.dataset.email});
+            recipient.remove();
+            if (selected === recipient) selected = null;
             status.textContent = "Sharing access deleted.";
         } catch (error) {
             console.error("Could not delete sharing access", error);
             status.textContent = error.message;
         } finally {
             saving = false;
+            deleteButton.disabled = !selected;
         }
     });
 

@@ -201,7 +201,15 @@
                 const next = Math.min(10000, Math.floor(progress));
                 if (next > width) {
                     if (!fits(next)) {
-                        let low = width;
+                        let low = 1;
+                        if (fits(width)) {
+                            low = width;
+                        } else if (!fits(low)) {
+                            setSize(low);
+                            stop();
+                            say("The graphic could not fit in this section. Try shortening the text or resizing the graphic.");
+                            return;
+                        }
                         let high = next;
                         while (high - low > 1) {
                             const middle = Math.floor((low + high) / 2);

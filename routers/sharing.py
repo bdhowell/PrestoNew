@@ -141,7 +141,13 @@ async def revoke(request: Request) -> JSONResponse:
             raise HTTPException(404, "Shared recipient not found.")
         recipient = await users.store().get_by_email(email)
         if recipient is not None:
-            await editing.release(pid, recipient.uid)
+            try:
+                await editing.release(pid, recipient.uid)
+            except HTTPException:
+                logger.warning(
+                    "Could not release editing lease after revoking poster %s for user %s",
+                    pid, recipient.uid,
+                )
     except psycopg.Error:
         logger.exception("Could not revoke sharing for poster %s", pid)
         raise HTTPException(503, "Sharing access could not be deleted. Please try again.") from None
