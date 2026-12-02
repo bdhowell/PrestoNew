@@ -65,21 +65,11 @@ class LayoutRouteTests(unittest.TestCase):
         self.store.content.assert_awaited_once_with(7, 11)
         document = html.fromstring(response.text)
         self.assertEqual(document.get_element_by_id("title").text_content(), "Research")
-        template_dialog = document.get_element_by_id("template-dialog")
-        self.assertEqual(template_dialog.get("data-template"), "arena")
-        self.assertEqual(template_dialog.get("data-width"), "36")
-        self.assertEqual(template_dialog.get("data-height"), "48")
-        self.assertEqual(
-            document.xpath('//*[@id="template-dialog"]//input[@name="category"]/@value'),
-            ["square", "landscape", "portrait", "custom"],
-        )
-        self.assertEqual(
-            document.xpath('//*[@id="template-dialog"]//select[@name="units"]/option/@value'),
-            ["in", "cm", "mm"],
-        )
-        self.assertEqual(
-            document.get_element_by_id("template-units").getnext().get("id"), "template-categories",
-        )
+        template_link = document.get_element_by_id("template")
+        self.assertEqual(template_link.tag, "a")
+        self.assertEqual(template_link.get("href"), "/layout/template")
+        self.assertFalse(document.xpath('//*[@id="template-previews"]'))
+        self.assertFalse(document.xpath('//*[@id="template-dialog"]'))
         self.assertEqual(document.get_element_by_id("authors").text_content(), "<Ada>\u00a0(Institute)")
         self.assertIn("Experiment", document.get_element_by_id("methods").text_content())
         self.assertEqual(len(document.xpath('//*[@id="methods"]//h2')), 0)
@@ -965,18 +955,11 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertIn("height is too big", " ".join(response.json()["errors"]))
         self.store.set_dimensions.assert_not_awaited()
 
-    def test_landscape_preset_limits_are_rendered_and_enforced_consistently(self) -> None:
+    def test_landscape_preset_limits_are_enforced(self) -> None:
         self.store.conference_details.return_value = (
             "Meeting", {"maximum_poster_width": 122, "poster_units": "cm"},
         )
-        response = self.client.get("/layout/layout")
-        self.assertEqual(response.status_code, 200)
-        document = html.fromstring(response.text)
-        errors = json.loads(document.get_element_by_id("template-dialog").get("data-preset-errors"))
-        index = posters.POSTER_PRESETS["in"].index(("", 42, 72))
         expected = ["Poster width is too big. The maximum is 48.0315 in."]
-        self.assertEqual(errors["in"]["landscape"][index], expected)
-        self.assertEqual(errors["in"]["portrait"][index], [])
         response = self.client.post(
             "/layout/dimensions", json={"dimensions": "42 in x 72 in", "template": "central"},
         )

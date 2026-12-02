@@ -257,7 +257,7 @@ input[name="height"] {
  }
 
 #editor-controls button,
-#editor-controls #template-previews {
+#editor-controls #template {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -277,13 +277,13 @@ input[name="height"] {
 } */
 
 #editor-controls button:hover,
-#editor-controls #template-previews:hover {
+#editor-controls #template:hover {
     background: #5b4e9e;
     border-color: #c4bdeb;
 }
 
 #editor-controls button:active,
-#editor-controls #template-previews:active {
+#editor-controls #template:active {
     background: #211a4d;
 }
 
@@ -304,7 +304,7 @@ input[name="height"] {
 }
 
 #editor-controls button:focus-visible,
-#editor-controls #template-previews:focus-visible {
+#editor-controls #template:focus-visible {
     box-shadow: 0 0 0 2px #fff;
 }
 
