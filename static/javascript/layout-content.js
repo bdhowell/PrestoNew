@@ -110,8 +110,8 @@
         }
         element.addEventListener("input", markDirty);
         element.addEventListener("poster-graphic-growing", markDirty);
-        element.addEventListener("focusin", () => window.mathJaxSource?.restore(element));
-        element.addEventListener("focusout", () => window.mathJaxSource?.typeset(element));
+        element.addEventListener("focusin", () => window.mathJaxSource?.restore(element, {preserveGraphics: true}));
+        element.addEventListener("focusout", () => window.mathJaxSource?.typeset(element, {preserveGraphics: true}));
     }
 
     async function flush() {

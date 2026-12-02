@@ -158,6 +158,18 @@ class GraphicsSelectionTests(unittest.TestCase):
         self.assertNotIn("forged", result)
         self.assertEqual(graphics.clean_section(result), result)
 
+    def test_math_graphic_font_size_survives_cleaning_and_rejects_invalid_values(self) -> None:
+        source = content.GraphicSource(21, "formula.png", type="math", math_expressions=["x^2"])
+        value = ('<span class="graphic" data-sid="21" data-type="math" '
+                 'data-width="120" data-height="60" data-math-font-size="24.125"></span>')
+        result = graphics.clean_section(value, sources=[source], section="abstract")
+        self.assertIn('data-math-font-size="24.125"', result)
+        self.assertIn("font-size:24.125px", result)
+        self.assertEqual(graphics.clean_section(result), result)
+        for invalid in ("0", "-1", "10000.1", "1e2", "1; color:red", "0.0000001"):
+            with self.subTest(font_size=invalid), self.assertRaises(ValueError):
+                graphics.clean_section(value.replace("24.125", invalid))
+
     def test_qr_is_scannable_and_rejects_non_http_urls(self) -> None:
         png = graphics.qr_png("https://example.test/subject?q=poster")
         image = cv2.imdecode(numpy.frombuffer(png, dtype=numpy.uint8), cv2.IMREAD_GRAYSCALE)

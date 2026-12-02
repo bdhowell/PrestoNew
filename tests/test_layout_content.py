@@ -40,6 +40,55 @@ class MathJaxSourceTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await browser.close()
 
+    async def test_math_graphics_typeset_at_stable_size_and_survive_editor_focus(self) -> None:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.set_content("""<div id="editor" contenteditable="true">
+                    \\(y\\)
+                    <span class="graphic" data-type="math" data-width="1" data-height="3"
+                        data-math-font-size="1" style="width:1px;height:3px;font-size:1px">
+                        <span class="graphic-math">\\[x^2\\]</span>
+                    </span>
+                </div>""")
+                await page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+                await page.add_script_tag(path=str(ROOT / "static/javascript/mathjax.js"))
+                await page.evaluate("""() => {
+                    window.typesetSizes = [];
+                    MathJax.startup.defaultReady = () => {
+                        MathJax.startup.promise = Promise.resolve();
+                        MathJax.typesetClear = () => {};
+                        MathJax.typesetPromise = async roots => {
+                            typesetSizes.push(getComputedStyle(document.querySelector('.graphic-math')).fontSize);
+                            for (const root of roots) {
+                                for (const wrapper of root.querySelectorAll('[data-mathjax-tex]')) {
+                                    const rendered = document.createElement('mjx-container');
+                                    rendered.textContent = wrapper.dataset.mathjaxTex;
+                                    wrapper.replaceChildren(rendered);
+                                }
+                            }
+                        };
+                    };
+                    MathJax.startup.ready();
+                }""")
+                await page.wait_for_function("document.querySelector('.graphic mjx-container') !== null")
+                self.assertEqual(await page.evaluate("typesetSizes[0]"), "32px")
+                self.assertEqual(await page.locator(".graphic").evaluate("element => element.style.fontSize"), "1px")
+                await page.evaluate("""() => {
+                    mathJaxSource.restore(document.getElementById('editor'), {preserveGraphics: true});
+                }""")
+                self.assertEqual(await page.locator(".graphic mjx-container").count(), 1)
+                self.assertTrue(await page.evaluate(
+                    "mathJaxSource.typeset(document.getElementById('editor'), {preserveGraphics: true})"
+                ))
+                self.assertEqual(await page.locator(".graphic mjx-container").count(), 1)
+                self.assertTrue(await page.evaluate("mathJaxSource.typeset(document.getElementById('editor'))"))
+                self.assertEqual(await page.evaluate("typesetSizes.at(-1)"), "32px")
+                self.assertEqual(await page.locator(".graphic").evaluate("element => element.style.fontSize"), "1px")
+            finally:
+                await browser.close()
+
 
 class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
     async def test_colored_headers_reach_section_edges_without_colored_poster_header(self) -> None:

@@ -69,18 +69,20 @@
         }, {capture: true, passive: true});
     }
 
-    function replaceMath(root, replace) {
+    function replaceMath(root, replace, preserveGraphics = false) {
         for (const wrapper of root.querySelectorAll("[data-mathjax-tex]")) {
+            if (preserveGraphics && wrapper.closest('.graphic[data-type="math"]')) continue;
             replace(wrapper, wrapper.dataset.mathjaxTex);
         }
     }
 
-    function prepareMath(element) {
+    function prepareMath(element, preserveGraphics = false) {
         if (element.matches("script, style, pre, code, textarea, [data-mathjax-tex]")) return;
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
             acceptNode(node) {
                 if (!node.parentElement
-                    || node.parentElement.closest("script, style, pre, code, textarea, [data-mathjax-tex]")) {
+                    || node.parentElement.closest("script, style, pre, code, textarea, [data-mathjax-tex]")
+                    || (preserveGraphics && node.parentElement.closest('.graphic[data-type="math"]'))) {
                     return NodeFilter.FILTER_REJECT;
                 }
                 return /\\\[.+?\\\]|\\\(.+?\\\)/s.test(node.textContent)
@@ -110,6 +112,44 @@
 
     let typesetting = Promise.resolve();
 
+    async function typesetAtStableMathSize(element, normalize) {
+        const graphics = normalize ? [
+            ...(element.matches('.graphic[data-type="math"][data-math-font-size]') ? [element] : []),
+            ...element.querySelectorAll('.graphic[data-type="math"][data-math-font-size]'),
+        ] : [];
+        const properties = ["position", "left", "top", "visibility", "width", "height",
+            "fontSize", "maxWidth", "maxHeight", "margin"];
+        const saved = graphics.map(graphic => {
+            const original = Object.fromEntries(properties.map(name => [name, graphic.style[name]]));
+            const size = [graphic.dataset.width, graphic.dataset.height, graphic.dataset.mathFontSize];
+            const fontSize = Number(graphic.dataset.mathFontSize);
+            const width = Number(graphic.dataset.width);
+            if (!Number.isFinite(fontSize) || fontSize <= 0 || !Number.isFinite(width) || width <= 0) {
+                throw new Error("The math graphic has an invalid size.");
+            }
+            return {graphic, original, size, fontSize, width};
+        });
+        try {
+            for (const {graphic, fontSize, width} of saved) {
+                Object.assign(graphic.style, {
+                    position: "fixed", left: "-100000px", top: "0", visibility: "hidden",
+                    width: `${Math.min(100000, width * 32 / fontSize)}px`, height: "auto",
+                    fontSize: "32px", maxWidth: "none", maxHeight: "none", margin: "0",
+                });
+            }
+            await window.MathJax.typesetPromise([element]);
+        } finally {
+            for (const {graphic, original, size} of saved) {
+                const current = [graphic.dataset.width, graphic.dataset.height, graphic.dataset.mathFontSize];
+                const changed = size.some((value, index) => value !== current[index]);
+                for (const name of properties) {
+                    if (changed && ["width", "height", "fontSize"].includes(name)) continue;
+                    graphic.style[name] = original[name];
+                }
+            }
+        }
+    }
+
     window.mathJaxSource = {
         prepare: prepareMath,
         serialize(element) {
@@ -119,28 +159,35 @@
             });
             return copy.innerHTML;
         },
-        restore(element) {
+        restore(element, {preserveGraphics = false} = {}) {
             replaceMath(element, (wrapper, tex) => {
                 wrapper.replaceWith(element.ownerDocument.createTextNode(tex));
-            });
+            }, preserveGraphics);
         },
-        typeset(element) {
+        typeset(element, {preserveGraphics = false, normalize = true} = {}) {
             const render = () => {
-                if (!window.MathJax?.typesetPromise) return;
+                if (!window.MathJax?.typesetPromise) return Promise.resolve(false);
                 typesetting = typesetting.then(() => window.MathJax.startup?.promise).then(() => {
-                    window.MathJax.typesetClear([element]);
-                    window.mathJaxSource.restore(element);
-                    prepareMath(element);
-                    return window.MathJax.typesetPromise([element]);
-                }).catch(error => {
+                    const clear = preserveGraphics
+                        ? [...element.querySelectorAll("[data-mathjax-tex]")]
+                            .filter(wrapper => !wrapper.closest('.graphic[data-type="math"]'))
+                        : [element];
+                    if (clear.length) window.MathJax.typesetClear(clear);
+                    window.mathJaxSource.restore(element, {preserveGraphics});
+                    prepareMath(element, preserveGraphics);
+                    return typesetAtStableMathSize(element, normalize && !preserveGraphics);
+                }).then(() => true).catch(error => {
                     console.error("Could not render LaTeX with MathJax", error);
+                    return false;
                 });
+                return typesetting;
             };
             if (window.MathJax?.typesetPromise) {
-                render();
-            } else {
-                document.addEventListener("mathjax-ready", render, {once: true});
+                return render();
             }
+            return new Promise(resolve => {
+                document.addEventListener("mathjax-ready", () => resolve(render()), {once: true});
+            });
         },
     };
 
@@ -157,7 +204,7 @@
                     const typesetPage = () => {
                         typesetting = typesetting.then(() => {
                             prepareMath(document.body);
-                            return window.MathJax.typesetPromise([document.body]);
+                            return typesetAtStableMathSize(document.body, true);
                         }).then(() => {
                             document.dispatchEvent(new Event("mathjax-ready"));
                         }).catch(error => {

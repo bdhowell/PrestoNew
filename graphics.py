@@ -189,7 +189,15 @@ def clean_section(
             raise ValueError("A graphic has an invalid width.")
         if height and (not re.fullmatch(r"[1-9][0-9]{0,4}", height) or int(height) > 10000):
             raise ValueError("A graphic has an invalid height.")
+        math_font_size = node.get("data-math-font-size", "") if kind == "math" else ""
+        if math_font_size and (
+            not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})(?:\.[0-9]{1,6})?", math_font_size)
+            or not 0 < float(math_font_size) <= 10000
+        ):
+            raise ValueError("A math graphic has an invalid font size.")
         style = f"width:{width}px" + (f";height:{height}px" if height else "")
+        if math_font_size:
+            style += f";font-size:{math_font_size}px"
         if kind == "math":
             expressions = source.math_expressions if source is not None else [
                 child.text_content() for child in node.xpath('./span[@class="graphic-math"]')
@@ -210,6 +218,7 @@ def clean_section(
             f'<span class="graphic" contenteditable="false" draggable="true" data-sid="{sid}" '
             f'data-type="{kind}" data-placement="{placement}" data-width="{width}"'
             + (f' data-height="{height}"' if height else "")
+            + (f' data-math-font-size="{math_font_size}"' if math_font_size else "")
             + f' style="{style}">{body}</span>'
         )
         placeholder = etree.Element("span")

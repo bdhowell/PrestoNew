@@ -42,6 +42,19 @@ class GraphicMarkupTests(unittest.TestCase):
         self.assertEqual(magic._strip_graphics(revision), "<p>A</p><p>B</p><p>C</p>")
         self.assertEqual(magic._graphic_count(revision), 1)
 
+    def test_composing_math_preserves_its_saved_size(self):
+        math_graphic = (
+            '<span class="graphic" data-sid="5" data-type="math" data-width="100" '
+            'data-height="80" data-math-font-size="20">'
+            '<span class="graphic-math">\\[x^2\\]</span></span>'
+        )
+        _, node, anchor = magic._split_graphic(math_graphic)
+        revision = magic._compose("<p>Text</p>", node, anchor, 90)
+        self.assertIn('data-width="100"', revision)
+        self.assertIn('data-height="80"', revision)
+        self.assertIn('data-math-font-size="20"', revision)
+        self.assertIn("font-size:20px", revision)
+
     def test_graphic_vertical_position_comes_from_its_text_location(self):
         cases = (
             (f"<p>A</p><p>B</p>{graphic('center')}<p>C</p>", 2 / 3, "center"),
@@ -114,6 +127,49 @@ class GraphicFittingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 self.page, "results", source or saved, saved, list(cached),
             )
         return result, shorten, clarity
+
+    async def test_measuring_math_does_not_change_its_size(self):
+        await self.page.set_content("""
+            <div class="section" style="width: 500px; height: 400px">
+                <div class="content" data-section="results">
+                    <span class="graphic" data-sid="5" data-type="math" data-width="100"
+                        data-height="80" data-math-font-size="20"
+                        style="width:100px;height:80px;font-size:20px">
+                        <span class="graphic-math">x</span>
+                    </span>
+                </div>
+            </div>
+        """)
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await magic._measure_container(self.page, "results", 60)
+        math_graphic = self.page.locator(".graphic")
+        self.assertEqual(await math_graphic.get_attribute("data-width"), "100")
+        self.assertEqual(await math_graphic.get_attribute("data-height"), "80")
+        self.assertEqual(await math_graphic.get_attribute("data-math-font-size"), "20")
+
+    async def test_rendered_math_reuses_live_node_with_updated_font_size(self):
+        await self.page.set_content("""
+            <div class="section"><div class="content" data-section="results">
+                <span class="graphic" data-sid="5" data-type="math" data-width="100"
+                    data-height="80" data-math-font-size="20"
+                    style="width:100px;height:80px;font-size:20px">
+                    <span class="graphic-math">x</span>
+                </span>
+            </div></div>
+        """)
+        await self.page.evaluate("""() => {
+            window.autofitGraphics = {results: document.querySelector('.graphic')};
+        }""")
+        revision = (
+            '<span class="graphic" data-sid="5" data-type="math" data-width="150" '
+            'data-height="120" data-math-font-size="30">'
+            '<span class="graphic-math">x</span></span>'
+        )
+        await magic._render_section(self.page, "results", revision)
+        math_graphic = self.page.locator(".graphic")
+        self.assertEqual(await math_graphic.get_attribute("data-math-font-size"), "30")
+        self.assertEqual(await math_graphic.evaluate("element => element.style.fontSize"), "30px")
+        self.assertTrue(await math_graphic.evaluate("element => element === window.autofitGraphics.results"))
 
     async def assert_fits(self, revision):
         measured = await magic._measure_container(self.page, "results")

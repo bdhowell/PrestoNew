@@ -40,7 +40,8 @@ When #image is clicked:
     Display a dialog 
         Showing graphics suitable for the active section.
 
-        Automatically grow the chosen image from a small size at a constant
+        Automatically grow the chosen graphic, including MathJax content, from
+        a small size at a constant
         approximately 300 screen pixels per second until the next
         size would overflow the section, exceed its size limits, or occupy more
         than 40% of the section's area. Selecting or dragging it stops growth

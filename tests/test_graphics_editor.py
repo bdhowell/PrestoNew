@@ -4,6 +4,8 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 
+import graphics
+
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -303,6 +305,151 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         await graphic.click()
         self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
         self.assertEqual(await graphic.get_attribute("data-width"), "76")
+
+    async def test_math_grows_resizes_and_survives_save_and_clipboard(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .graphic-math { font-size: 2rem; }
+            .section { width: 900px; height: 1000px; overflow: auto; }
+            .section .graphic { margin: 0; max-width: 100%; }
+            mjx-container { display: block; text-align: center; }
+        """)
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/mathjax.js"))
+        await self.page.evaluate("""() => {
+            MathJax.startup.defaultReady = () => {
+                MathJax.startup.promise = Promise.resolve();
+                MathJax.typesetClear = () => {};
+                MathJax.typesetPromise = async roots => {
+                    for (const root of roots) {
+                        for (const wrapper of root.querySelectorAll('[data-mathjax-tex]')) {
+                            const rendered = document.createElement('mjx-container');
+                            const math = document.createElement('mjx-math');
+                            math.textContent = wrapper.dataset.mathjaxTex;
+                            rendered.append(math);
+                            wrapper.replaceChildren(rendered);
+                        }
+                    }
+                };
+            };
+            MathJax.startup.ready();
+            window.fetch = async () => ({ok: true, json: async () => ({ok: true, graphics: [
+                {sid: 23, type: 'math', filename: 'formula', math_expressions: ['x^2', 'y^2']},
+            ]})});
+            window.requestAnimationFrame = callback => { window.growthFrame = callback; return 1; };
+            window.cancelAnimationFrame = () => { window.growthFrame = null; };
+            const editor = document.querySelector('[data-section="results"]');
+            editor.innerHTML = '';
+            const section = document.createElement('div');
+            section.className = 'section';
+            editor.replaceWith(section);
+            section.append(editor);
+        }""")
+        await self.page.wait_for_function("typeof MathJax.typesetPromise === 'function'")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").last.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        await self.page.evaluate("window.growthFrame(0); window.growthFrame(250)")
+        self.assertEqual(await graphic.locator("mjx-math").count(), 2)
+        before = await graphic.locator("mjx-math").first.evaluate("math => math.getBoundingClientRect().width")
+        first_font = float(await graphic.get_attribute("data-math-font-size"))
+        await self.page.evaluate("window.growthFrame(500)")
+        after = await graphic.locator("mjx-math").first.evaluate("math => math.getBoundingClientRect().width")
+        second_font = float(await graphic.get_attribute("data-math-font-size"))
+        self.assertEqual(int(await graphic.get_attribute("data-width")), 151)
+        self.assertAlmostEqual(second_font / first_font, 151 / 76, delta=0.01)
+        self.assertGreater(after, before * 1.9)
+        await graphic.evaluate("element => window.cancelPosterGraphicGrowth(element)")
+
+        editor = self.page.locator('[data-section="results"]')
+        saved = graphics.clean_section(await editor.evaluate("element => mathJaxSource.serialize(element)"))
+        await editor.evaluate("(element, value) => { element.innerHTML = value; }", saved)
+        self.assertTrue(await self.page.evaluate(
+            "mathJaxSource.typeset(document.querySelector('[data-section=\"results\"]'))"
+        ))
+        self.assertAlmostEqual(
+            await graphic.locator("mjx-math").first.evaluate("math => math.getBoundingClientRect().width"),
+            after, delta=1,
+        )
+        self.assertAlmostEqual(float(await graphic.get_attribute("data-math-font-size")), second_font)
+
+        await graphic.click()
+        handle = await self.page.locator(".graphic-handle-e").bounding_box()
+        x = handle["x"] + handle["width"] / 2
+        y = handle["y"] + handle["height"] / 2
+        await self.page.mouse.move(x, y)
+        await self.page.mouse.down()
+        await self.page.mouse.move(x - 30, y)
+        await self.page.mouse.up()
+        resized_width = int(await graphic.get_attribute("data-width"))
+        resized_font = float(await graphic.get_attribute("data-math-font-size"))
+        self.assertLess(resized_width, 151)
+        self.assertAlmostEqual(resized_font / second_font, resized_width / 151, delta=0.01)
+        self.assertLess(
+            await graphic.locator("mjx-math").first.evaluate("math => math.getBoundingClientRect().width"),
+            after,
+        )
+
+        copied = await self.page.evaluate("""() => {
+            const graphic = document.querySelector('[data-section="results"] .graphic');
+            const range = document.createRange();
+            range.selectNode(graphic);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            const data = new DataTransfer();
+            document.querySelector('[data-section="results"]').dispatchEvent(
+                new ClipboardEvent('copy', {bubbles: true, cancelable: true, clipboardData: data})
+            );
+            return data.getData('text/html');
+        }""")
+        await self.select_section("introduction")
+        await self.page.evaluate("""html => {
+            const editor = document.querySelector('[data-section="introduction"]');
+            const range = document.createRange();
+            range.selectNodeContents(editor);
+            range.collapse(false);
+            window.pastePosterGraphic(editor, range, html);
+        }""", copied)
+        pasted = self.page.locator('[data-section="introduction"] .graphic')
+        self.assertEqual(await pasted.get_attribute("data-math-font-size"), str(resized_font))
+        self.assertEqual(int(await pasted.get_attribute("data-width")), resized_width)
+
+        await editor.evaluate("""element => {
+            element.replaceChildren();
+            element.parentElement.style.width = '300px';
+            element.parentElement.style.height = '300px';
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").last.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        await self.page.evaluate("window.growthFrame(0); window.growthFrame(2000)")
+        limits = await graphic.evaluate("""element => {
+            const section = element.closest('.section');
+            const box = element.getBoundingClientRect();
+            const area = section.getBoundingClientRect();
+            return {
+                ratio: box.width * box.height / (area.width * area.height),
+                overflow: section.scrollWidth > section.clientWidth
+                    || section.scrollHeight > section.clientHeight,
+            };
+        }""")
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+        self.assertFalse(limits["overflow"])
+        self.assertLessEqual(limits["ratio"], 0.4)
+        self.assertGreater(limits["ratio"], 0.39)
+
+    async def test_math_insertion_reports_unavailable_mathjax(self) -> None:
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").last.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function(
+            "messages.some(message => message.includes('MathJax is unavailable'))"
+        )
 
     async def test_delayed_image_load_does_not_override_a_user_resize(self) -> None:
         release = asyncio.Event()
