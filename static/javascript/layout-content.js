@@ -96,7 +96,7 @@
             savedContent: null,
         };
         states.set(element, state);
-        element.addEventListener("input", () => {
+        function markDirty() {
             state.dirty = true;
             state.ready = false;
             state.version = ++statusVersion;
@@ -107,7 +107,9 @@
                 state.ready = true;
                 save(element, state);
             }, 300);
-        });
+        }
+        element.addEventListener("input", markDirty);
+        element.addEventListener("poster-graphic-growing", markDirty);
         element.addEventListener("focusin", () => window.mathJaxSource?.restore(element));
         element.addEventListener("focusout", () => window.mathJaxSource?.typeset(element));
     }

@@ -86,6 +86,10 @@ function harness({pendingFit = false, suppress = false} = {}) {
             editor.innerHTML = value;
             events.input();
         },
+        grow(value) {
+            editor.innerHTML = value;
+            events["poster-graphic-growing"]();
+        },
         saveResponse(index, ok = true) {
             saves[index].resolve({
                 ok,
@@ -113,6 +117,17 @@ test("leaving prompts for unsaved and in-flight text but not after saving", asyn
     assert.equal(h.beforeUnload().defaultPrevented, true);
     const saving = h.window.flushPosterContent();
     assert.equal(h.beforeUnload().defaultPrevented, true);
+    h.saveResponse(0);
+    await saving;
+    assert.equal(h.beforeUnload().defaultPrevented, false);
+});
+
+test("graphic growth marks the current size dirty for flushing", async () => {
+    const h = harness();
+    h.grow('<span data-width="101"></span>');
+    assert.equal(h.beforeUnload().defaultPrevented, true);
+    const saving = h.window.flushPosterContent();
+    assert.equal(h.saves[0].body.content, '<span data-width="101"></span>');
     h.saveResponse(0);
     await saving;
     assert.equal(h.beforeUnload().defaultPrevented, false);

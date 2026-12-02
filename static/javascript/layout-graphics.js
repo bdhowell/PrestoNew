@@ -13,6 +13,8 @@
     let target = null;
     let selected = null;
     let qrBusy = false;
+    const growthRate = 300;
+    const growing = new WeakMap();
 
     function say(message) {
         const paragraph = document.createElement("p");
@@ -50,6 +52,132 @@
         image.draggable = false;
         return image;
     }
+
+    function growInsertedGraphic(graphic, editor, image) {
+        const section = editor.closest(".section") || editor;
+
+        function measureGraphic() {
+            const rect = graphic.getBoundingClientRect();
+            const style = getComputedStyle(graphic);
+            const width = parseFloat(style.width);
+            const height = parseFloat(style.height);
+            const extraWidth = style.boxSizing === "border-box" ? 0
+                : parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+                    + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+            const extraHeight = style.boxSizing === "border-box" ? 0
+                : parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+                    + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+            const scaleX = rect.width / (width + extraWidth);
+            const scaleY = rect.height / (height + extraHeight);
+            if (!Number.isFinite(scaleX) || !Number.isFinite(scaleY) || scaleX <= 0 || scaleY <= 0) {
+                throw new Error("The graphic could not be measured.");
+            }
+            return {rect, style, width, height, scaleX, scaleY};
+        }
+
+        function fits(width) {
+            graphic.style.width = `${width}px`;
+            const height = Math.max(1, Math.round(width * image.naturalHeight / image.naturalWidth));
+            graphic.style.height = `${height}px`;
+            const bounds = section.getBoundingClientRect();
+            if (!bounds.width || !bounds.height || !section.clientWidth || !section.clientHeight) {
+                throw new Error("The section could not be measured.");
+            }
+            const measurement = measureGraphic();
+            const style = getComputedStyle(section);
+            const bottom = bounds.top + (section.clientTop + section.clientHeight
+                - parseFloat(style.paddingBottom)) * measurement.scaleY;
+            return measurement.width >= width - 0.02
+                && measurement.height >= height - 0.02
+                && measurement.height <= 10000
+                && measurement.rect.width * measurement.rect.height <= bounds.width * bounds.height * 0.4
+                && measurement.rect.bottom + parseFloat(measurement.style.marginBottom) * measurement.scaleY <= bottom + 0.01
+                && section.scrollHeight <= section.clientHeight
+                && section.scrollWidth <= section.clientWidth;
+        }
+
+        function setSize(width) {
+            const height = Math.max(1, Math.round(width * image.naturalHeight / image.naturalWidth));
+            graphic.style.width = `${width}px`;
+            graphic.style.height = `${height}px`;
+            graphic.dataset.width = String(width);
+            graphic.dataset.height = String(height);
+        }
+        let frame = null;
+        let width = 1;
+        let progress = 1;
+        let previousTime = null;
+        function stop() {
+            if (frame !== null) cancelAnimationFrame(frame);
+            growing.delete(graphic);
+            if (graphic.isConnected && editor.contains(graphic)) {
+                editor.dispatchEvent(new Event("input", {bubbles: true}));
+            }
+        }
+        let initiallyFits;
+        try {
+            initiallyFits = fits(width);
+        } catch (error) {
+            graphic.style.width = "1px";
+            graphic.style.height = "1px";
+            throw error;
+        }
+        if (!initiallyFits) {
+            graphic.style.width = "1px";
+            graphic.style.height = "1px";
+            say("The graphic could not fit in this section. Try shortening the text or resizing the graphic.");
+            return;
+        }
+        setSize(width);
+        editor.dispatchEvent(new Event("poster-graphic-growing"));
+        growing.set(graphic, stop);
+        function step(time) {
+            if (!graphic.isConnected || !editor.contains(graphic)
+                || graphic.dataset.width !== String(width)
+                || graphic.dataset.height !== String(Math.max(1, Math.round(width * image.naturalHeight / image.naturalWidth)))) {
+                stop();
+                return;
+            }
+            try {
+                if (previousTime !== null) {
+                    progress += growthRate * (time - previousTime) / (1000 * measureGraphic().scaleX);
+                }
+                previousTime = time;
+                const next = Math.min(10000, Math.floor(progress));
+                if (next > width) {
+                    if (!fits(next)) {
+                        let low = width;
+                        let high = next;
+                        while (high - low > 1) {
+                            const middle = Math.floor((low + high) / 2);
+                            if (fits(middle)) low = middle;
+                            else high = middle;
+                        }
+                        setSize(low);
+                        stop();
+                        return;
+                    }
+                    width = next;
+                    setSize(width);
+                    editor.dispatchEvent(new Event("poster-graphic-growing"));
+                    if (width === 10000) {
+                        stop();
+                        return;
+                    }
+                }
+            } catch (error) {
+                setSize(width);
+                stop();
+                console.error("Could not size inserted graphic", error);
+                say(error.message || "The graphic could not be sized. Please try again.");
+                return;
+            }
+            frame = requestAnimationFrame(step);
+        }
+        frame = requestAnimationFrame(step);
+    }
+
+    window.cancelPosterGraphicGrowth = element => growing.get(element)?.();
 
     function select(graphic, button) {
         selected = graphic;
@@ -210,9 +338,14 @@
         graphic.dataset.sid = String(selected.sid);
         graphic.dataset.type = selected.type;
         graphic.dataset.placement = "center";
-        graphic.dataset.width = "240";
-        graphic.style.width = "240px";
+        const isImage = selected.type !== "math";
+        graphic.dataset.width = isImage ? "1" : "240";
+        graphic.style.width = `${graphic.dataset.width}px`;
         graphic.append(graphicContents(selected));
+        if (graphic.querySelector("img")) {
+            graphic.dataset.height = "1";
+            graphic.style.height = "1px";
+        }
         dialog.close();
         editor.focus({preventScroll: true});
         const selection = window.getSelection();
@@ -222,8 +355,40 @@
             say("Your browser could not insert this graphic. Please try again.");
             return;
         }
+        const inserted = editor.querySelector(".graphic");
         editor.dispatchEvent(new Event("input", {bubbles: true}));
-        window.mathJaxSource?.typeset(editor);
+        const image = inserted.querySelector("img");
+        if (!image) {
+            window.mathJaxSource?.typeset(editor);
+            return;
+        }
+        let cancelled = false;
+        growing.set(inserted, () => {
+            cancelled = true;
+            growing.delete(inserted);
+        });
+        const ready = new Promise((resolve, reject) => {
+            if (image.complete) {
+                if (image.naturalWidth && image.naturalHeight) resolve();
+                else reject(new Error("The graphic could not be loaded."));
+                return;
+            }
+            image.addEventListener("load", resolve, {once: true});
+            image.addEventListener("error", () => reject(new Error("The graphic could not be loaded.")), {once: true});
+        });
+        ready.then(() => {
+            if (cancelled || !inserted.isConnected || !editor.contains(inserted)
+                || inserted.dataset.width !== "1" || inserted.dataset.height !== "1") {
+                growing.delete(inserted);
+                return;
+            }
+            growing.delete(inserted);
+            growInsertedGraphic(inserted, editor, image);
+        }).catch(error => {
+            growing.delete(inserted);
+            console.error("Could not size inserted graphic", error);
+            say(error.message || "The graphic could not be sized. Please try again.");
+        });
     });
 
     document.getElementById("graphics-cancel").addEventListener("click", () => dialog.close());

@@ -167,6 +167,7 @@
     });
 
     function select(graphic) {
+        window.cancelPosterGraphicGrowth?.(graphic);
         if (selected === graphic) {
             deselect();
             return;
@@ -332,6 +333,7 @@
     layout.addEventListener("dragstart", event => {
         const graphic = event.target instanceof Element ? event.target.closest(".graphic[data-sid]") : null;
         if (!graphic || !editorFor(graphic)) return;
+        window.cancelPosterGraphicGrowth?.(graphic);
         draggedGraphic = graphic;
         deselect();
         dragPreview?.remove();
