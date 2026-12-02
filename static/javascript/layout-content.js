@@ -96,7 +96,7 @@
             savedContent: null,
         };
         states.set(element, state);
-        element.addEventListener("input", () => {
+        function markDirty() {
             state.dirty = true;
             state.ready = false;
             state.version = ++statusVersion;
@@ -107,9 +107,11 @@
                 state.ready = true;
                 save(element, state);
             }, 300);
-        });
-        element.addEventListener("focusin", () => window.mathJaxSource?.restore(element));
-        element.addEventListener("focusout", () => window.mathJaxSource?.typeset(element));
+        }
+        element.addEventListener("input", markDirty);
+        element.addEventListener("poster-graphic-growing", markDirty);
+        element.addEventListener("focusin", () => window.mathJaxSource?.restore(element, {preserveGraphics: true}));
+        element.addEventListener("focusout", () => window.mathJaxSource?.typeset(element, {preserveGraphics: true}));
     }
 
     async function flush() {
@@ -126,6 +128,13 @@
         }
     }
     window.flushPosterContent = flush;
+
+    window.addEventListener("beforeunload", event => {
+        if ([...states.values()].some(state => state.dirty || state.saving)) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
+    });
 
     if (["true", "yes"].includes(new URLSearchParams(window.location.search).get("suppress"))) {
         const button = document.getElementById("auto-fit");
@@ -389,10 +398,4 @@
     };
 
     document.getElementById("auto-fit")?.addEventListener("click", () => window.autoFitPoster());
-    window.addEventListener("beforeunload", event => {
-        if (active || queue.length) {
-            event.preventDefault();
-            event.returnValue = "";
-        }
-    });
 })();

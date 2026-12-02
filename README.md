@@ -132,6 +132,8 @@ My posters shows thumbnails for both drafts and purchased posters in either
 display mode. Click a purchased poster to open its read-only viewer, with the
 site menubar, a scrollable poster, Zoom controls, and Back to posters. The
 separate Print button still downloads its printable PDF.
+Thumbnails refresh from the saved editor layout when My posters opens,
+including shared and purchased posters, saved font sizes, and pane sizing.
 
 ### Poster auto-fit
 
@@ -142,6 +144,8 @@ without that parameter. Content editing and saving remain available.
 After profiling, the editor queues overflowing editable sections one at a time
 and caches suggestions without changing the poster. The section context menu
 applies a ready suggestion or moves a pending section to the front of the queue.
+Background suggestions do not trigger a leave-page warning; unsaved text or
+text saves still in progress do.
 The Auto-fit button requests the queued suggestions. If a section has changed
 since its suggestion was made, the editor asks before overwriting it.
 Literature Cited, Acknowledgements, and Additional Information are still checked
@@ -253,8 +257,9 @@ apply immediately to stored scores; penalty-power changes affect newly processed
 images. Existing placed graphics remain editable.
 Saving or resizing a placed graphic checks poster ownership and section/type
 restrictions, not its current assessment rating; text saves can make assessments
-stale. The Materials and Methods/Results insertion picker still requires a
-suitable current assessment.
+stale. The Materials and Methods/Results insertion picker also accepts a
+previously suitable assessment, with an out-of-date notice when the poster has
+changed. The evaluation page still requires current assessments.
 Known-density raster images are downsampled, never upsampled, to
 `IMAGE_COMPLEXITY_REFERENCE_DPI` (default `144`) before complexity scoring.
 Images without known density retain their original pixels.

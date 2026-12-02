@@ -158,6 +158,18 @@ class GraphicsSelectionTests(unittest.TestCase):
         self.assertNotIn("forged", result)
         self.assertEqual(graphics.clean_section(result), result)
 
+    def test_math_graphic_font_size_survives_cleaning_and_rejects_invalid_values(self) -> None:
+        source = content.GraphicSource(21, "formula.png", type="math", math_expressions=["x^2"])
+        value = ('<span class="graphic" data-sid="21" data-type="math" '
+                 'data-width="120" data-height="60" data-math-font-size="24.125"></span>')
+        result = graphics.clean_section(value, sources=[source], section="abstract")
+        self.assertIn('data-math-font-size="24.125"', result)
+        self.assertIn("font-size:24.125px", result)
+        self.assertEqual(graphics.clean_section(result), result)
+        for invalid in ("0", "-1", "10000.1", "1e2", "1; color:red", "0.0000001"):
+            with self.subTest(font_size=invalid), self.assertRaises(ValueError):
+                graphics.clean_section(value.replace("24.125", invalid))
+
     def test_qr_is_scannable_and_rejects_non_http_urls(self) -> None:
         png = graphics.qr_png("https://example.test/subject?q=poster")
         image = cv2.imdecode(numpy.frombuffer(png, dtype=numpy.uint8), cv2.IMREAD_GRAYSCALE)
@@ -222,7 +234,26 @@ class GraphicsCatalogRouteTests(unittest.TestCase):
         self.assertEqual([item["sid"] for item in response.json()["graphics"]], [21])
         self.assertEqual(response.json()["graphics"][0]["math_expressions"], ["x^2"])
         self.store.get.assert_awaited_once_with(7, 11)
-        self.sources.graphic_sources.assert_awaited_once_with(7, 11)
+        self.sources.graphic_sources.assert_awaited_once_with(
+            7, 11, include_stale_assessments=True,
+        )
+
+    def test_catalog_keeps_previously_eligible_images_and_marks_stale_assessments(self) -> None:
+        self.sources.graphic_sources.return_value = [
+            content.GraphicSource(
+                22, "chart.png", assessments={"results": {"rating": "highly"}},
+                stale_assessments=["results"], complexity=0.1,
+            ),
+            content.GraphicSource(
+                23, "weak.png", assessments={"results": {"rating": "weakly"}},
+                stale_assessments=["results"], complexity=0.1,
+            ),
+            content.GraphicSource(24, "unassessed.png"),
+        ]
+        response = self.client.get("/layout/graphics", params={"pid": 11, "section": "results"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["sid"] for item in response.json()["graphics"]], [22])
+        self.assertEqual(response.json()["graphics"][0]["stale_assessments"], ["results"])
 
     def test_catalog_checks_identity_ownership_and_draft(self) -> None:
         params = {"pid": 11, "section": "results"}

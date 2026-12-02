@@ -162,6 +162,27 @@ class SharingStore(PosterStore):
             changed = await cursor.fetchone() is not None or changed
         return changed
 
+    async def revoke(self, owner: int, pid: int, email: str) -> bool:
+        connection = await self._connect()
+        async with connection:
+            cursor = await connection.execute(
+                "SELECT pid FROM poster WHERE uid = %s AND pid = %s FOR UPDATE", (owner, pid),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            cursor = await connection.execute(
+                "DELETE FROM sharing s WHERE s.pid = %s AND lower(s.email) = lower(%s) "
+                "RETURNING s.pid", (pid, email),
+            )
+            changed = await cursor.fetchone() is not None
+            cursor = await connection.execute(
+                "DELETE FROM userposter up USING \"user\" u "
+                "WHERE up.uid = u.uid AND up.pid = %s AND lower(u.email) = lower(%s) "
+                "AND up.uid <> %s RETURNING up.uid", (pid, email, owner),
+            )
+            changed = await cursor.fetchone() is not None or changed
+        return changed
+
 
 _store = SharingStore()
 

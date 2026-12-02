@@ -5,12 +5,11 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import openai
 import psycopg
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from lxml import html
@@ -34,6 +33,7 @@ class PosterRouteTests(unittest.TestCase):
         self.store.list.return_value = [DRAFT, replace(DRAFT, pid=12, purchased=True)]
         self.store.get.return_value = DRAFT
         self.store.unpurchased.return_value = None
+        self.store.thumbnail_state.return_value = None
         self.store.content.return_value = (
             [("title", "<Research>"), ("results", "<script>alert(1)</script>")],
             [("Ada", "Institute")],
@@ -80,7 +80,7 @@ class PosterRouteTests(unittest.TestCase):
             self.assertIn('&lt;Research&gt;', response.text)
             self.assertIn('data-new-poster', response.text)
             self.assertIn('src="/posters/11/thumbnail"', response.text)
-            self.assertIn('src="/posters/12/preview"', response.text)
+            self.assertIn('src="/posters/12/thumbnail"', response.text)
 
     def test_purchased_viewer_renders_read_only_without_selecting_the_poster(self) -> None:
         self.session["poster_id"] = 99
@@ -131,24 +131,53 @@ class PosterRouteTests(unittest.TestCase):
         ), self.assertLogs("routers.posters", "ERROR"):
             self.assertEqual(self.client.get("/posters/view?pid=11").status_code, 503)
 
-    def test_list_refreshes_a_stale_thumbnail_even_in_list_view(self) -> None:
-        self.store.unpurchased.return_value = 11
-        state = SimpleNamespace(stale=True, revision=("poster revision", "source revision"))
-        self.store.thumbnail_state.return_value = state
-        self.store.save_thumbnail.return_value = True
+    def test_list_does_not_render_stale_thumbnails(self) -> None:
+        self.store.list.return_value = [DRAFT]
+        self.store.thumbnail_state.return_value = SimpleNamespace(
+            stale=True, revision=("poster revision", "source revision"),
+        )
         with patch.object(
-            routes, "preview", AsyncMock(return_value=Response("<html></html>")),
-        ) as preview, patch.object(
+            routes.layout, "layout", AsyncMock(return_value="<html></html>"),
+        ) as render_layout, patch.object(
             routes.poster_rendering, "poster_thumbnail", AsyncMock(return_value=b"png"),
-        ) as render:
+        ):
             response = self.client.get("/posters/list")
 
         self.assertEqual(response.status_code, 200)
-        preview.assert_awaited_once()
-        render.assert_awaited_once_with("<html></html>")
-        self.store.save_thumbnail.assert_awaited_once_with(
-            7, 11, b"png", state.revision,
+        self.assertIn('src="/posters/11/thumbnail"', response.text)
+        render_layout.assert_not_awaited()
+        self.store.thumbnail_state.assert_not_awaited()
+        self.store.save_thumbnail.assert_not_awaited()
+
+    def test_thumbnail_refreshes_stale_image_on_demand(self) -> None:
+        state = SimpleNamespace(stale=True, revision=("poster revision", "source revision"))
+        self.store.thumbnail_state.return_value = state
+        self.store.save_thumbnail.return_value = True
+        self.store.get.return_value = replace(DRAFT, logo=b"logo", logotype="png")
+        self.store.poster_thumbnail.return_value = b"png"
+        with patch.object(
+            routes.layout, "layout", AsyncMock(return_value="<html></html>"),
+        ) as render_layout, patch.object(
+            routes.graphics, "embed_sources", AsyncMock(return_value="<html></html>"),
+        ), patch.object(
+            routes.poster_rendering, "poster_thumbnail", AsyncMock(return_value=b"png"),
+        ) as render:
+            response = self.client.get("/posters/11/thumbnail")
+        self.assertEqual(response.status_code, 200)
+        render_layout.assert_awaited_once_with(
+            "arena", 11, uid=7, request=ANY, read_only=True,
         )
+        render.assert_awaited_once_with("<html></html>", logo="data:image/png;base64,bG9nbw==")
+        self.store.save_thumbnail.assert_awaited_once_with(7, 11, b"png", state.revision)
+        self.store.poster_thumbnail.assert_awaited_once_with(7, 11)
+
+    def test_list_does_not_render_a_current_thumbnail(self) -> None:
+        self.store.thumbnail_state.return_value = SimpleNamespace(stale=False)
+        with patch.object(routes.layout, "layout", AsyncMock()) as render_layout:
+            response = self.client.get("/posters/list")
+        self.assertEqual(response.status_code, 200)
+        render_layout.assert_not_awaited()
+        self.store.save_thumbnail.assert_not_awaited()
 
     def test_stored_thumbnail_is_owner_scoped_and_served_as_private_png(self) -> None:
         self.store.poster_thumbnail.return_value = b"\x89PNG\r\n\x1a\nimage"

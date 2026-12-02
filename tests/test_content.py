@@ -1066,6 +1066,14 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
                 "suggested_improvements": ["Add a key"],
             },
         })
+        self.assertEqual(graphic.stale_assessments, [])
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)):
+            previous = (await store.graphic_sources(
+                7, 11, include_stale_assessments=True,
+            ))[0]
+        self.assertEqual(set(previous.assessments), {"materials and methods", "results"})
+        self.assertEqual(previous.assessments["results"]["rating"], "highly")
+        self.assertEqual(previous.stale_assessments, ["results"])
 
     async def test_graphic_sources_use_evaluated_or_extracted_latex(self) -> None:
         store = content.SourceStore()
@@ -2248,6 +2256,16 @@ class ContentDatabaseTests(unittest.TestCase):
             self.assertEqual(asyncio.run(self.store.poster_thumbnail(7, pid)), first.getvalue())
 
             self.connection.execute(
+                "UPDATE source SET filename = 'thumbnail.png' WHERE sid = %s", (sid,),
+            )
+            legacy = asyncio.run(self.store.thumbnail_state(7, pid))
+            self.assertTrue(legacy.stale)
+            self.assertTrue(asyncio.run(self.store.save_thumbnail(
+                7, pid, first.getvalue(), legacy.revision,
+            )))
+            self.assertFalse(asyncio.run(self.store.thumbnail_state(7, pid)).stale)
+
+            self.connection.execute(
                 "INSERT INTO source (pid, kind, size, mimetype, updated) "
                 "VALUES (%s, 'text', 1, 'text/plain', now() + interval '1 second')", (pid,),
             )
@@ -2265,8 +2283,16 @@ class ContentDatabaseTests(unittest.TestCase):
             self.assertEqual(asyncio.run(self.store.poster_thumbnail(7, pid)), second.getvalue())
             self.assertIsNone(asyncio.run(self.store.thumbnail_state(8, pid)))
 
-        self.purchase(pid)
-        self.assertIsNone(asyncio.run(self.store.thumbnail_state(7, pid)))
+            test_posters.PosterDatabaseTests.purchase(self, pid)
+            self.connection.execute(
+                "UPDATE source SET filename = 'thumbnail.png' WHERE sid = %s", (sid,),
+            )
+            purchased = asyncio.run(self.store.thumbnail_state(7, pid))
+            self.assertTrue(purchased.stale)
+            self.assertTrue(asyncio.run(self.store.save_thumbnail(
+                7, pid, first.getvalue(), purchased.revision,
+            )))
+            self.assertEqual(asyncio.run(self.store.poster_thumbnail(7, pid)), first.getvalue())
 
     def test_chart_evaluation_normalizes_jpeg_to_png(self) -> None:
         from PIL import Image

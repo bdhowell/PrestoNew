@@ -97,6 +97,14 @@
             copy.style.height = `${height}px`;
         }
         if (copy.dataset.type === "math") {
+            if (graphic.hasAttribute("data-math-font-size")) {
+                const fontSize = graphic.dataset.mathFontSize;
+                if (!/^(?:0|[1-9]\d{0,4})(?:\.\d{1,6})?$/.test(fontSize)
+                    || Number(fontSize) <= 0 || Number(fontSize) > 10000) {
+                    throw new Error("That math graphic has an invalid size.");
+                }
+                window.setPosterMathGraphicFontSize(copy, Number(fontSize));
+            }
             for (const expression of graphic.querySelectorAll(".graphic-math")) {
                 const math = document.createElement("span");
                 math.className = "graphic-math";
@@ -167,6 +175,7 @@
     });
 
     function select(graphic) {
+        window.cancelPosterGraphicGrowth?.(graphic);
         if (selected === graphic) {
             deselect();
             return;
@@ -260,6 +269,14 @@
         const width = graphic.offsetWidth;
         const height = graphic.offsetHeight;
         if (!width || !height || !rect.width || !rect.height) return;
+        const math = graphic.dataset.type === "math" ? graphic.querySelector(".graphic-math") : null;
+        const mathFontSize = math ? parseFloat(getComputedStyle(math).fontSize) : null;
+        if (math && (!Number.isFinite(mathFontSize) || mathFontSize <= 0 || mathFontSize > 10000)) {
+            say("The math graphic could not be resized.");
+            return;
+        }
+        const originalMathFontSize = graphic.dataset.mathFontSize;
+        const originalFontStyle = graphic.style.fontSize;
         const container = graphic.closest(".section") || editorFor(graphic);
         if (!container?.offsetWidth || !container.offsetHeight) return;
         const containerRect = container.getBoundingClientRect();
@@ -281,8 +298,9 @@
         const maxHeight = Math.max(0, (contentBottom - rect.top) / containerScaleY
             - parseFloat(graphicStyle.marginBottom));
         const maxScale = Math.max(0, Math.min(10000 / width, 10000 / height,
-            maxWidth / width, maxHeight / height));
-        const minScale = Math.min(Math.max(16 / width, 16 / height), maxScale);
+            maxWidth / width, maxHeight / height, math ? 10000 / mathFontSize : Infinity));
+        const minScale = Math.min(Math.max(16 / width, 16 / height,
+            math ? 0.000001 / mathFontSize : 0), maxScale);
         operation = {pointer: event.pointerId, direction, x: event.clientX, y: event.clientY,
             width, height, scaleX: rect.width / width, scaleY: rect.height / height,
             minScale, maxScale};
@@ -301,6 +319,9 @@
             graphic.dataset.height = String(Math.round(height * factor));
             graphic.style.width = `${graphic.dataset.width}px`;
             graphic.style.height = `${graphic.dataset.height}px`;
+            if (math) window.setPosterMathGraphicFontSize(graphic,
+                Math.max(0.000001, Math.min(10000,
+                    mathFontSize * Number(graphic.dataset.width) / width)));
             updateOverlay();
         };
         const end = endEvent => {
@@ -314,6 +335,11 @@
                 graphic.dataset.height = String(height);
                 graphic.style.width = `${width}px`;
                 graphic.style.height = `${height}px`;
+                if (math) {
+                    if (originalMathFontSize === undefined) delete graphic.dataset.mathFontSize;
+                    else graphic.dataset.mathFontSize = originalMathFontSize;
+                    graphic.style.fontSize = originalFontStyle;
+                }
                 updateOverlay();
                 return;
             }
@@ -332,6 +358,7 @@
     layout.addEventListener("dragstart", event => {
         const graphic = event.target instanceof Element ? event.target.closest(".graphic[data-sid]") : null;
         if (!graphic || !editorFor(graphic)) return;
+        window.cancelPosterGraphicGrowth?.(graphic);
         draggedGraphic = graphic;
         deselect();
         dragPreview?.remove();

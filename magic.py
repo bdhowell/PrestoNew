@@ -432,7 +432,7 @@ async def _render_section(page: Page, name: str, text: str) -> None:
             const live = window.autofitGraphics?.[data.name];
             const marker = live && element.querySelector(".graphic");
             if (marker) {
-                for (const name of ["data-width", "data-height", "data-placement", "style"]) {
+                for (const name of ["data-width", "data-height", "data-math-font-size", "data-placement", "style"]) {
                     if (marker.hasAttribute(name)) live.setAttribute(name, marker.getAttribute(name));
                     else live.removeAttribute(name);
                 }
@@ -571,7 +571,7 @@ _MEASURE_CONTAINER = r"""(elements, data) => {
     if (!content) throw new Error("Poster section not found");
     const section = content.closest(".section") || content;
     const graphic = content.querySelector(".graphic");
-    if (graphic && data.width !== null) {
+    if (graphic && graphic.dataset.type !== "math" && data.width !== null) {
         graphic.dataset.width = String(data.width);
         delete graphic.dataset.height;
         graphic.style.width = data.width + "px";
@@ -699,7 +699,7 @@ def _compose(text: str, graphic: etree._Element, anchor: float, width: int | Non
     """Insert the graphic between the rewritten text's blocks at its proportional position."""
     root = dom.fragment_fromstring(text, create_parent=True)
     node = copy.deepcopy(graphic)
-    if width is not None:
+    if width is not None and node.get("data-type") != "math":
         node.set("data-width", str(width))
         node.attrib.pop("data-height", None)
         node.set("style", f"width:{width}px")

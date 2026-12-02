@@ -1,7 +1,10 @@
+import asyncio
 import unittest
 from pathlib import Path
 
 from playwright.async_api import async_playwright
+
+import graphics
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,6 +17,13 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         self.browser = await self.playwright.chromium.launch()
         self.addAsyncCleanup(self.browser.close)
         self.page = await self.browser.new_page()
+        await self.page.route(
+            "**/layout/source?*",
+            lambda route: route.fulfill(
+                content_type="image/svg+xml",
+                body='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"></svg>',
+            ),
+        )
         await self.page.goto("about:blank")
         buttons = "".join(
             f'<button id="{name}">{name}</button>'
@@ -24,7 +34,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         await self.page.set_content(f"""
-            <body data-user-name="Ada">
+            <base href="http://example.test/"><body data-user-name="Ada">
             <div id="poster-canvas"><div id="layout" data-pid="11" data-graphics-safe-dpi="150">
                 <div class="content" contenteditable="true" data-section="results">Hello</div>
                 <div class="content" contenteditable="true" data-section="materials and methods">Methods</div>
@@ -104,6 +114,456 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await graphic.locator("img").get_attribute("src"), "/layout/source?sid=22")
         self.assertTrue((await self.page.locator('[data-section="results"]').inner_html()).startswith("Hello"))
 
+    async def test_inserted_graphic_grows_to_first_section_limit(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            #poster-canvas { transform: scale(0.5); transform-origin: top left; }
+            .section { width: 400px; height: 400px; overflow: auto; }
+            .section .graphic { margin: 0; max-width: 100%; }
+            .section.height .graphic { max-height: 70px; }
+        """)
+        for case in ("area", "width", "height", "overflow"):
+            with self.subTest(case=case):
+                await self.page.locator('[data-section="results"]').evaluate("""(editor, kind) => {
+                    editor.innerHTML = kind === "overflow"
+                        ? '<div style="height: 300px">Text</div>' : '';
+                    const section = document.createElement('div');
+                    section.className = 'section';
+                    if (kind === 'width') section.style.width = '200px';
+                    if (kind === 'height') section.classList.add('height');
+                    editor.replaceWith(section);
+                    section.append(editor);
+                }""", case)
+                await self.select_section("results")
+                await self.page.locator("#image").click()
+                await self.page.locator(".graphics-choice").first.click()
+                await self.page.locator("#graphics-insert").click()
+                expected = 357 if case == "area" else 140 if case == "height" else 200
+                await self.page.wait_for_function(
+                    "expected => Number(document.querySelector('[data-section=\"results\"] .graphic').dataset.width) === expected",
+                    arg=expected,
+                )
+                measurements = await self.page.locator('[data-section="results"] .graphic').evaluate("""graphic => {
+                    const section = graphic.closest('.section');
+                    const image = graphic.getBoundingClientRect();
+                    const box = section.getBoundingClientRect();
+                    return {
+                        width: Number(graphic.dataset.width),
+                        ratio: image.width * image.height / (box.width * box.height),
+                        overflow: section.scrollHeight > section.clientHeight
+                            || section.scrollWidth > section.clientWidth,
+                    };
+                }""")
+                self.assertFalse(measurements["overflow"])
+                self.assertLessEqual(measurements["ratio"], 0.4)
+                if case == "area":
+                    self.assertEqual(measurements["width"], 357)
+                    graphic = self.page.locator('[data-section="results"] .graphic')
+                    await graphic.click()
+                    handle = await self.page.locator(".graphic-handle-e").bounding_box()
+                    x = handle["x"] + handle["width"] / 2
+                    y = handle["y"] + handle["height"] / 2
+                    await self.page.mouse.move(x, y)
+                    await self.page.mouse.down()
+                    await self.page.mouse.move(x + 25, y)
+                    await self.page.mouse.up()
+                    self.assertGreater(int(await graphic.get_attribute("data-width")), 357)
+                elif case == "height":
+                    self.assertEqual(measurements["width"], 140)
+                else:
+                    self.assertEqual(measurements["width"], 200)
+                await self.page.locator('[data-section="results"]').evaluate("""editor => {
+                    const section = editor.parentElement;
+                    editor.replaceChildren();
+                    section.replaceWith(editor);
+                }""")
+
+    async def test_insertion_reports_when_even_the_smallest_graphic_cannot_fit(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .section { width: 400px; height: 100px; overflow: auto; }
+            .section .graphic { margin: 0; max-width: 100%; }
+        """)
+        await self.page.locator('[data-section="results"]').evaluate("""editor => {
+            editor.innerHTML = '<div style="height: 150px">Text</div>';
+            const section = document.createElement('div');
+            section.className = 'section';
+            editor.replaceWith(section);
+            section.append(editor);
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("messages.some(message => message.includes('could not fit'))")
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        self.assertEqual(await graphic.get_attribute("data-width"), "1")
+
+    async def test_growth_starts_automatically_at_a_constant_rate_and_stops_at_limit(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .section { width: 400px; height: 400px; overflow: auto; }
+            .section .graphic { margin: 0; max-width: 100%; }
+        """)
+        await self.page.evaluate("""() => {
+            window.requestAnimationFrame = callback => { window.growthFrame = callback; return 1; };
+            window.cancelAnimationFrame = () => { window.growthFrame = null; };
+            window.advanceGrowth = timestamp => {
+                const callback = window.growthFrame;
+                window.growthFrame = null;
+                callback(timestamp);
+            };
+            const editor = document.querySelector('[data-section="results"]');
+            editor.innerHTML = '';
+            const section = document.createElement('div');
+            section.className = 'section';
+            editor.replaceWith(section);
+            section.append(editor);
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        for timestamp, width in ((0, 1), (250, 76), (500, 151), (1000, 301), (1250, 357)):
+            await self.page.evaluate("time => window.advanceGrowth(time)", timestamp)
+            self.assertEqual(int(await graphic.get_attribute("data-width")), width)
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+        self.assertEqual(int(await graphic.get_attribute("data-height")), 179)
+
+        await graphic.evaluate("element => element.remove()")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        await self.page.evaluate("window.advanceGrowth(0); window.advanceGrowth(500)")
+        await self.page.locator(".section").evaluate("section => section.style.height = '150px'")
+        await self.page.evaluate("window.advanceGrowth(750)")
+        self.assertEqual(int(await graphic.get_attribute("data-width")), 218)
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+
+    async def test_growth_uses_screen_pixels_at_fractional_zoomed_section_sizes(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            #poster-canvas { transform: scale(0.25); transform-origin: top left; }
+            .section { box-sizing: border-box; width: 799.4px; height: 1200px;
+                padding: 3rem; overflow: auto; }
+        """)
+        await self.page.evaluate("""() => {
+            window.requestAnimationFrame = callback => { window.growthFrame = callback; return 1; };
+            window.cancelAnimationFrame = () => { window.growthFrame = null; };
+            const editor = document.querySelector('[data-section="results"]');
+            const section = document.createElement('div');
+            section.className = 'section';
+            editor.replaceWith(section);
+            section.append(editor);
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        initial = await graphic.evaluate("element => element.getBoundingClientRect().width")
+        await self.page.evaluate("window.growthFrame(0); window.growthFrame(250)")
+        current = await graphic.evaluate("element => element.getBoundingClientRect().width")
+        self.assertAlmostEqual(current - initial, 75, delta=0.5)
+        self.assertTrue(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+        await self.page.locator("#poster-canvas").evaluate(
+            "canvas => canvas.style.transform = 'scale(0.5)'"
+        )
+        zoomed = await graphic.evaluate("element => element.getBoundingClientRect().width")
+        await self.page.evaluate("window.growthFrame(350)")
+        current = await graphic.evaluate("element => element.getBoundingClientRect().width")
+        self.assertAlmostEqual(current - zoomed, 30, delta=0.5)
+
+    async def test_growth_searches_below_previous_width_after_section_shrinks(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .section { width: 400px; height: 400px; overflow: auto; }
+            .section .graphic { margin: 0; max-width: 100%; }
+        """)
+        await self.page.evaluate("""() => {
+            window.requestAnimationFrame = callback => { window.growthFrame = callback; return 1; };
+            window.cancelAnimationFrame = () => { window.growthFrame = null; };
+            window.advanceGrowth = timestamp => {
+                const callback = window.growthFrame;
+                window.growthFrame = null;
+                callback(timestamp);
+            };
+            const editor = document.querySelector('[data-section="results"]');
+            editor.innerHTML = '';
+            const section = document.createElement('div');
+            section.className = 'section';
+            editor.replaceWith(section);
+            section.append(editor);
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        await self.page.evaluate("window.advanceGrowth(0); window.advanceGrowth(500)")
+        previous_width = int(await graphic.get_attribute("data-width"))
+        await self.page.locator(".section").evaluate("section => section.style.height = '40px'")
+        await self.page.evaluate("window.advanceGrowth(750)")
+        fitted_width = int(await graphic.get_attribute("data-width"))
+        self.assertLess(fitted_width, previous_width)
+        self.assertLessEqual(fitted_width * int(await graphic.get_attribute("data-height")), 6400)
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+
+        await graphic.evaluate("element => element.remove()")
+        await self.page.locator(".section").evaluate("section => section.style.height = '400px'")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        await self.page.evaluate("window.advanceGrowth(0); window.advanceGrowth(500)")
+        await self.page.locator(".section").evaluate(
+            "section => { section.style.width = '1px'; section.style.height = '1px'; }",
+        )
+        await self.page.evaluate("window.advanceGrowth(750)")
+        self.assertEqual(await graphic.get_attribute("data-width"), "1")
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+        self.assertTrue(await self.page.evaluate("messages.some(message => message.includes('could not fit'))"))
+
+    async def test_selecting_a_growing_graphic_stops_automatic_growth(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .section { width: 400px; height: 400px; overflow: auto; }
+            .section .graphic { margin: 0; max-width: 100%; }
+        """)
+        await self.page.evaluate("""() => {
+            window.requestAnimationFrame = callback => { window.growthFrame = callback; return 1; };
+            window.cancelAnimationFrame = () => { window.growthFrame = null; };
+            const editor = document.querySelector('[data-section="results"]');
+            editor.innerHTML = '';
+            const section = document.createElement('div');
+            section.className = 'section';
+            editor.replaceWith(section);
+            section.append(editor);
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        await self.page.evaluate("window.growthFrame(0); window.growthFrame(250)")
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        await graphic.click()
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+        self.assertEqual(await graphic.get_attribute("data-width"), "76")
+
+    async def test_math_grows_resizes_and_survives_save_and_clipboard(self) -> None:
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.page.add_style_tag(content="""
+            .graphic-math { font-size: 2rem; }
+            .section { width: 900px; height: 1000px; overflow: auto; }
+            .section .graphic { margin: 0; max-width: 100%; }
+            mjx-container { display: block; text-align: center; }
+        """)
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/mathjax.js"))
+        await self.page.evaluate("""() => {
+            MathJax.startup.defaultReady = () => {
+                MathJax.startup.promise = Promise.resolve();
+                MathJax.typesetClear = () => {};
+                MathJax.typesetPromise = async roots => {
+                    for (const root of roots) {
+                        for (const wrapper of root.querySelectorAll('[data-mathjax-tex]')) {
+                            const rendered = document.createElement('mjx-container');
+                            const math = document.createElement('mjx-math');
+                            math.textContent = wrapper.dataset.mathjaxTex;
+                            rendered.append(math);
+                            wrapper.replaceChildren(rendered);
+                        }
+                    }
+                };
+            };
+            MathJax.startup.ready();
+            window.fetch = async () => ({ok: true, json: async () => ({ok: true, graphics: [
+                {sid: 23, type: 'math', filename: 'formula', math_expressions: ['x^2', 'y^2']},
+            ]})});
+            window.requestAnimationFrame = callback => { window.growthFrame = callback; return 1; };
+            window.cancelAnimationFrame = () => { window.growthFrame = null; };
+            const editor = document.querySelector('[data-section="results"]');
+            editor.innerHTML = '';
+            const section = document.createElement('div');
+            section.className = 'section';
+            editor.replaceWith(section);
+            section.append(editor);
+        }""")
+        await self.page.wait_for_function("typeof MathJax.typesetPromise === 'function'")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").last.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        await self.page.evaluate("window.growthFrame(0); window.growthFrame(250)")
+        self.assertEqual(await graphic.locator("mjx-math").count(), 2)
+        before = await graphic.locator("mjx-math").first.evaluate("math => math.getBoundingClientRect().width")
+        first_font = float(await graphic.get_attribute("data-math-font-size"))
+        await self.page.evaluate("window.growthFrame(500)")
+        after = await graphic.locator("mjx-math").first.evaluate("math => math.getBoundingClientRect().width")
+        second_font = float(await graphic.get_attribute("data-math-font-size"))
+        self.assertEqual(int(await graphic.get_attribute("data-width")), 151)
+        self.assertAlmostEqual(second_font / first_font, 151 / 76, delta=0.01)
+        self.assertGreater(after, before * 1.9)
+        await graphic.evaluate("element => window.cancelPosterGraphicGrowth(element)")
+
+        editor = self.page.locator('[data-section="results"]')
+        saved = graphics.clean_section(await editor.evaluate("element => mathJaxSource.serialize(element)"))
+        await editor.evaluate("(element, value) => { element.innerHTML = value; }", saved)
+        self.assertTrue(await self.page.evaluate(
+            "mathJaxSource.typeset(document.querySelector('[data-section=\"results\"]'))"
+        ))
+        self.assertAlmostEqual(
+            await graphic.locator("mjx-math").first.evaluate("math => math.getBoundingClientRect().width"),
+            after, delta=1,
+        )
+        self.assertAlmostEqual(float(await graphic.get_attribute("data-math-font-size")), second_font)
+
+        await graphic.click()
+        handle = await self.page.locator(".graphic-handle-e").bounding_box()
+        x = handle["x"] + handle["width"] / 2
+        y = handle["y"] + handle["height"] / 2
+        await self.page.mouse.move(x, y)
+        await self.page.mouse.down()
+        await self.page.mouse.move(x - 30, y)
+        await self.page.mouse.up()
+        resized_width = int(await graphic.get_attribute("data-width"))
+        resized_font = float(await graphic.get_attribute("data-math-font-size"))
+        self.assertLess(resized_width, 151)
+        self.assertAlmostEqual(resized_font / second_font, resized_width / 151, delta=0.01)
+        self.assertLess(
+            await graphic.locator("mjx-math").first.evaluate("math => math.getBoundingClientRect().width"),
+            after,
+        )
+
+        copied = await self.page.evaluate("""() => {
+            const graphic = document.querySelector('[data-section="results"] .graphic');
+            const range = document.createRange();
+            range.selectNode(graphic);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            const data = new DataTransfer();
+            document.querySelector('[data-section="results"]').dispatchEvent(
+                new ClipboardEvent('copy', {bubbles: true, cancelable: true, clipboardData: data})
+            );
+            return data.getData('text/html');
+        }""")
+        await self.select_section("introduction")
+        await self.page.evaluate("""html => {
+            const editor = document.querySelector('[data-section="introduction"]');
+            const range = document.createRange();
+            range.selectNodeContents(editor);
+            range.collapse(false);
+            window.pastePosterGraphic(editor, range, html);
+        }""", copied)
+        pasted = self.page.locator('[data-section="introduction"] .graphic')
+        self.assertEqual(await pasted.get_attribute("data-math-font-size"), str(resized_font))
+        self.assertEqual(int(await pasted.get_attribute("data-width")), resized_width)
+
+        await editor.evaluate("""element => {
+            element.replaceChildren();
+            element.parentElement.style.width = '300px';
+            element.parentElement.style.height = '300px';
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").last.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function("typeof window.growthFrame === 'function'")
+        await self.page.evaluate("window.growthFrame(0); window.growthFrame(2000)")
+        limits = await graphic.evaluate("""element => {
+            const section = element.closest('.section');
+            const box = element.getBoundingClientRect();
+            const area = section.getBoundingClientRect();
+            return {
+                ratio: box.width * box.height / (area.width * area.height),
+                overflow: section.scrollWidth > section.clientWidth
+                    || section.scrollHeight > section.clientHeight,
+            };
+        }""")
+        self.assertFalse(await self.page.evaluate("typeof window.growthFrame === 'function'"))
+        self.assertFalse(limits["overflow"])
+        self.assertLessEqual(limits["ratio"], 0.4)
+        self.assertGreater(limits["ratio"], 0.39)
+
+    async def test_math_insertion_reports_unavailable_mathjax(self) -> None:
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").last.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function(
+            "messages.some(message => message.includes('MathJax is unavailable'))"
+        )
+
+    async def test_delayed_image_load_does_not_override_a_user_resize(self) -> None:
+        release = asyncio.Event()
+
+        async def delayed_image(route) -> None:
+            await release.wait()
+            await route.fulfill(
+                content_type="image/svg+xml",
+                body='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"></svg>',
+            )
+
+        await self.page.route("**/layout/source?*", delayed_image)
+        await self.page.add_style_tag(path=str(ROOT / "static/css/graphics.css"))
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        await graphic.evaluate("""element => {
+            element.dataset.width = '90';
+            element.dataset.height = '45';
+            element.style.width = '90px';
+            element.style.height = '45px';
+        }""")
+        release.set()
+        await graphic.locator("img").evaluate("image => image.decode()")
+        await self.page.wait_for_timeout(50)
+        self.assertEqual(await graphic.get_attribute("data-width"), "90")
+        self.assertEqual(await graphic.get_attribute("data-height"), "45")
+
+    async def test_selecting_before_image_load_cancels_pending_growth(self) -> None:
+        release = asyncio.Event()
+
+        async def delayed_image(route) -> None:
+            await release.wait()
+            await route.fulfill(
+                content_type="image/svg+xml",
+                body='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"></svg>',
+            )
+
+        await self.page.route("**/layout/source?*", delayed_image)
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        graphic = self.page.locator('[data-section="results"] .graphic')
+        await graphic.evaluate("element => element.click()")
+        release.set()
+        await graphic.locator("img").evaluate("image => image.decode()")
+        await self.page.wait_for_timeout(100)
+        self.assertEqual(await graphic.get_attribute("data-width"), "1")
+
+    async def test_failed_image_load_is_reported(self) -> None:
+        await self.page.route("**/layout/source?*", lambda route: route.abort())
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        await self.page.locator(".graphics-choice").first.click()
+        await self.page.locator("#graphics-insert").click()
+        await self.page.wait_for_function(
+            "messages.some(message => message.includes('graphic could not be loaded'))"
+        )
+
     async def test_dragging_graphic_uses_small_preview(self) -> None:
         await self.page.evaluate("""() => {
             window.dragImages = [];
@@ -126,6 +586,32 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
         }"""), ["120px", "90px", 0, 0, True])
         await self.page.evaluate("document.dispatchEvent(new DragEvent('dragend'))")
         self.assertFalse(await self.page.evaluate("dragImages[0].element.isConnected"))
+
+    async def test_replacing_deleted_graphic_shows_previous_assessments_with_a_notice(self) -> None:
+        await self.page.evaluate("""() => {
+            const editor = document.querySelector('[data-section="results"]');
+            editor.insertAdjacentHTML("beforeend", '<span class="graphic" data-sid="22"></span>');
+            editor.querySelector(".graphic").remove();
+            editor.dispatchEvent(new Event("input", {bubbles: true}));
+            window.fetch = async () => ({ok: true, json: async () => ({
+                ok: true, graphics: [{
+                    sid: 23, type: "png", filename: "replacement.png",
+                    math_expressions: [], stale_assessments: ["results"],
+                }],
+            })});
+        }""")
+        await self.select_section("results")
+        await self.page.locator("#image").click()
+        choice = self.page.locator(".graphics-choice")
+        self.assertEqual(await choice.count(), 1)
+        self.assertIn("previous assessments", await self.page.locator("#graphics-status").text_content())
+        self.assertIn("Assessment out of date", await choice.text_content())
+        await choice.click()
+        await self.page.locator("#graphics-insert").click()
+        self.assertEqual(
+            await self.page.locator('[data-section="results"] .graphic').get_attribute("data-sid"),
+            "23",
+        )
 
     async def test_dragging_math_graphic_scales_to_fit_preview(self) -> None:
         await self.page.add_style_tag(content=".graphic-math { font-size: 80px; }")
@@ -212,6 +698,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
             img.src = canvas.toDataURL();
         }""")
         await graphic.locator("img").evaluate("img => img.decode()")
+        await graphic.evaluate("graphic => window.cancelPosterGraphicGrowth(graphic)")
         await self.page.evaluate("""() => {
             window.editedSections = [];
             document.querySelectorAll('.content').forEach(editor =>

@@ -17,6 +17,15 @@
     margin: 0;
 }
 
+.graphic[data-type="math"][data-math-font-size] {
+    display: flow-root;
+}
+
+.graphic[data-type="math"][data-math-font-size] > .graphic-math {
+    display: block;
+    font-size: inherit;
+}
+
 .additional-information-qr img {
     display: block;
     width: 100%;

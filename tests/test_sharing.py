@@ -93,6 +93,7 @@ class SharingRouteTests(unittest.TestCase):
         document = html.fromstring(page.text)
         self.assertEqual(document.xpath('//ul[@data-editor="false"]/li/@data-email'), ["alice@example.com"])
         self.assertEqual(document.xpath('//ul[@data-editor="true"]/li/@data-email'), ["bob@example.com"])
+        self.assertNotIn("Include recipients’ names", page.text)
         self.assertEqual(self.client.post("/posters/sharing", data={}).status_code, 415)
         self.assertEqual(self.client.post(
             "/posters/sharing", json={"pid": 11, "email": "bob@example.com", "editor": True},
@@ -108,6 +109,20 @@ class SharingRouteTests(unittest.TestCase):
         self.assertEqual(self.client.post(
             "/posters/sharing", json={"pid": 11, "email": "bob@example.com", "editor": True},
         ).status_code, 403)
+
+    def test_revoke_succeeds_when_edit_lease_cleanup_fails(self) -> None:
+        self.shares.revoke.return_value = True
+        with patch.object(
+            editing, "release", AsyncMock(side_effect=HTTPException(503, "Lease unavailable")),
+        ) as release:
+            response = self.client.post(
+                "/posters/sharing/revoke",
+                json={"pid": 11, "email": "grace@example.com"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"ok": True})
+        self.shares.revoke.assert_awaited_once_with(7, 11, "grace@example.com")
+        release.assert_awaited_once_with(11, 8)
 
     def test_invites_are_deduplicated_encrypted_and_mail_failure_is_reported(self) -> None:
         payload = {
@@ -467,9 +482,11 @@ class SharingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await page.set_content("""
                     <form id="sharing-form" data-pid="11">
                       <button type="button" id="sharing-cancel">Cancel</button>
+                      <input type="datetime-local" name="expires">
                       <button type="submit">Send</button>
                     </form>
                     <p id="sharing-status"></p>
+                    <button type="button" id="sharing-delete" disabled>Delete</button>
                     <ul class="sharing-list" data-editor="false">
                       <li draggable="true" data-email="bob@example.com" data-name="Bob">
                         Bob<button class="sharing-move">Move</button></li>
@@ -502,6 +519,9 @@ class SharingBrowserTests(unittest.IsolatedAsyncioTestCase):
                     ), ["alice", "Bob", "zoe"],
                 )
                 self.assertEqual(await page.locator('[data-email="bob@example.com"]').count(), 1)
+                self.assertEqual(
+                    await item.locator("button").text_content(), "Move to Can view only",
+                )
                 await item.locator("button").focus()
                 await page.keyboard.press("Enter")
                 await page.wait_for_function("window.saved.length === 2")
@@ -509,6 +529,9 @@ class SharingBrowserTests(unittest.IsolatedAsyncioTestCase):
                     {"url": "/posters/sharing", "data": {"pid": 11, "email": "bob@example.com", "editor": True}},
                     {"url": "/posters/sharing", "data": {"pid": 11, "email": "bob@example.com", "editor": False}},
                 ])
+                self.assertEqual(
+                    await item.locator("button").text_content(), "Move to Can view or edit",
+                )
                 await page.evaluate("""() => {
                     window.fetch = async () => ({ok: false, json: async () => ({detail: "Save failed"})});
                 }""")
@@ -517,5 +540,62 @@ class SharingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await page.locator('.sharing-list[data-editor="false"] > li').count(), 1)
                 await page.locator("#sharing-cancel").click()
                 self.assertEqual(await page.evaluate("backCalls"), 1)
+            finally:
+                await browser.close()
+
+    async def test_delete_retries_and_removes_the_captured_recipient(self) -> None:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.set_content("""
+                    <form id="sharing-form" data-pid="11">
+                      <input type="datetime-local" name="expires">
+                      <button type="submit">Send</button>
+                    </form>
+                    <p id="sharing-status"></p>
+                    <button type="button" id="sharing-delete" disabled>Delete</button>
+                    <ul class="sharing-list" data-editor="false">
+                      <li data-email="alice@example.com" data-name="Alice">Alice</li>
+                    </ul>
+                    <ul class="sharing-list" data-editor="true">
+                      <li data-email="bob@example.com" data-name="Bob">Bob</li>
+                    </ul>
+                """)
+                await page.evaluate("""() => {
+                    window.fetch = async () => ({
+                        ok: false, json: async () => ({detail: "Revoke failed"}),
+                    });
+                }""")
+                await page.add_script_tag(path=str(ROOT / "static/javascript/pages/posters-sharing.js"))
+                alice = page.locator('[data-email="alice@example.com"]')
+                bob = page.locator('[data-email="bob@example.com"]')
+                delete = page.locator("#sharing-delete")
+                await alice.click()
+                self.assertTrue(await delete.is_enabled())
+                await delete.click()
+                await page.wait_for_function(
+                    "document.getElementById('sharing-status').textContent === 'Revoke failed'",
+                )
+                self.assertTrue(await delete.is_enabled())
+                self.assertEqual(await alice.count(), 1)
+
+                await page.evaluate("""() => {
+                    window.fetch = async () => new Promise(resolve => {
+                        window.finishRevoke = () => resolve({
+                            ok: true, json: async () => ({ok: true}),
+                        });
+                    });
+                }""")
+                await delete.click()
+                await page.wait_for_function("typeof window.finishRevoke === 'function'")
+                await bob.click()
+                await page.evaluate("window.finishRevoke()")
+                await page.wait_for_function(
+                    "document.getElementById('sharing-status').textContent === 'Sharing access deleted.'",
+                )
+                self.assertEqual(await alice.count(), 0)
+                self.assertEqual(await bob.count(), 1)
+                self.assertTrue(await delete.is_enabled())
             finally:
                 await browser.close()
