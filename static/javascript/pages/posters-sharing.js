@@ -4,9 +4,17 @@
     const form = document.getElementById("sharing-form");
     const status = document.getElementById("sharing-status");
     const lists = Array.from(document.querySelectorAll(".sharing-list"));
+    const deleteButton = document.getElementById("sharing-delete");
+    const expires = form.elements.expires;
+    if (!expires.value) {
+        const oneWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+        expires.value = new Date(oneWeek.getTime() - oneWeek.getTimezoneOffset() * 60000)
+            .toISOString().slice(0, 16);
+    }
     document.getElementById("sharing-cancel")?.addEventListener("click", () => window.history.back());
     let dragged = null;
     let saving = false;
+    let selected = null;
 
     async function post(url, data) {
         const response = await fetch(url, {
@@ -36,7 +44,7 @@
                 || a.dataset.email.toLocaleLowerCase().localeCompare(b.dataset.email.toLocaleLowerCase()));
             target.append(...sorted);
             item.querySelector("button").textContent =
-                `Move to ${target.dataset.editor === "true" ? "Can view" : "Can also edit"}`;
+                `Move to ${target.dataset.editor === "true" ? "Can view or edit" : "Can view only"}`;
             status.textContent = "Sharing privilege saved.";
         } catch (error) {
             console.error("Could not change sharing privilege", error);
@@ -47,6 +55,24 @@
     }
 
     for (const list of lists) {
+        list.addEventListener("click", event => {
+            const item = event.target.closest("li");
+            if (!item) return;
+            if (event.target.closest(".sharing-move")) return;
+            for (const other of document.querySelectorAll(".sharing-list li.selected")) {
+                other.classList.remove("selected");
+            }
+            item.classList.add("selected");
+            selected = item;
+            deleteButton.disabled = saving;
+        });
+        list.addEventListener("keydown", event => {
+            if (!["Enter", " "].includes(event.key)) return;
+            const item = event.target.closest("li");
+            if (!item) return;
+            event.preventDefault();
+            item.click();
+        });
         list.addEventListener("dragstart", event => {
             const item = event.target.closest("li");
             if (!item || saving) {
@@ -71,6 +97,24 @@
             void move(item, lists.find(target => target !== list));
         });
     }
+
+    deleteButton?.addEventListener("click", async () => {
+        if (!selected || saving) return;
+        saving = true;
+        deleteButton.disabled = true;
+        status.textContent = "Deleting sharing access...";
+        try {
+            await post("/posters/sharing/revoke", {email: selected.dataset.email});
+            selected.remove();
+            selected = null;
+            status.textContent = "Sharing access deleted.";
+        } catch (error) {
+            console.error("Could not delete sharing access", error);
+            status.textContent = error.message;
+        } finally {
+            saving = false;
+        }
+    });
 
     form.addEventListener("submit", async event => {
         event.preventDefault();

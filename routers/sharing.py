@@ -128,6 +128,26 @@ async def invite(request: Request) -> JSONResponse:
     }, status_code=503 if failed else 200)
 
 
+@router.post("/posters/sharing/revoke")
+async def revoke(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    pid = data.get("pid")
+    email = email_address(data.get("email"))
+    if type(pid) is not int or pid <= 0:
+        raise HTTPException(422, "Choose a valid poster.")
+    try:
+        await owner(request, pid)
+        if not await sharing.store().revoke(request.state.user_id, pid, email):
+            raise HTTPException(404, "Shared recipient not found.")
+        recipient = await users.store().get_by_email(email)
+        if recipient is not None:
+            await editing.release(pid, recipient.uid)
+    except psycopg.Error:
+        logger.exception("Could not revoke sharing for poster %s", pid)
+        raise HTTPException(503, "Sharing access could not be deleted. Please try again.") from None
+    return JSONResponse({"ok": True})
+
+
 @router.post("/posters/sharing")
 async def permission(request: Request) -> JSONResponse:
     data = await read_json(request)
