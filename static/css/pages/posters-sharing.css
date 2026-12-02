@@ -25,6 +25,11 @@
     gap: 1.75rem;
 }
 
+.sharing-fields {
+    display: grid;
+    gap: 1.75rem;
+}
+
 #sharing-form label,
 .sharing-options label {
     display: grid;
@@ -164,9 +169,49 @@
 }
 
 @media (min-width: 50.001rem) and (max-width: 70rem) {
-    #sharing-form > label:first-child,
+    #sharing-form .sharing-fields > label:first-child,
     .sharing-lists h2 {
         font-size: clamp(1rem, 2.1vw, 1.55rem);
+    }
+}
+
+@media (min-width: 50.001rem) {
+    .sharing-layout {
+        grid-template-rows: auto auto;
+        row-gap: 1.75rem;
+    }
+
+    #sharing-form,
+    .sharing-lists {
+        grid-row: span 2;
+        grid-template-rows: subgrid;
+    }
+
+    .sharing-lists {
+        row-gap: 1.75rem;
+        padding-bottom: 0;
+    }
+
+    .sharing-lists section {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+    }
+
+    .sharing-list {
+        flex: 1;
+        min-height: 0;
+        max-height: none;
+        height: 0;
+        contain: size;
+    }
+
+    #sharing-delete {
+        position: static;
+        grid-column: 2;
+        justify-self: end;
+        align-self: start;
+        width: 100%;
     }
 }
 

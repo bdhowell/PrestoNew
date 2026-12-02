@@ -5,23 +5,25 @@
     <h1>Share &ldquo;{{ poster.name }}&rdquo;</h1>
     <div class="sharing-layout">
         <form id="sharing-form" data-pid="{{ poster.pid }}">
-            <label>Email Addresses
-                <textarea name="emails" required maxlength="12750" rows="3"
-                    placeholder="Separate multiple recipients with commas, spaces or newlines. Include recipients’ names after email addresses: foo@bar.com Foo Jones,"></textarea>
-            </label>
-            <label>Message
-                <textarea name="message" maxlength="10000" rows="3"></textarea>
-            </label>
-            <div class="sharing-options">
-                <label>Invitation Expires
-                    <input type="datetime-local" name="expires" required>
+            <div class="sharing-fields">
+                <label>Email Addresses
+                    <textarea name="emails" required maxlength="12750" rows="3"
+                        placeholder="Separate multiple recipients with commas, spaces or newlines. Include recipients’ names after email addresses: foo@bar.com Foo Jones,"></textarea>
                 </label>
-                <label>Privilege
-                    <select name="editor">
-                        <option value="false">View Only</option>
-                        <option value="true">Can view or edit</option>
-                    </select>
+                <label>Message
+                    <textarea name="message" maxlength="10000" rows="3"></textarea>
                 </label>
+                <div class="sharing-options">
+                    <label>Invitation Expires
+                        <input type="datetime-local" name="expires" required>
+                    </label>
+                    <label>Privilege
+                        <select name="editor">
+                            <option value="false">View Only</option>
+                            <option value="true">Can view or edit</option>
+                        </select>
+                    </label>
+                </div>
             </div>
             <div class="sharing-form-actions">
                 <button type="button" id="sharing-cancel" class="sharing-button">Cancel</button>
