@@ -554,11 +554,11 @@ class LayoutRouteTests(unittest.TestCase):
         )
 
     def test_grouped_sections_and_logo_are_rendered_into_a_fresh_template(self) -> None:
-        self.store.get.return_value = replace(DRAFT, template="vertical", logo=b"image", logotype="png")
+        self.store.get.return_value = replace(DRAFT, template="arena", logo=b"image", logotype="png")
         first = self.client.get("/layout/edit").text
         self.assertIn('/layout/logo?pid=11', first)
         self.assertIn('id="citations-acknowledgements-information-parent"', first)
-        self.assertIn('href="/static/css/layouts/vertical.css"', first)
+        self.assertIn('href="/static/css/layouts/arena.css"', first)
         self.store.content.return_value = ([("title", "Changed")], [])
         second = self.client.get("/layout/edit").text
         self.assertNotIn("References", second)
