@@ -706,10 +706,17 @@ class LayoutRouteTests(unittest.TestCase):
         )
         self.assertIn("Experiment", document.get_element_by_id("methods").text_content())
         self.assertEqual(
-            document.xpath('//script[@src="/static/javascript/layout-zoom.js"]/@src'),
-            ["/static/javascript/layout-zoom.js"],
+            set(document.xpath("//script/@src")),
+            {
+                "/static/javascript/layout-zoom.js",
+                "/static/javascript/layout-authors.js",
+                "/static/javascript/layout-geometry.js",
+                "/static/javascript/layout-resize.js",
+                "/static/javascript/mathjax.js",
+                "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js",
+            },
         )
-        self.assertFalse(document.xpath('//script[not(@src="/static/javascript/layout-zoom.js")]'))
+        self.assertFalse(document.xpath("//script[not(@src)]"))
         self.assertIn(
             "body > .basic-menu, #controls { display: none !important; }",
             document.xpath("//head/style/text()")[0],

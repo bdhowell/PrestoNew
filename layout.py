@@ -431,8 +431,16 @@ async def template_preview(request: Request, template: str) -> Response:
         raise HTTPException(503, "Your template preview could not be loaded.") from None
 
     document = dom.document_fromstring(rendered)
+    preview_scripts = {
+        "/static/javascript/layout-zoom.js",
+        "/static/javascript/layout-authors.js",
+        "/static/javascript/layout-geometry.js",
+        "/static/javascript/layout-resize.js",
+        "/static/javascript/mathjax.js",
+        "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js",
+    }
     for script in document.xpath("//script"):
-        if script.get("src") != "/static/javascript/layout-zoom.js":
+        if script.get("src") not in preview_scripts:
             script.getparent().remove(script)
     head = document.find("head")
     if head is None:
