@@ -361,6 +361,23 @@ class IntroductionBrowserTests(unittest.IsolatedAsyncioTestCase):
             await self.page.evaluate("window.innerWidth"),
         )
 
+    async def test_step_categories_remain_distinct_when_selected(self) -> None:
+        await self.page.goto("http://wikkit.test/wikkit/introduction")
+        overview = self.page.locator('label[for="step-overview"]')
+        user = self.page.locator('label[for="step-conference"]')
+        application = self.page.locator('label[for="step-examine"]')
+
+        async def background(label):
+            return await label.evaluate("element => getComputedStyle(element).backgroundColor")
+
+        await user.click()
+        self.assertEqual(len({await background(overview), await background(application)}), 2)
+        user_selected = await background(user)
+        await application.click()
+        self.assertNotEqual(await background(user), await background(overview))
+        self.assertNotEqual(await background(user), await background(application))
+        self.assertNotEqual(user_selected, await background(application))
+
 
 class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:

@@ -94,10 +94,22 @@
     cursor: pointer;
 }
 
+.introduction-nav label.overview {
+    background: #ebe5ff;
+}
+
+.introduction-nav label.user {
+    background: #e4f4ed;
+}
+
 .introduction-nav input:checked + label {
     border-color: #c9a227;
     background: #2f2766;
     color: #fff;
+}
+
+.introduction-nav input:checked + label.user {
+    background: #14534a;
 }
 
 .introduction-nav input:focus-visible + label {
