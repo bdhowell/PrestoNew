@@ -179,10 +179,6 @@
     padding: 0.7rem 3rem 3rem;
 }
 
-.colored-section-headers .layout .section > .additional-information-qr + .content {
-    padding-left: 0;
-}
-
 .colored-section-headers .layout .section-parent:not(.vertical):not(.column):not([data-direction="vertical"]):not([data-orientation="vertical"]):not([style*="column"]) {
     overflow: hidden;
 }

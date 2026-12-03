@@ -747,7 +747,8 @@ class PosterStore:
         return saved
 
     async def set_layout_geometry(
-        self, uid: int, pid: int, template: str, geometry: LayoutGeometry,
+        self, uid: int, pid: int, template: str, geometry: LayoutGeometry, *,
+        replace_stale: LayoutGeometry | None = None,
     ) -> LayoutGeometry | None:
         if template not in TEMPLATES:
             raise ValueError("Unknown poster template")
@@ -762,10 +763,17 @@ class PosterStore:
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
                 "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
                 "userposter.settings, '{layout-geometry}', "
-                "(excluded.settings->'layout-geometry') "
-                "|| coalesce(userposter.settings->'layout-geometry', '{}'::jsonb)) "
+                "(excluded.settings->'layout-geometry') || CASE "
+                "WHEN userposter.settings->'layout-geometry'->%s = %s::jsonb "
+                "THEN coalesce(userposter.settings->'layout-geometry', '{}'::jsonb) - %s "
+                "ELSE coalesce(userposter.settings->'layout-geometry', '{}'::jsonb) END) "
                 "RETURNING settings->'layout-geometry'->%s",
-                (Jsonb({"layout-geometry": {template: geometry.model_dump()}}), uid, pid, template, template),
+                (
+                    Jsonb({"layout-geometry": {template: geometry.model_dump()}}),
+                    uid, pid, template, template,
+                    Jsonb(replace_stale.model_dump()) if replace_stale is not None else None,
+                    template, template,
+                ),
             )
             row = await cursor.fetchone()
         self.invalidate(uid, pid)

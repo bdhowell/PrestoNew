@@ -678,29 +678,40 @@ class LayoutRouteTests(unittest.TestCase):
             [],
         )
         self.assertFalse(document.xpath('//*[@id="template-selection-apply"]'))
-        self.assertEqual(current[0].xpath('.//span[@class="template-current-label"]/text()'),
-                         ["Current template"])
-        preview = current[0].xpath('.//span[@class="template-preview"]')[0]
-        self.assertIn("0.75000", preview.get("style"))
         self.assertEqual(
-            current[0].xpath('.//span[contains(@class, "sample-section")]/text()'),
-            ["Introduction", "Materials and Methods", "Results", "Conclusion",
-             "Literature Cited", "Ack\u00adnowl\u00adedg\u00adements", "Additional Information"],
+            current[0].getparent().xpath('.//span[@class="template-current-label"]')[0].text_content().strip(),
+            "Current template",
         )
-        acknowledgements = current[0].xpath(
-            './/span[contains(@class, "sample-section-acknowledgements")]',
+        preview = document.xpath(
+            '//*[@id="template-selection"]//iframe[@class="template-preview"]',
         )[0]
-        self.assertEqual(acknowledgements.text, "Ack\u00adnowl\u00adedg\u00adements")
-        self.assertEqual(acknowledgements.get("lang"), "en")
-        section_group = current[0].xpath('.//span[@class="sample-section-group"]')
-        self.assertEqual(len(section_group), 1)
-        self.assertEqual(
-            section_group[0].xpath('./span[contains(@class, "sample-section")]/text()'),
-            ["Literature Cited", "Ack\u00adnowl\u00adedg\u00adements", "Additional Information"],
-        )
+        self.assertIn("0.75000", preview.get("style"))
+        self.assertEqual(preview.get("src"), "/layout/template-preview/central")
         self.assertEqual(
             document.get_element_by_id("template-selection").xpath('.//a[@href]/@href'),
             ["/layout/dimensions?from=editor"],
+        )
+
+    def test_template_preview_uses_the_real_template_markup_and_stylesheet(self) -> None:
+        response = self.client.get("/layout/template-preview/central")
+        self.assertEqual(response.status_code, 200)
+        document = html.fromstring(response.text)
+        self.assertTrue(document.xpath(
+            '//link[@href="/static/css/layouts/central.css"]',
+        ))
+        self.assertEqual(
+            document.xpath('//*[@id="layout"]/*[@data-sections]/@data-sections'),
+            ["introduction,methods", "results", "conclusions,citations|acknowledgements|information"],
+        )
+        self.assertIn("Experiment", document.get_element_by_id("methods").text_content())
+        self.assertEqual(
+            document.xpath('//script[@src="/static/javascript/layout-zoom.js"]/@src'),
+            ["/static/javascript/layout-zoom.js"],
+        )
+        self.assertFalse(document.xpath('//script[not(@src="/static/javascript/layout-zoom.js")]'))
+        self.assertIn(
+            "body > .basic-menu, #controls { display: none !important; }",
+            document.xpath("//head/style/text()")[0],
         )
 
     def test_template_page_cancel_ignores_external_referer(self) -> None:
@@ -778,7 +789,9 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertTrue(current[0].get("disabled"))
         self.assertIn(
             "not available for this orientation",
-            current[0].xpath('.//span[@class="template-current-label"]/text()')[0],
+            current[0].getparent().xpath(
+                './/span[@class="template-current-label"]',
+            )[0].text_content(),
         )
 
     def test_template_updates_require_matching_orientation_and_preserve_dimensions(self) -> None:

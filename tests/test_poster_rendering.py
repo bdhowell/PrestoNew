@@ -446,38 +446,71 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
             last["y"] + last["height"], poster["y"] + poster["height"] - 96, delta=1,
         )
 
-    async def test_additional_information_qr_matches_field_height_and_gap(self) -> None:
-        await self.page.set_content("""
-            <section id="information" class="section" style="height: 400px; width: 700px">
-                <div class="header">Additional Information</div>
-                <div class="additional-information-qr"><img alt="QR code"></div>
-                <div class="content"><p>Contact details</p></div>
-            </section>
-        """)
-        for stylesheet in ("layout.css", "graphics.css"):
-            await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
-        qr = await self.page.locator(".additional-information-qr").bounding_box()
-        content = await self.page.locator("#information > .content").bounding_box()
-        self.assertAlmostEqual(qr["height"], content["height"], delta=0.1)
-        self.assertAlmostEqual(qr["x"] + qr["width"] + 32, content["x"], delta=0.1)
-
-        await self.page.set_content("""
-            <article class="poster-document">
-                <div class="poster-sections">
-                    <section style="height: 400px; width: 700px">
-                        <h2>Additional Information</h2>
-                        <div class="additional-information-qr"><img alt="QR code"></div>
-                        <div class="section-content"><p>Contact details</p></div>
-                    </section>
-                </div>
-            </article>
-        """)
-        for stylesheet in ("pages/poster-document.css", "graphics.css"):
-            await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
-        qr = await self.page.locator(".additional-information-qr").bounding_box()
-        content = await self.page.locator(".section-content").bounding_box()
-        self.assertAlmostEqual(qr["height"], content["height"], delta=0.1)
-        self.assertAlmostEqual(qr["x"] + qr["width"] + 32, content["x"], delta=0.1)
+    async def test_additional_information_qr_fills_available_padded_space(self) -> None:
+        image = (
+            "data:image/svg+xml,"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'></svg>"
+        )
+        for preview, colored in ((False, False), (False, True), (True, False)):
+            for width, height in ((240, 600), (700, 350), (800, 900)):
+                with self.subTest(preview=preview, colored=colored, width=width, height=height):
+                    section = (
+                        f'<section id="information" class="section" style="width:{width}px;height:{height}px;padding:20px">'
+                        f'<div class="header">Additional Information</div>'
+                        f'<div class="additional-information-qr"><img src="{image}" alt="QR code"></div>'
+                        '<div class="content">Contact details</div></section>'
+                    )
+                    stylesheets = ("layout.css", "graphics.css")
+                    if preview:
+                        section = section.replace(
+                            '<div class="header">Additional Information</div>',
+                            '<h2>Additional Information</h2>',
+                        ).replace('class="content"', 'class="section-content"')
+                        section = f'<article class="poster-document"><div class="poster-sections">{section}</div></article>'
+                        stylesheets = ("pages/poster-document.css", "graphics.css")
+                    await self.page.set_content(section)
+                    if colored:
+                        await self.page.locator("body").evaluate(
+                            "body => body.className = 'colored-section-headers'",
+                        )
+                    for stylesheet in stylesheets:
+                        await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
+                    bounds = await self.page.locator("#information").evaluate("""section => {
+                        const rect = element => element.getBoundingClientRect();
+                        const qr = rect(section.querySelector('.additional-information-qr'));
+                        const image = rect(section.querySelector('.additional-information-qr img'));
+                        const content = rect(section.querySelector('.content, .section-content'));
+                        const container = rect(section);
+                        const img = section.querySelector('.additional-information-qr img');
+                        const qrStyle = getComputedStyle(img.parentElement);
+                        const sectionStyle = getComputedStyle(section);
+                        const rows = sectionStyle.gridTemplateRows.split(' ').map(parseFloat);
+                        return {qr: {left: qr.left, right: qr.right, width: qr.width, height: qr.height,
+                            marginLeft: parseFloat(qrStyle.marginLeft), marginRight: parseFloat(qrStyle.marginRight)},
+                            image: {width: image.width, height: image.height,
+                                naturalWidth: img.naturalWidth, fit: getComputedStyle(img).objectFit},
+                            content: {top: content.top, right: content.right, width: content.width},
+                            container: {left: container.left, right: container.right},
+                            availableWidth: section.clientWidth - parseFloat(sectionStyle.paddingLeft)
+                                - parseFloat(sectionStyle.paddingRight),
+                            rowHeight: rows[1], qrBottom: qr.bottom};
+                    }""")
+                    self.assertGreater(bounds["qr"]["width"], 0)
+                    self.assertGreater(bounds["content"]["width"], 0)
+                    self.assertGreaterEqual(bounds["qr"]["left"], bounds["container"]["left"])
+                    self.assertLessEqual(bounds["qrBottom"], bounds["content"]["top"])
+                    self.assertLessEqual(bounds["content"]["right"], bounds["container"]["right"])
+                    self.assertEqual(bounds["qr"]["marginRight"], 16)
+                    self.assertEqual(bounds["qr"]["marginLeft"], 8 if preview else 24 if colored else 0)
+                    self.assertEqual(bounds["image"]["naturalWidth"], 100)
+                    self.assertEqual(bounds["image"]["fit"], "contain")
+                    self.assertAlmostEqual(
+                        bounds["qr"]["width"] + bounds["qr"]["marginLeft"] + bounds["qr"]["marginRight"],
+                        bounds["availableWidth"], delta=0.1,
+                    )
+                    self.assertAlmostEqual(bounds["qr"]["height"], bounds["rowHeight"] - (16 if preview else 0), delta=0.1)
+                    self.assertAlmostEqual(bounds["image"]["width"], bounds["qr"]["width"], delta=0.1)
+                    self.assertAlmostEqual(bounds["image"]["height"], bounds["qr"]["height"], delta=0.1)
 
     async def test_colored_section_headers_reach_edges_after_theme_apply(self) -> None:
         await self.editor("arena")
@@ -560,45 +593,18 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                         return {
                             section: section.getBoundingClientRect().top,
                             heading: section.querySelector('.header').getBoundingClientRect().top,
-                            content: section.querySelector('.content').getBoundingClientRect().top,
                         };
                     })
                 """)
                 for position in positions[1:]:
-                    for part in ("section", "heading", "content"):
+                    for part in ("section", "heading"):
                         self.assertAlmostEqual(position[part], positions[0][part], delta=0.5,
                                                msg=f"{classes}: {positions}")
-                offset = await self.page.locator("#information").evaluate("""section => {
-                    const qr = section.querySelector('.additional-information-qr');
-                    const top = qr.getBoundingClientRect().top;
-                    const original = qr.style.transform;
-                    qr.style.transform = 'none';
-                    const unshifted = qr.getBoundingClientRect().top;
-                    qr.style.transform = original;
-                    return {
-                        shift: top - unshifted,
-                        scale: section.getBoundingClientRect().width / section.offsetWidth,
-                        rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-                    };
-                }""")
-                expected_rem = 1
-                self.assertAlmostEqual(
-                    offset["shift"] / offset["scale"], -expected_rem * offset["rem"], delta=0.1,
-                )
-                if classes == "blue colored-poster-header colored-section-headers":
-                    bounds = await self.page.locator("#information").evaluate("""(section, expectedRem) => {
-                        const heading = section.querySelector('.header').getBoundingClientRect();
-                        const qr = section.querySelector('.additional-information-qr img').getBoundingClientRect();
-                        const sectionBounds = section.getBoundingClientRect();
-                        const border = parseFloat(getComputedStyle(section).borderBottomWidth);
-                        const scale = sectionBounds.height / section.offsetHeight;
-                        return {
-                            qrCenter: (qr.top + qr.bottom) / 2,
-                            areaCenter: (heading.bottom + sectionBounds.bottom - border * scale) / 2,
-                            shift: expectedRem * parseFloat(getComputedStyle(document.documentElement).fontSize) * scale,
-                        };
-                    }""", expected_rem)
-                    self.assertAlmostEqual(bounds["qrCenter"], bounds["areaCenter"] - bounds["shift"], delta=0.2)
+                if "colored-section-headers" in classes:
+                    padding = await self.page.locator("#information > .content").evaluate(
+                        "element => parseFloat(getComputedStyle(element).paddingLeft)",
+                    )
+                    self.assertGreater(padding, 0)
 
     async def test_preview_sections_have_white_backgrounds_across_themes(self) -> None:
         for theme in posters.THEME_COLORS:

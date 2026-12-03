@@ -42,6 +42,68 @@ class GeometryRouteTests(unittest.TestCase):
         )
         self.assertTrue(document.xpath('//script[@src="/static/javascript/layout-geometry.js"]'))
 
+    def test_ignores_geometry_from_the_previous_vertical_template_structure(self) -> None:
+        previous_geometry = {
+            "scale": 1.0, "header": 0.1, "layout": 0.8,
+            "columns": [0.25, 0.5, 0.25], "rows": [0.8, 0.2],
+            "vertical": {
+                "pane0": [0.5, 0.5], "pane1": [1.0], "pane2": [1.0], "pane3": [1.0],
+            },
+            "horizontal": {"citations-acknowledgements-information-parent": [1 / 3] * 3},
+        }
+        self.store.get.return_value = replace(
+            DRAFT, template="vertical", layout_geometry={"vertical": previous_geometry},
+        )
+        document = html.fromstring(self.client.get("/layout/edit").text)
+        self.assertEqual(document.get_element_by_id("layout").get("data-initial-geometry"), "null")
+
+    def test_accepts_geometry_for_the_current_vertical_template_structure(self) -> None:
+        geometry = {
+            "scale": 1.0, "header": 0.1, "layout": 0.8,
+            "columns": [0.25, 0.5, 0.25], "rows": [0.8, 0.2],
+            "vertical": {"pane0": [0.5, 0.5], "pane1": [1.0], "pane2": [0.5, 0.5]},
+            "horizontal": {"pane3": [0.5, 0.5]},
+        }
+        self.store.get.return_value = replace(DRAFT, template="vertical")
+        self.store.set_layout_geometry.return_value = posters.LayoutGeometry.model_validate(geometry)
+        response = self.client.post(
+            "/layout/geometry",
+            json={"pid": 11, "template": "vertical", "geometry": geometry},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.store.set_layout_geometry.assert_awaited_once_with(
+            7, 11, "vertical", posters.LayoutGeometry.model_validate(geometry),
+        )
+
+    def test_reinitializing_stale_geometry_replaces_only_the_stale_baseline(self) -> None:
+        previous = {
+            "scale": 1.0, "header": 0.1, "layout": 0.8,
+            "columns": [0.25, 0.5, 0.25], "rows": [0.8, 0.2],
+            "vertical": {
+                "pane0": [0.5, 0.5], "pane1": [1.0], "pane2": [1.0], "pane3": [1.0],
+            },
+            "horizontal": {"citations-acknowledgements-information-parent": [1 / 3] * 3},
+        }
+        current = {
+            "scale": 1.0, "header": 0.1, "layout": 0.8,
+            "columns": [0.25, 0.5, 0.25], "rows": [0.8, 0.2],
+            "vertical": {"pane0": [0.5, 0.5], "pane1": [1.0], "pane2": [0.5, 0.5]},
+            "horizontal": {"pane3": [0.5, 0.5]},
+        }
+        self.store.get.return_value = replace(
+            DRAFT, template="vertical", layout_geometry={"vertical": previous},
+        )
+        self.store.set_layout_geometry.return_value = posters.LayoutGeometry.model_validate(current)
+        response = self.client.post(
+            "/layout/geometry",
+            json={"pid": 11, "template": "vertical", "geometry": current},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.store.set_layout_geometry.assert_awaited_once_with(
+            7, 11, "vertical", posters.LayoutGeometry.model_validate(current),
+            replace_stale=posters.LayoutGeometry.model_validate(previous),
+        )
+
     def test_rejects_bad_geometry_identity_ownership_template_and_origin(self) -> None:
         for change in (
             {"scale": 0}, {"scale": 1.1}, {"header": -1}, {"layout": 2},
@@ -92,11 +154,29 @@ class GeometryStorageTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("p.uid = %s AND p.pid = %s", statement)
             self.assertIn("coalesce(p.template, 'arena') = %s", statement)
             self.assertIn("NOT EXISTS", statement)
-            self.assertIn("(excluded.settings->'layout-geometry') || coalesce", statement)
-            self.assertEqual(params[1:], (7, 11, "arena", "arena"))
+            self.assertIn("(excluded.settings->'layout-geometry') || CASE", statement)
+            self.assertEqual(params[1:], (7, 11, "arena", "arena", None, "arena", "arena"))
             self.assertEqual(invalidate.call_count, 2)
             connection.execute.return_value.fetchone.return_value = None
             self.assertIsNone(await store.set_layout_geometry(8, 11, "arena", geometry))
+
+    async def test_stale_geometry_replacement_compares_the_old_value_atomically(self) -> None:
+        store = posters.PosterStore()
+        connection = AsyncMock()
+        connection.execute.return_value.fetchone.return_value = (GEOMETRY,)
+        previous = posters.LayoutGeometry.model_validate(GEOMETRY)
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)):
+            await store.set_layout_geometry(
+                7, 11, "vertical", previous, replace_stale=previous,
+            )
+        statement, params = connection.execute.await_args.args
+        self.assertIn(
+            "userposter.settings->'layout-geometry'->%s = %s::jsonb",
+            statement,
+        )
+        self.assertEqual(params[4], "vertical")
+        self.assertEqual(params[5].obj, previous.model_dump())
+        self.assertEqual(params[6], "vertical")
 
 
 @unittest.skipUnless(os.environ.get("LAYOUT_TEST_DATABASE_URL"), "Set LAYOUT_TEST_DATABASE_URL for PostgreSQL tests")
@@ -320,6 +400,58 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
                     await self.load(template, initial=initial, sizing=sizing, print_render=print_render)
                     restored = await self.all_areas()
                     self.assertAlmostEqual(restored[target][1], resized[target][1], delta=0.1)
+
+    async def test_vertical_conclusions_information_divider_resizes_and_restores(self) -> None:
+        await self.load("vertical")
+        initial = await self.page.evaluate("geometryRequests[0].data.geometry")
+        await self.page.evaluate("""() => {
+            document.querySelector('#information > .content').insertAdjacentHTML(
+                'beforebegin', '<div class="additional-information-qr"><img alt="QR code"></div>');
+        }""")
+        qr = self.page.locator("#information .additional-information-qr")
+        qr_before = await qr.bounding_box()
+        before = await self.all_areas()
+        toggle = self.page.locator("[data-resize='conclusions'] .resize-toggle")
+        self.assertEqual(await toggle.get_attribute("aria-label"),
+                         "Resize conclusions and information height")
+        await toggle.scroll_into_view_if_needed()
+        box = await toggle.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        await self.page.mouse.move(x, y)
+        await self.page.mouse.down()
+        await self.page.mouse.move(x, y + 100, steps=5)
+        await self.page.mouse.up()
+        await self.page.wait_for_function("geometryRequests.some(request => request.data.sizing)")
+        sizing = await self.page.evaluate(
+            "geometryRequests.find(request => request.data.sizing).data.sizing",
+        )
+        resized = await self.all_areas()
+        qr_after = await qr.bounding_box()
+        self.assertGreater(resized["conclusions"][1], before["conclusions"][1])
+        self.assertLess(resized["information"][1], before["information"][1])
+        self.assertLess(qr_after["height"], qr_before["height"])
+        self.assertIsNotNone(sizing["conclusions"])
+        await toggle.focus()
+        await self.page.keyboard.press("Home")
+        qr_grown = await qr.bounding_box()
+        self.assertGreater(qr_grown["height"], qr_after["height"])
+        for print_render in (False, True):
+            await self.load("vertical", initial=initial, sizing=sizing, print_render=print_render)
+            restored = await self.all_areas()
+            for section in ("conclusions", "information"):
+                self.assertAlmostEqual(restored[section][1], resized[section][1], delta=0.1)
+
+    async def test_central_conclusions_divider_still_responds_to_keyboard(self) -> None:
+        await self.load("central")
+        before = await self.all_areas()
+        toggle = self.page.locator("[data-resize='conclusions'] .resize-toggle")
+        self.assertEqual(await toggle.get_attribute("aria-label"),
+                         "Resize conclusions and citations height")
+        await toggle.focus()
+        await self.page.keyboard.press("End")
+        await self.page.wait_for_function("geometryRequests.some(request => request.data.sizing)")
+        after = await self.all_areas()
+        self.assertGreater(after["conclusions"][1], before["conclusions"][1])
 
     async def test_initial_geometry_does_not_change_with_section_content_or_font_size(self) -> None:
         for template in posters.TEMPLATES:
