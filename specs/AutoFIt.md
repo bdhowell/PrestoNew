@@ -2,6 +2,13 @@
 
 ## Degrees of Freedom
 
+1. Resizing blocks (depends upon template)
+- Pane resizing
+    - Results pane
+    - Methods pane
+    - Conclusions pane
+    - Introduction pane
+    - Abstract pane
 1. Font size (75% to 125%)
 2. Line spacing (controlled by `line_spacing` variable)
 3. `<br>` tag display style (controlled by changing from 'block' to 'none' and vice versa)
@@ -9,6 +16,8 @@
 5. Graphic size adjustment (controlled by `graphic_size` variable)
 
 # Results Graphic
+
+# State Constants for Auto-layout Adjustments
 
 # state constants
 
