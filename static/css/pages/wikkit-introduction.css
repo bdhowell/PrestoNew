@@ -31,6 +31,10 @@
     width: 100%;
 }
 
+.landing-header .panel .button {
+    color: #1d1840;
+}
+
 .landing-copy,
 .learn-more,
 .introduction {
@@ -181,5 +185,14 @@
     .introduction-nav {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    }
+
+    body[data-page="wikkit-introduction"] {
+        --wikkit-panel-space: 0px;
+    }
+
+    body[data-page="wikkit-introduction"] #chatbot,
+    body[data-page="wikkit-introduction"] .chatbot-launcher {
+        display: none;
     }
 }

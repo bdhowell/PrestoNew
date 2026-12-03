@@ -331,7 +331,7 @@ class IntroductionBrowserTests(unittest.IsolatedAsyncioTestCase):
         await expect(self.page.get_by_label("Email")).to_have_attribute("aria-invalid", "")
         self.assertEqual(self.submissions, [{"email": "ada@example.com", "password": "bad-password"}])
         await self.page.get_by_role("link", name="Learn More").click()
-        self.assertIn("Aladin", await self.page.locator(".learn-more").evaluate(
+        self.assertIn("Aladin", await self.page.locator(".learn-more-copy").evaluate(
             "element => getComputedStyle(element).fontFamily"
         ))
         await self.page.get_by_role("link", name="More Information").click()
@@ -355,6 +355,9 @@ class IntroductionBrowserTests(unittest.IsolatedAsyncioTestCase):
         signin = await self.page.get_by_role("region", name="Sign in").bounding_box()
         self.assertGreaterEqual(signin["y"], brand["y"] + brand["height"])
         await self.page.get_by_role("link", name="Get Started").click()
+        await expect(self.page.locator("#chatbot")).to_be_hidden()
+        introduction = await self.page.locator(".introduction").bounding_box()
+        self.assertGreater(introduction["width"], 300)
         await self.page.get_by_role("radio", name="Overview").focus()
         await self.page.keyboard.press("ArrowDown")
         await expect(self.page.locator("#conference")).to_be_visible()
