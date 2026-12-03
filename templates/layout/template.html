@@ -17,7 +17,7 @@
                 <iframe class="template-preview"
                         src="/layout/template-preview/{{ option }}"
                         title="{{ option | capitalize }} template preview"
-                        tabindex="-1" loading="lazy" aria-hidden="true" sandbox="allow-scripts"
+                        tabindex="-1" loading="lazy" aria-hidden="true" sandbox="allow-scripts allow-same-origin"
                         style="--poster-aspect: {{ '%.5f' | format(poster.width / poster.height) }}"></iframe>
                 <button type="button"
                         class="template-card-select{% if poster.template == option %} current-template{% endif %}"

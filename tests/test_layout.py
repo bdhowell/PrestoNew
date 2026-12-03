@@ -687,6 +687,7 @@ class LayoutRouteTests(unittest.TestCase):
         )[0]
         self.assertIn("0.75000", preview.get("style"))
         self.assertEqual(preview.get("src"), "/layout/template-preview/central")
+        self.assertEqual(preview.get("sandbox"), "allow-scripts allow-same-origin")
         self.assertEqual(
             document.get_element_by_id("template-selection").xpath('.//a[@href]/@href'),
             ["/layout/dimensions?from=editor"],
