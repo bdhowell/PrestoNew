@@ -44,7 +44,23 @@
 }
 
 .learn-more {
-    max-width: 58rem;
+    display: grid;
+    grid-template-columns: minmax(14rem, 0.8fr) minmax(0, 1.2fr);
+    align-items: center;
+    gap: 2rem;
+    max-width: 76rem;
+    margin: 0 auto;
+    padding: 1rem 1.5rem;
+}
+
+.learn-more-graphic {
+    display: block;
+    width: 100%;
+    max-height: 44rem;
+    object-fit: contain;
+}
+
+.learn-more-copy {
     font-family: "Aladin", system-ui;
     font-size: 1.5rem;
     line-height: 1.45;
@@ -147,12 +163,19 @@
 
 @media (max-width: 48rem) {
     .landing-header,
-    .introduction-steps {
+    .introduction-steps,
+    .learn-more {
         grid-template-columns: 1fr;
     }
 
     .landing-header .brand-logo {
         width: min(42vw, 14rem);
+    }
+
+    .learn-more-graphic {
+        width: min(100%, 18rem);
+        max-height: 27rem;
+        justify-self: center;
     }
 
     .introduction-nav {
