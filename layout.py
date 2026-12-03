@@ -121,6 +121,24 @@ def horizontal_resize_groups(document: etree._Element) -> dict[str, int]:
     return groups
 
 
+def geometry_matches_layout(document: etree._Element, geometry: posters.LayoutGeometry) -> bool:
+    panes = document.xpath('//*[@id="layout"]/*[@data-sections]')
+    expected: dict[str, dict[str, int]] = {"vertical": {}, "horizontal": {}}
+    for pane in panes:
+        classes = pane.get("class", "").split()
+        direction = "horizontal" if "horizontal" in classes else "vertical"
+        groups = [group.split("|") for group in pane.get("data-sections", "").split(",")]
+        expected[direction][pane.attrib["id"]] = len(groups)
+        for items in groups:
+            if len(items) > 1:
+                parent_direction = "vertical" if "vertical" in classes else "horizontal"
+                expected[parent_direction][f"{'-'.join(items)}-parent"] = len(items)
+    return len(geometry.rows) == (2 if len(panes) > 3 else 1) and all(
+        {key: len(shares) for key, shares in getattr(geometry, direction).items()} == groups
+        for direction, groups in expected.items()
+    )
+
+
 async def layout(
     template: str, pid: int, *, uid: int, request: Request | None = None,
     read_only: bool = False,
@@ -171,9 +189,14 @@ async def layout(
     layout_element.set("data-template", template)
     layout_element.set("data-graphics-safe-dpi", str(graphics.GRAPHICS_SAFE_DPI))
     layout_element.set("data-profile-validation-interval", str(profile_validation_interval()))
-    geometry = (poster.layout_geometry or {}).get(template)
+    stored_geometry = (poster.layout_geometry or {}).get(template)
+    geometry = (
+        posters.LayoutGeometry.model_validate(stored_geometry)
+        if stored_geometry is not None else None
+    )
     layout_element.set("data-initial-geometry", (
-        posters.LayoutGeometry.model_validate(geometry).model_dump_json() if geometry is not None else "null"
+        geometry.model_dump_json()
+        if geometry is not None and geometry_matches_layout(document, geometry) else "null"
     ))
     if poster.logo:
         logo = document.get_element_by_id("logo")
@@ -381,6 +404,55 @@ async def template_page(request: Request) -> Response:
     )
 
 
+@router.get("/template-preview/{template}")
+async def template_preview(request: Request, template: str) -> Response:
+    if template not in posters.TEMPLATES:
+        raise HTTPException(404, "Poster template not found.")
+    if getattr(request.state, "user_id", None) is None:
+        return RedirectResponse("/account/signin", status_code=303)
+    try:
+        poster = await owned(request)
+    except psycopg.Error:
+        logger.exception("Could not load poster for template preview")
+        raise HTTPException(503, "Your poster could not be loaded.") from None
+    if poster.purchased:
+        return RedirectResponse(f"/posters/{poster.pid}/open", status_code=303)
+    if not poster.editor:
+        return RedirectResponse(f"/posters/view?pid={poster.pid}", status_code=303)
+    await editing.require(request, poster.pid, uid_for(request))
+    if poster.width is None or poster.height is None:
+        raise HTTPException(409, "Set the poster dimensions before previewing a template.")
+    try:
+        rendered = await layout(
+            template, poster.pid, uid=uid_for(request), request=request, read_only=True,
+        )
+    except (psycopg.Error, PlaywrightError, OSError, ValueError):
+        logger.exception("Could not render template preview for poster %s", poster.pid)
+        raise HTTPException(503, "Your template preview could not be loaded.") from None
+
+    document = dom.document_fromstring(rendered)
+    preview_scripts = {
+        "/static/javascript/layout-zoom.js",
+        "/static/javascript/layout-authors.js",
+        "/static/javascript/layout-geometry.js",
+        "/static/javascript/layout-resize.js",
+        "/static/javascript/mathjax.js",
+        "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js",
+    }
+    for script in document.xpath("//script"):
+        if script.get("src") not in preview_scripts:
+            script.getparent().remove(script)
+    head = document.find("head")
+    if head is None:
+        raise RuntimeError("Rendered template preview has no document head.")
+    style = etree.SubElement(head, "style")
+    style.text = "body > .basic-menu, #controls { display: none !important; }"
+    return HTMLResponse(
+        etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>"),
+        headers=PRIVATE,
+    )
+
+
 @router.post("/template")
 async def update_template(request: Request) -> JSONResponse:
     data = await read_json(request)
@@ -436,24 +508,20 @@ async def initialize_geometry(request: Request) -> JSONResponse:
             request=request, poster=poster, layout_template=template, themes=[], font_sets=[],
         )
         document = dom.document_fromstring(raw)
-        expected = {"vertical": {}, "horizontal": {}}
-        panes = document.xpath('//*[@id="layout"]/*[@data-sections]')
-        for pane in panes:
-            classes = pane.get("class", "").split()
-            horizontal = "horizontal" in classes
-            groups = [group.split("|") for group in pane.get("data-sections", "").split(",")]
-            expected["horizontal" if horizontal else "vertical"][pane.attrib["id"]] = len(groups)
-            for items in groups:
-                if len(items) > 1:
-                    expected["vertical" if "vertical" in classes else "horizontal"][
-                        f"{'-'.join(items)}-parent"
-                    ] = len(items)
-        if len(geometry.rows) != (2 if len(panes) > 3 else 1) or any(
-            {key: len(shares) for key, shares in getattr(geometry, direction).items()} != groups
-            for direction, groups in expected.items()
-        ):
+        if not geometry_matches_layout(document, geometry):
             raise HTTPException(422, "Initial dimensions must match the poster's layout areas.")
-        saved = await posters.store().set_layout_geometry(uid_for(request), pid, template, geometry)
+        stored_geometry = (poster.layout_geometry or {}).get(template)
+        replace_stale = None
+        if stored_geometry is not None:
+            previous = posters.LayoutGeometry.model_validate(stored_geometry)
+            if not geometry_matches_layout(document, previous):
+                replace_stale = previous
+        if replace_stale is None:
+            saved = await posters.store().set_layout_geometry(uid_for(request), pid, template, geometry)
+        else:
+            saved = await posters.store().set_layout_geometry(
+                uid_for(request), pid, template, geometry, replace_stale=replace_stale,
+            )
     except psycopg.Error:
         logger.exception("Could not initialize layout dimensions for poster %s", pid)
         raise HTTPException(503, "Your initial layout dimensions could not be saved.") from None
@@ -488,7 +556,7 @@ async def update_sizing(request: Request) -> JSONResponse:
             raise HTTPException(422, "Choose a valid row of poster sections.")
         if sizing.bottom and not document.xpath('//*[@id="layout"]/*[@id="pane3"]'):
             raise HTTPException(422, "This layout has no bottom pane.")
-        if sizing.conclusions is not None and template != "central":
+        if sizing.conclusions is not None and template not in ("central", "vertical"):
             raise HTTPException(422, "This layout has no conclusions boundary.")
         saved = await posters.store().set_layout_sizing(uid_for(request), pid, template, sizing)
     except psycopg.Error:

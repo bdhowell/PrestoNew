@@ -697,40 +697,37 @@ input[name="height"] {
 
 #information:has(> .additional-information-qr) {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     row-gap: 1rem;
     min-width: 0;
     min-height: 0;
 }
 
 #information:has(> .additional-information-qr) > .header {
-    grid-column: 1 / -1;
+    grid-column: 1;
     grid-row: 1;
 }
 
 #information > .additional-information-qr {
     grid-column: 1;
     grid-row: 2;
-    height: 100%;
-    aspect-ratio: 1;
     min-width: 0;
     min-height: 0;
-    margin-right: 2rem;
-    transform: translateY(-1rem);
+    margin: 0 1rem 0 0;
 }
 
 .colored-section-headers #information > .additional-information-qr {
-    margin-left: 3rem;
-    transform: translateY(-1.0rem);
+    margin-left: 1.5rem;
 }
 
 #information:has(> .additional-information-qr) > .content {
-    grid-column: 2;
-    grid-row: 2;
+    grid-column: 1;
+    grid-row: 3;
     min-width: 0;
     min-height: 0;
     margin-top: 0;
+    text-align: center;
 }
 
 #theme-dialog,

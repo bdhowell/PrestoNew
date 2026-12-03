@@ -82,7 +82,10 @@ class SizingRouteTests(unittest.TestCase):
 
     def test_accepts_template_specific_vertical_boundaries(self) -> None:
         self.store.set_layout_sizing.return_value = True
-        for template, sizing in (("central", {"conclusions": 0.65}), ("vertical", {"bottom": 0.1})):
+        for template, sizing in (
+            ("central", {"conclusions": 0.65}),
+            ("vertical", {"bottom": 0.1, "conclusions": 0.65}),
+        ):
             self.store.get.return_value = replace(DRAFT, template=template)
             self.assertEqual(self.client.post("/layout/sizing", json={
                 "pid": 11, "template": template, "sizing": sizing,
@@ -472,7 +475,7 @@ class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.load("vertical", sizing=sizing)
         restored = await self.geometry()
         self.assertAlmostEqual(restored["pane3"]["unscaledHeight"], after["pane3"]["unscaledHeight"], delta=0.1)
-        self.assertEqual(await self.page.locator("[data-resize^='pane3-']").count(), 0)
+        self.assertEqual(await self.page.locator("[data-resize^='pane3-']").count(), 1)
         await self.page.locator("[data-resize='bottom'] .resize-toggle").click()
         await self.page.locator("#resize-bottom").focus()
         await self.page.keyboard.press("Home")

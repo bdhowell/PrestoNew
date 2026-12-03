@@ -290,11 +290,14 @@ window.posterSizingReady = (async () => {
             introduction, methods, "split"));
     }
     const conclusions = layout.querySelector("#conclusions");
-    const citations = layout.querySelector("#citations-acknowledgements-information-parent");
-    if (conclusions && citations && conclusions.nextElementSibling === citations
+    const conclusionNext = conclusions?.nextElementSibling;
+    if (conclusions && conclusionNext
+        && (conclusionNext.id === "citations-acknowledgements-information-parent"
+            || conclusionNext.id === "information")
         && getComputedStyle(conclusions.parentElement).flexDirection === "column") {
-        splitHandles.push(addHandle("conclusions", "y", "Conclusions and citations height",
-            conclusions, citations, "split"));
+        const label = conclusionNext.id === "information" ? "information" : "citations";
+        splitHandles.push(addHandle("conclusions", "y", `Conclusions and ${label} height`,
+            conclusions, conclusionNext, "split"));
     }
     function position() {
         const layoutBounds = bounds(layout);
