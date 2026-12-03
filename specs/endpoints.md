@@ -9,7 +9,8 @@ uses a WebSocket.
 
 ```mermaid
 flowchart LR
-    Start["/ or /wikkit/magic"] --> Account["/account/register or /account/signin"]
+    Start["/ → /wikkit/home"] --> Introduction["/wikkit/learn-more → /wikkit/introduction"]
+    Introduction --> Account["/wikkit/magic → /account/register or /account/signin"]
     Account --> Posters["/posters/check → /posters/create or /posters/open"]
     Posters --> Conference["/conferences/query"]
     Conference --> Dimensions["/layout/dimensions"]
@@ -37,9 +38,12 @@ parameter and response details.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/` | Redirect to the Wikkit start page. |
+| GET | `/` | Redirect to the home page. |
 | GET, POST | `/wikkit` | Navigate to Wikkit or redirect to a same-origin URL. |
-| GET | `/wikkit/magic` | Landing page and welcome workflow. |
+| GET | `/wikkit/home` | Landing page with sign-in and introduction links. |
+| GET | `/wikkit/learn-more` | Introduce the poster content and its purpose. |
+| GET | `/wikkit/introduction` | Explain the poster creation steps. |
+| GET | `/wikkit/magic` | Welcome and registration workflow. |
 | POST | `/wikkit/name` | Save the visitor's display name. |
 | GET | `/wikkit/pricing` | Show pricing information. |
 | GET | `/wikkit/help` | Show help and support contact information. |

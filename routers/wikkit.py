@@ -254,6 +254,24 @@ WORKFLOWS: dict[str, Workflow] = {
 }
 
 
+@router.get("/home", response_class=HTMLResponse)
+async def home_page(request: Request) -> HTMLResponse:
+    return render_page(
+        request, "wikkit/home.html", "wikkit-home",
+        returning_name=identity.cookie_name(request), email="",
+    )
+
+
+@router.get("/learn-more", response_class=HTMLResponse)
+async def learn_more(request: Request) -> HTMLResponse:
+    return render_page(request, "wikkit/learn-more.html", "wikkit-learn-more")
+
+
+@router.get("/introduction", response_class=HTMLResponse)
+async def introduction(request: Request) -> HTMLResponse:
+    return render_page(request, "wikkit/introduction.html", "wikkit-introduction")
+
+
 @router.get("/magic", response_class=HTMLResponse)
 async def magic(request: Request) -> Response:
     if identity.cookie_name(request) is not None:

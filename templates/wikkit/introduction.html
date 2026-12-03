@@ -1,0 +1,87 @@
+{% extends "page.html" %}
+{% block title %}Creating your poster · {{ app_name() }}{% endblock %}
+{% block content %}
+<div class="introduction">
+    <h1>Creating your poster</h1>
+    <div class="introduction-steps">
+        <div class="introduction-nav" role="radiogroup" aria-label="Poster creation steps">
+            <input type="radio" name="step" id="step-overview" checked>
+            <label for="step-overview">Overview</label>
+            <input type="radio" name="step" id="step-conference">
+            <label for="step-conference">1 &nbsp; Identify Conference</label>
+            <input type="radio" name="step" id="step-sources">
+            <label for="step-sources">2 &nbsp; Upload Sources</label>
+            <input type="radio" name="step" id="step-examine">
+            <label for="step-examine">3 &nbsp; Examine Content</label>
+            <input type="radio" name="step" id="step-draft">
+            <label for="step-draft">4 &nbsp; Draft Sections</label>
+            <input type="radio" name="step" id="step-graphics">
+            <label for="step-graphics">5 &nbsp; Evaluate Graphics</label>
+            <input type="radio" name="step" id="step-preview">
+            <label for="step-preview">6 &nbsp; Preview Content</label>
+            <input type="radio" name="step" id="step-created">
+            <label for="step-created">Created Poster</label>
+            <input type="radio" name="step" id="step-edits">
+            <label for="step-edits">Optional: Edits</label>
+        </div>
+        <div class="introduction-content">
+            <section id="overview">
+                <h2>Welcome</h2>
+                <p>{% if request.state.user is defined and request.state.user.get('user-name') and request.state.user.get('user-name') != 'Friend' %}{{ request.state.user.get('user-name') }}, {% endif %}I want creating your poster to be a magical experience, but please remember: all good magic takes time and requires attention to detail.</p>
+                <p>There are six steps to casting a spell for creating a great conference poster. They&rsquo;re listed at left.</p>
+                <p>I&rsquo;ll need your input for steps 1, 2 and 6. During the other steps, especially step 5, I&rsquo;ll be busy waving my wand and saying silly-sounding words and doing other things, possibly for several minutes. Once I examine your content, I&rsquo;ll give you an estimate of how much longer I&rsquo;ll be working so you can focus on other things. I don&rsquo;t want to waste your time.</p>
+                <p>Click any spell-step to learn about it. Let me know when you&rsquo;re ready and we&rsquo;ll get started.</p>
+            </section>
+            <section id="conference">
+                <h2>Identify Conference</h2>
+                <p>I want to know the conference or fair where you are going to show your poster. Many conferences and fairs have specific poster size limits, as well as required poster features, such as a logo, and prohibited elements like QR codes.</p>
+                <p>By giving me the name of, or helping me with ancillary information, such as your conference location or dates, I can usually find your conference&rsquo;s size limits, required features, and prohibited elements, helping me ensure that your poster meets your conference&rsquo;s or fair&rsquo;s poster requirements.</p>
+                <p>For this step, I use my Interrēte to search the Internet for your conference&rsquo;s details, each invocation of which can require half a minute, rarely longer.</p>
+                <p>This step generally takes comfortably under a minute, depending on how long it takes us to identify your conference or fair. You can also skip this step.</p>
+            </section>
+            <section id="sources">
+                <h2>Upload Sources</h2>
+                <p>This is where you&rsquo;ll provide me with the source texts, graphics, charts, and images from which I will create your poster.</p>
+                <p>I can handle a variety of sources: PDFs; Microsoft Word, Excel, and PowerPoint documents; Apple Pages, Numbers, and Keynote documents; and Markdown. I can also consider charts, diagrams, and other images in PNG, TIFF, and JPG (JPEG) formats.</p>
+                <p>This step takes only as long as your choosing and uploading your files.</p>
+            </section>
+            <section id="examine">
+                <h2>Examine Content</h2>
+                <p>During this step I will examine the content you&rsquo;ve provided me. I&rsquo;ll read your source texts and consider any graphics, both standalone and embedded in your source text.</p>
+                <p>Typically, this step takes me under a minute and almost never over two. I can&rsquo;t be more precise at this point because I don&rsquo;t know what you&rsquo;ll give me.</p>
+            </section>
+            <section id="draft">
+                <h2>Draft Sections</h2>
+                <p>This is where I will compose the sectional texts of your poster. You can change any section&rsquo;s name afterwards:</p>
+                <ol><li>Introduction</li><li>Materials and Methods</li><li>Results</li><li>Conclusion</li><li>Literature Cited</li><li>Acknowledgements</li><li>Further Information</li></ol>
+                <p>My primary goal is accuracy and critical truth, not politeness or your validation. I prioritize factual correctness and sound reasoning, with a focus on objective analysis.</p>
+                <p>Before I begin, I&rsquo;ll estimate the remaining time I&rsquo;ll be busy so you can do something else. I don&rsquo;t want to waste your time. Generally, this step takes only a few seconds.</p>
+            </section>
+            <section id="graphics">
+                <h2>Evaluate Graphics</h2>
+                <p>I evaluate the applicability of your provided graphics&mdash;mathematical formulae, charts, diagrams, and other images, whether standalone or from your source texts&mdash;for inclusion in your poster. I use a variety of criteria in my evaluations:</p>
+                <ul><li>Legibility: whether a graphic will be comprehensible at poster size</li><li>Complexity: whether a graphic is too visually busy</li><li>Density: whether a graphic will print clearly at poster size</li><li>Suitability: for use in specific sections</li></ul>
+                <p>In some cases I&rsquo;ll enlarge an existing graphic or suggest creating a new diagram or illustration from scratch.</p>
+                <p>This is the most time-consuming step in casting a poster creation spell. The time depends upon the number of graphics I have to review. Assume that each graphic takes me about twenty seconds to consider, regardless of size. I&rsquo;ll keep a running estimate so you don&rsquo;t have to wait around while I work.</p>
+            </section>
+            <section id="preview">
+                <h2>Preview Content</h2>
+                <p>This step gives you a chance to preview the draft sectional content I&rsquo;ve written and any associated images.</p>
+                <p>I encourage you to make any edits here because I start with these sectional texts and abridge them as necessary to make them fit in your poster. You can also edit them later on, after your poster has been generated. See Optional: Edits for more.</p>
+                <p>If you later change your poster&rsquo;s layout or dimensions, or adjust the sizes of two adjacent sections, I can use these sources to rewrite the sections&rsquo; texts to fit, retaining the nature of your edits. If more space becomes available, I can create a longer abridgment that takes those edits into account.</p>
+            </section>
+            <section id="created">
+                <h2>Created Poster</h2>
+                <p>Your poster has been generated. You can now make edits (see Optional: Edits for notes on editing your poster) or purchase the print-ready version by clicking the download button in the editor.</p>
+            </section>
+            <section id="edits">
+                <h2>Optional: Edits</h2>
+                <p>Once we&rsquo;ve created your poster, you&rsquo;ll be able to make a variety of alterations to it, including renaming, rewriting or updating sections; adding or replacing graphics; selecting fonts, color themes, or border attributes; or changing your poster&rsquo;s dimensions or layout.</p>
+            </section>
+        </div>
+    </div>
+    <div class="introduction-actions">
+        <a class="button" href="{{ '/posters/list' if signed_in else '/wikkit/magic' }}">I&rsquo;m Ready!</a>
+    </div>
+</div>
+{% endblock %}

@@ -65,4 +65,4 @@ app.include_router(images.router)
 
 @app.get("/", include_in_schema=False)
 async def home() -> RedirectResponse:
-    return RedirectResponse("/wikkit/magic", status_code=307)
+    return RedirectResponse("/wikkit/home", status_code=307)

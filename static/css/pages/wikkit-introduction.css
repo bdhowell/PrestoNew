@@ -1,0 +1,150 @@
+.landing,
+.learn-more,
+.introduction {
+    max-width: 76rem;
+    margin: 0 auto;
+}
+
+.landing-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
+    align-items: center;
+    gap: 2rem;
+}
+
+.landing-header .brand {
+    margin: 1rem 0;
+    gap: 1rem;
+}
+
+.landing-header .brand-logo {
+    width: min(28vw, 18rem);
+}
+
+.landing-header .brand-name {
+    font-size: clamp(2.5rem, 5vw, 5rem);
+    overflow-wrap: anywhere;
+}
+
+.landing-header .panel {
+    box-sizing: border-box;
+    width: 100%;
+}
+
+.landing-copy,
+.learn-more,
+.introduction {
+    padding: 1rem 1.5rem;
+}
+
+.landing-copy {
+    max-width: 58rem;
+    margin: 2rem auto 0;
+    font-size: 1.2rem;
+}
+
+.learn-more {
+    max-width: 58rem;
+    font-family: "Aladin", system-ui;
+    font-size: 1.5rem;
+    line-height: 1.45;
+}
+
+.introduction h1,
+.introduction h2 {
+    color: #2f2766;
+    font-family: "Aladin", system-ui;
+    font-weight: 400;
+}
+
+.introduction h1 {
+    font-size: 2.5rem;
+}
+
+.introduction h2 {
+    margin-top: 0;
+    font-size: 2rem;
+}
+
+.introduction-steps {
+    display: grid;
+    grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr);
+    gap: 2rem;
+}
+
+.introduction-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.introduction-nav input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.introduction-nav label {
+    padding: 0.6rem 0.8rem;
+    border: 2px solid #6b62b5;
+    border-radius: 6px;
+    background: #fff;
+    color: #292343;
+    cursor: pointer;
+}
+
+.introduction-nav input:checked + label {
+    border-color: #c9a227;
+    background: #2f2766;
+    color: #fff;
+}
+
+.introduction-nav input:focus-visible + label {
+    outline: 3px solid #514080;
+    outline-offset: 2px;
+}
+
+.introduction-content {
+    font-size: 1.1rem;
+}
+
+.introduction-content section {
+    display: none;
+}
+
+.introduction-steps:has(#step-overview:checked) #overview,
+.introduction-steps:has(#step-conference:checked) #conference,
+.introduction-steps:has(#step-sources:checked) #sources,
+.introduction-steps:has(#step-examine:checked) #examine,
+.introduction-steps:has(#step-draft:checked) #draft,
+.introduction-steps:has(#step-graphics:checked) #graphics,
+.introduction-steps:has(#step-preview:checked) #preview,
+.introduction-steps:has(#step-created:checked) #created,
+.introduction-steps:has(#step-edits:checked) #edits {
+    display: block;
+}
+
+.introduction-actions {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 1rem 3rem;
+    margin-top: 2rem;
+}
+
+@media (max-width: 48rem) {
+    .landing-header,
+    .introduction-steps {
+        grid-template-columns: 1fr;
+    }
+
+    .landing-header .brand-logo {
+        width: min(42vw, 14rem);
+    }
+
+    .introduction-nav {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    }
+}

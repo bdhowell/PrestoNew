@@ -44,10 +44,37 @@ class WikkitPageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.client = TestClient(app)
 
-    def test_home_redirects_to_magic_page(self) -> None:
+    def test_home_redirects_to_landing_page(self) -> None:
         response = self.client.get("/", follow_redirects=False)
         self.assertEqual(response.status_code, 307)
-        self.assertEqual(response.headers["location"], "/wikkit/magic")
+        self.assertEqual(response.headers["location"], "/wikkit/home")
+
+    def test_landing_and_introduction_routes(self) -> None:
+        self.client.cookies.set(identity.NAME_COOKIE, "Ada")
+        home = self.client.get("/")
+        self.assertEqual(home.status_code, 200)
+        self.assertIn("Welcome back to", home.text)
+        self.assertIn('action="/account/validate"', home.text)
+        self.assertIn('src="/static/javascript/account/router.js"', home.text)
+        self.assertIn('href="/wikkit/learn-more">Learn More</a>', home.text)
+        self.assertIn('href="/wikkit/introduction">Get Started</a>', home.text)
+        self.assertEqual(self.client.get("/wikkit/learn-more").status_code, 200)
+        introduction = self.client.get("/wikkit/introduction")
+        self.assertEqual(introduction.status_code, 200)
+        self.assertIn('href="/wikkit/magic">I&rsquo;m Ready!</a>', introduction.text)
+
+    def test_signed_in_landing_and_introduction(self) -> None:
+        request = wikkit.Request({
+            "type": "http", "method": "GET", "path": "/wikkit/home",
+            "headers": [], "query_string": b"", "state": {"user_id": 1},
+        })
+        home = wikkit.render_page(request, "wikkit/home.html", "wikkit-home").body.decode()
+        intro = wikkit.render_page(
+            request, "wikkit/introduction.html", "wikkit-introduction",
+        ).body.decode()
+        self.assertNotIn('action="/account/validate"', home)
+        self.assertIn('href="/posters/list">My posters</a>', home)
+        self.assertIn('href="/posters/list">I&rsquo;m Ready!</a>', intro)
 
     def test_get_redirects_to_default_page_without_iframe(self) -> None:
         redirect = self.client.get("/wikkit", follow_redirects=False)
@@ -261,6 +288,78 @@ class WikkitPageTests(unittest.TestCase):
                 self.assertIn('<nav class="basic-menu"', response.text)
                 self.assertIn('data-socket="/wikkit/ws"', response.text)
                 self.assertIn("window.wikkit = connect(", response.text)
+
+
+class IntroductionBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        playwright = await async_playwright().start()
+        self.addAsyncCleanup(playwright.stop)
+        browser = await playwright.chromium.launch()
+        self.addAsyncCleanup(browser.close)
+        self.page = await browser.new_page(viewport={"width": 1440, "height": 900})
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        self.submissions = []
+
+        async def serve(route) -> None:
+            url = urlsplit(route.request.url)
+            if url.netloc != "wikkit.test":
+                await route.abort()
+            elif url.path == "/account/validate":
+                self.submissions.append(route.request.post_data_json)
+                await route.fulfill(json={"ok": False, "errors": {"email": "Invalid email"}})
+            else:
+                response = client.get(url.path)
+                await route.fulfill(
+                    status=response.status_code, body=response.content,
+                    content_type=response.headers["content-type"],
+                )
+
+        await self.page.route("**/*", serve)
+        await self.page.route_web_socket("**/wikkit/ws", lambda socket: None)
+
+    async def test_landing_layout_signin_and_navigation(self) -> None:
+        await self.page.goto("http://wikkit.test/")
+        brand = await self.page.locator(".landing-header .brand").bounding_box()
+        signin = await self.page.get_by_role("region", name="Sign in").bounding_box()
+        self.assertGreater(signin["x"], brand["x"] + brand["width"] - 1)
+        await self.page.get_by_label("Email").fill("ada@example.com")
+        await self.page.get_by_label("Password").fill("bad-password")
+        await self.page.get_by_role("button", name="Sign in", exact=True).click()
+        await expect(self.page.get_by_label("Email")).to_have_attribute("aria-invalid", "")
+        self.assertEqual(self.submissions, [{"email": "ada@example.com", "password": "bad-password"}])
+        await self.page.get_by_role("link", name="Learn More").click()
+        self.assertIn("Aladin", await self.page.locator(".learn-more").evaluate(
+            "element => getComputedStyle(element).fontFamily"
+        ))
+        await self.page.get_by_role("link", name="More Information").click()
+        await expect(self.page.locator("#overview")).to_be_visible()
+        await expect(self.page.locator("#conference")).to_be_hidden()
+        for panel in (
+            "conference", "sources", "examine", "draft", "graphics", "preview",
+            "created", "edits",
+        ):
+            await self.page.locator(f'label[for="step-{panel}"]').click()
+            await expect(self.page.locator(f"#{panel}")).to_be_visible()
+            await expect(self.page.locator("#overview")).to_be_hidden()
+        await expect(self.page.get_by_role("link", name="I’m Ready!")).to_have_attribute(
+            "href", "/wikkit/magic",
+        )
+
+    async def test_mobile_layout_and_keyboard_selection(self) -> None:
+        await self.page.set_viewport_size({"width": 375, "height": 812})
+        await self.page.goto("http://wikkit.test/")
+        brand = await self.page.locator(".landing-header .brand").bounding_box()
+        signin = await self.page.get_by_role("region", name="Sign in").bounding_box()
+        self.assertGreaterEqual(signin["y"], brand["y"] + brand["height"])
+        await self.page.get_by_role("link", name="Get Started").click()
+        await self.page.get_by_role("radio", name="Overview").focus()
+        await self.page.keyboard.press("ArrowDown")
+        await expect(self.page.locator("#conference")).to_be_visible()
+        self.assertLessEqual(
+            await self.page.evaluate("document.documentElement.scrollWidth"),
+            await self.page.evaluate("window.innerWidth"),
+        )
 
 
 class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
