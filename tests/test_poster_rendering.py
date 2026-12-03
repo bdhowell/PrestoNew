@@ -446,6 +446,41 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
             last["y"] + last["height"], poster["y"] + poster["height"] - 96, delta=1,
         )
 
+    async def test_additional_information_text_is_centered_only_below_qr(self) -> None:
+        for preview in (False, True):
+            with self.subTest(preview=preview):
+                content_class = "section-content" if preview else "content"
+                section = f"""
+                    <section id="information" style="width: 500px; height: 300px">
+                        <div class="additional-information-qr"><img alt="QR code"></div>
+                        <div class="{content_class}"><p>Contact details</p></div>
+                    </section>
+                """
+                if preview:
+                    section = f'<article class="poster-document"><div class="poster-sections">{section}</div></article>'
+                await self.page.set_content(section)
+                for stylesheet in (
+                    "pages/poster-document.css" if preview else "layout.css", "graphics.css",
+                ):
+                    await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
+                content = self.page.locator(f"#information > .{content_class}")
+
+                async def alignment() -> dict:
+                    return await content.evaluate("""element => {
+                        const container = element.getBoundingClientRect();
+                        const range = document.createRange();
+                        range.selectNodeContents(element.querySelector('p'));
+                        const text = range.getBoundingClientRect();
+                        return {style: getComputedStyle(element).textAlign,
+                            containerCenter: (container.left + container.right) / 2,
+                            textCenter: (text.left + text.right) / 2};
+                    }""")
+                centered = await alignment()
+                self.assertEqual(centered["style"], "center")
+                self.assertAlmostEqual(centered["textCenter"], centered["containerCenter"], delta=0.1)
+                await self.page.locator(".additional-information-qr").evaluate("element => element.remove()")
+                self.assertNotEqual((await alignment())["style"], "center")
+
     async def test_additional_information_qr_fills_available_padded_space(self) -> None:
         image = (
             "data:image/svg+xml,"
