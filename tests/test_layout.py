@@ -665,7 +665,7 @@ class LayoutRouteTests(unittest.TestCase):
         document = html.fromstring(response.text)
         self.assertEqual(
             document.xpath('//*[@id="template-selection"]//button[@data-template]/@data-template'),
-            ["central", "vertical"],
+            ["central", "vertical", "alternate"],
         )
         current = document.xpath(
             '//*[@id="template-selection"]//button[contains(@class, "current-template")]',
@@ -819,21 +819,17 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.store.set_dimensions.assert_not_awaited()
 
-    def test_square_posters_offer_and_accept_landscape_templates(self) -> None:
+    def test_square_posters_offer_and_accept_all_templates(self) -> None:
         self.store.get.return_value = replace(DRAFT, width=48, height=48)
         document = html.fromstring(self.client.get("/layout/template").text)
         self.assertEqual(
             document.xpath('//*[@id="template-selection"]//button[not(@disabled)]/@data-template'),
-            ["arena", "central"],
+            ["arena", "central", "vertical", "alternate"],
         )
-        for template in ("arena", "central"):
+        for template in ("arena", "central", "vertical", "alternate"):
             with self.subTest(template=template):
                 response = self.client.post("/layout/template", json={"pid": 11, "template": template})
                 self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            self.client.post("/layout/template", json={"pid": 11, "template": "vertical"}).status_code,
-            422,
-        )
 
     def test_resumed_dimensions_page_restores_its_own_resumption_marker(self) -> None:
         response = self.client.get("/layout/dimensions?tag=a%2Fb&tag=two&xyzzy=arpa")
