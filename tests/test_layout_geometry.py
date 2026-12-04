@@ -151,7 +151,7 @@ class GeometryStorageTests(unittest.IsolatedAsyncioTestCase):
             geometry = posters.LayoutGeometry.model_validate(GEOMETRY)
             self.assertEqual(await store.set_layout_geometry(7, 11, "arena", geometry), geometry)
             statement, params = connection.execute.await_args.args
-            self.assertIn("p.uid = %s AND p.pid = %s", statement)
+            self.assertIn("poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s", statement)
             self.assertIn("coalesce(p.template, 'arena') = %s", statement)
             self.assertIn("NOT EXISTS", statement)
             self.assertIn("(excluded.settings->'layout-geometry') || CASE", statement)
@@ -211,6 +211,65 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
     editor = test_layout_resizing.SizingBrowserTests.editor
     geometry = test_layout_resizing.SizingBrowserTests.geometry
     drag = test_layout_resizing.SizingBrowserTests.drag
+
+    async def test_alternate_columns_fill_layout_in_preview_and_editor(self) -> None:
+        await self.editor("alternate", read_only=True)
+
+        async def assert_columns_fill_layout() -> None:
+            edges = await self.page.evaluate("""() => {
+                const rect = id => document.getElementById(id).getBoundingClientRect();
+                return [rect("layout").left, rect("layout").right,
+                    rect("pane0").left, rect("pane1").right, rect("pane2").right];
+            }""")
+            self.assertAlmostEqual(edges[0], edges[2], delta=0.1)
+            self.assertAlmostEqual(edges[1], edges[3], delta=0.1)
+            self.assertAlmostEqual(edges[1], edges[4], delta=0.1)
+
+        await assert_columns_fill_layout()
+        await self.load("alternate")
+        await assert_columns_fill_layout()
+        initial = await self.page.evaluate("geometryRequests[0].data.geometry")
+        self.store.get.return_value = replace(DRAFT, template="alternate")
+        self.store.set_layout_geometry.return_value = posters.LayoutGeometry.model_validate(initial)
+        response = self.client.post("/layout/geometry", json={
+            "pid": 11, "template": "alternate", "geometry": initial,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        invalid = initial | {"columns": [0.25, 0.5, 0.25]}
+        self.assertEqual(self.client.post("/layout/geometry", json={
+            "pid": 11, "template": "alternate", "geometry": invalid,
+        }).status_code, 422)
+        await self.load("alternate", initial=initial, purchased=True)
+        await assert_columns_fill_layout()
+
+    async def test_alternate_resize_restores_column_and_bottom_positions(self) -> None:
+        await self.load("alternate")
+        initial = await self.page.evaluate("geometryRequests[0].data.geometry")
+        before = await self.all_areas()
+        await self.page.locator("[data-resize='left'] .resize-toggle").focus()
+        await self.page.keyboard.press("Shift+ArrowRight")
+        await self.page.locator("[data-resize='bottom'] .resize-toggle").focus()
+        await self.page.keyboard.press("Shift+ArrowUp")
+        await self.page.wait_for_function(
+            "geometryRequests.some(request => request.url === '/layout/sizing')",
+        )
+        sizing = await self.page.evaluate(
+            "geometryRequests.filter(request => request.url === '/layout/sizing').at(-1).data.sizing",
+        )
+        after = await self.all_areas()
+        self.assertGreater(after["pane0"][0], before["pane0"][0])
+        self.assertGreater(after["pane2"][1], before["pane2"][1])
+        self.store.get.return_value = replace(DRAFT, template="alternate")
+        self.store.set_layout_sizing.return_value = True
+        response = self.client.post("/layout/sizing", json={
+            "pid": 11, "template": "alternate", "sizing": sizing,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.load("alternate", initial=initial, sizing=sizing)
+        restored = await self.all_areas()
+        for pane in ("pane0", "pane1", "pane2"):
+            for actual, expected in zip(restored[pane], after[pane]):
+                self.assertAlmostEqual(actual, expected, delta=0.1)
 
     async def load(
         self, template: str = "arena", initial: dict | None = None,
@@ -415,7 +474,9 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await toggle.get_attribute("aria-label"),
                          "Resize conclusions and information height")
         await toggle.scroll_into_view_if_needed()
-        box = await toggle.bounding_box()
+        await toggle.click()
+        handle = self.page.locator("#resize-conclusions")
+        box = await handle.bounding_box()
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         await self.page.mouse.move(x, y)
         await self.page.mouse.down()

@@ -27,7 +27,8 @@ Direction = Literal["asc", "desc"]
 TEMPLATES = {
     "arena" : ["landscape", "square"],
     "central" : ["landscape", "portrait", "square"],
-    "vertical" : ["portrait"]
+    "vertical" : ["portrait", "square"],
+    "alternate": ["landscape", "portrait", "square"]
 }
 THEME_COLORS = (
     "blue", "red", "yellow", "green", "brown", "orange", "purple",
@@ -122,7 +123,7 @@ class LayoutGeometry(BaseModel):
     scale: float = Field(gt=0, le=1)
     header: float = Field(ge=0, le=1)
     layout: float = Field(gt=0, le=1)
-    columns: list[float] = Field(min_length=3, max_length=3)
+    columns: list[float] = Field(min_length=2, max_length=3)
     rows: list[float] = Field(min_length=1, max_length=2)
     vertical: dict[str, list[float]]
     horizontal: dict[str, list[float]]
@@ -150,7 +151,15 @@ class LayoutSizing(BaseModel):
     bottom: float = Field(default=0, ge=0, le=0.15)
     introduction: float | None = Field(default=None, ge=0.25, le=0.75)
     conclusions: float | None = Field(default=None, ge=0.25, le=0.75)
+    splits: dict[str, Annotated[float, Field(ge=0.25, le=0.75)]] = Field(default_factory=dict)
     sections: dict[str, list[Annotated[float, Field(ge=0.2, le=1)]]] = Field(default_factory=dict)
+
+    @field_validator("splits")
+    @classmethod
+    def split_count(cls, splits: dict[str, float]) -> dict[str, float]:
+        if len(splits) > 20:
+            raise ValueError("Too many section height boundaries.")
+        return splits
 
     @field_validator("sections")
     @classmethod

@@ -2,14 +2,14 @@ window.posterSizingReady = (async () => {
     "use strict";
 
     if (window.posterGeometryReady) await window.posterGeometryReady;
-    const layout = document.querySelector(".layout.three-column");
+    const layout = document.querySelector(".layout.three-column, .layout.two-column");
     if (!layout) return;
-    const panes = [0, 1, 2].map(index => document.getElementById(`pane${index}`));
-    if (panes.some(pane => !pane || pane.parentElement !== layout)) return;
+    const panes = [...layout.querySelectorAll(":scope > .pane:not(.horizontal)")];
+    if (panes.length !== (layout.classList.contains("two-column") ? 2 : 3)) return;
 
     const sizing = JSON.parse(layout.dataset.resizeSettings);
     const status = document.getElementById("content-save-status");
-    const bottom = layout.querySelector(":scope > #pane3");
+    const bottom = layout.querySelector(":scope > .pane.horizontal");
     const initialColumns = getComputedStyle(layout).gridTemplateColumns.split(" ").map(Number.parseFloat);
     const columnTotal = initialColumns.reduce((sum, width) => sum + width, 0);
     const columnShares = initialColumns.map(width => width / columnTotal);
@@ -22,6 +22,7 @@ window.posterSizingReady = (async () => {
     const splitHandles = [];
     const rows = [];
     let dragging = null;
+    let handlesVisible = false;
     let pending = false;
     let saving = false;
     let dirty = false;
@@ -32,6 +33,7 @@ window.posterSizingReady = (async () => {
     const scale = () => bounds(layout).width / layout.offsetWidth;
     const children = element => Array.from(element.children)
         .filter(child => child.matches(".section, .section-parent"));
+    const legacySplit = id => id === "introduction" || id === "conclusions";
 
     function notify(error) {
         console.error("Could not save poster sizing", error);
@@ -94,9 +96,11 @@ window.posterSizingReady = (async () => {
     function apply() {
         const style = getComputedStyle(layout);
         const gap = Number.parseFloat(style.columnGap);
-        const offsets = [sizing.left, -sizing.left - sizing.right, sizing.right];
+        const offsets = panes.length === 2
+            ? [sizing.left, -sizing.left]
+            : [sizing.left, -sizing.left - sizing.right, sizing.right];
         layout.style.gridTemplateColumns = columnShares.map((share, index) =>
-            `calc((100% - ${2 * gap}px) * ${share} + ${offsets[index] * 100}%)`).join(" ");
+            `calc((100% - ${(panes.length - 1) * gap}px) * ${share} + ${offsets[index] * 100}%)`).join(" ");
         if (bottom) {
             const rowGap = Number.parseFloat(style.rowGap);
             layout.style.gridTemplateRows =
@@ -104,7 +108,8 @@ window.posterSizingReady = (async () => {
                 + `calc((100% - ${rowGap}px) * ${1 - topShare} + ${sizing.bottom * 100}%)`;
         }
         for (const handle of splitHandles) {
-            if (sizing[handle.id] == null) continue;
+            const share = legacySplit(handle.id) ? sizing[handle.id] : sizing.splits?.[handle.id];
+            if (share == null) continue;
             const parent = handle.first.parentElement;
             const style = getComputedStyle(parent);
             const siblings = children(parent);
@@ -114,8 +119,8 @@ window.posterSizingReady = (async () => {
                 - Number.parseFloat(style.paddingBottom)
                 - (Number.parseFloat(style.rowGap) || 0) * (siblings.length - 1)
                 - others.reduce((sum, section) => sum + section.offsetHeight, 0);
-            handle.first.style.flex = `0 0 ${total * sizing[handle.id]}px`;
-            handle.second.style.flex = `0 0 ${total * (1 - sizing[handle.id])}px`;
+            handle.first.style.flex = `0 0 ${total * share}px`;
+            handle.second.style.flex = `0 0 ${total * (1 - share)}px`;
             for (const section of [handle.first, handle.second]) {
                 section.style.minHeight = "0";
             }
@@ -136,7 +141,25 @@ window.posterSizingReady = (async () => {
         position();
     }
 
-    function addHandle(id, axis, label, first, second, kind, row = null, index = null) {
+    function setHandlesVisible(visible) {
+        handlesVisible = visible;
+        for (const handle of handles) {
+            handle.separator.hidden = !visible;
+            handle.toggle.setAttribute("aria-expanded", String(visible));
+        }
+    }
+
+    function showOnlyHandle(activeHandle) {
+        handlesVisible = false;
+        for (const handle of handles) {
+            const visible = handle === activeHandle;
+            handle.separator.hidden = !visible;
+            handle.toggle.setAttribute("aria-expanded", String(visible));
+        }
+    }
+
+    function addHandle(id, axis, label, first, second, kind, row = null, index = null,
+        firstGroup = [first]) {
         const gutter = document.createElement("div");
         gutter.className = `resize-gutter resize-${axis}`;
         gutter.dataset.resize = id;
@@ -144,7 +167,8 @@ window.posterSizingReady = (async () => {
         toggle.type = "button";
         toggle.className = "resize-toggle";
         toggle.setAttribute("aria-label", `Resize ${label.toLowerCase()}`);
-        toggle.title = "Press and drag to resize. Use arrow keys to resize; Home/End set limits.";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.title = "Show or hide resize handles. Use arrow keys to resize; Home/End set limits.";
         const separator = document.createElement("div");
         separator.id = `resize-${id}`;
         separator.className = "resize-handle";
@@ -153,18 +177,16 @@ window.posterSizingReady = (async () => {
         separator.setAttribute("role", "separator");
         separator.setAttribute("aria-orientation", axis === "x" ? "vertical" : "horizontal");
         separator.setAttribute("aria-label", label);
-        separator.setAttribute("aria-controls", kind === "bottom"
-            ? `${panes.map(pane => pane.id).join(" ")} ${second.id}` : `${first.id} ${second.id}`);
+        separator.setAttribute("aria-controls", [...firstGroup, second].map(item => item.id).join(" "));
         separator.title = "Drag or use arrow keys to resize. Home/End set limits; Escape hides.";
         gutter.append(toggle, separator);
         overlay.append(gutter);
-        const handle = {id, axis, first, second, kind, row, index, gutter, toggle, separator};
+        const handle = {id, axis, first, second, firstGroup, kind, row, index, gutter, toggle, separator};
         handles.push(handle);
         function startDrag(event) {
             if (event.button !== 0 || dragging) return;
             const firstBounds = bounds(first);
             const secondBounds = bounds(second);
-            for (const item of handles) item.separator.hidden = item !== handle;
             dragging = {
                 handle, pointer: event.pointerId,
                 start: event[axis === "x" ? "clientX" : "clientY"],
@@ -174,10 +196,10 @@ window.posterSizingReady = (async () => {
                     : firstBounds.height + secondBounds.height,
                 moved: false,
             };
+            showOnlyHandle(handle);
             clearTimeout(timer);
             event.currentTarget.setPointerCapture(event.pointerId);
-            if (event.currentTarget === separator) separator.focus();
-            else toggle.focus();
+            separator.focus();
             event.preventDefault();
         }
         function moveDrag(event) {
@@ -194,22 +216,20 @@ window.posterSizingReady = (async () => {
             dragging = null;
             if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
             if (document.activeElement === separator) toggle.focus();
-            for (const item of handles) item.separator.hidden = true;
+            setHandlesVisible(false);
             if (moved || dirty) {
                 clearTimeout(timer);
                 save();
             }
         }
-        for (const target of [toggle, separator]) {
-            target.addEventListener("pointerdown", startDrag);
-            target.addEventListener("pointermove", moveDrag);
-            target.addEventListener("pointerup", finish);
-            target.addEventListener("pointercancel", finish);
-            target.addEventListener("lostpointercapture", finish);
+        separator.addEventListener("pointerdown", startDrag);
+        separator.addEventListener("pointermove", moveDrag);
+        for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+            separator.addEventListener(type, finish);
         }
         function resizeByKeyboard(event) {
             if (event.key === "Escape") {
-                for (const item of handles) item.separator.hidden = true;
+                setHandlesVisible(false);
                 event.preventDefault();
                 return;
             }
@@ -229,6 +249,7 @@ window.posterSizingReady = (async () => {
         }
         toggle.addEventListener("keydown", resizeByKeyboard);
         separator.addEventListener("keydown", resizeByKeyboard);
+        toggle.addEventListener("click", () => setHandlesVisible(!handlesVisible));
         return handle;
     }
 
@@ -249,7 +270,9 @@ window.posterSizingReady = (async () => {
         } else if (handle.kind === "bottom") {
             sizing.bottom = clamp(value - delta / size, 0, 0.15);
         } else if (handle.kind === "split") {
-            sizing[handle.id] = clamp(value + delta / pair, 0.25, 0.75);
+            const share = clamp(value + delta / pair, 0.25, 0.75);
+            if (legacySplit(handle.id)) sizing[handle.id] = share;
+            else (sizing.splits ??= {})[handle.id] = share;
         } else {
             const widths = value.slice();
             const minimum = bounds(layout).width * 0.2;
@@ -263,10 +286,14 @@ window.posterSizingReady = (async () => {
         changed();
     }
 
-    addHandle("left", "x", "Left column width", panes[0], panes[1], "columns");
-    addHandle("right", "x", "Right column width", panes[1], panes[2], "columns");
+    for (let index = 0; index < panes.length - 1; index++) {
+        const id = index === 0 ? "left" : "right";
+        addHandle(id, "x", `${id === "left" ? "Left" : "Right"} column width`,
+            panes[index], panes[index + 1], "columns");
+    }
     if (bottom) {
-        addHandle("bottom", "y", "Bottom pane height", panes[0], bottom, "bottom");
+        addHandle("bottom", "y", "Bottom pane height", panes[0], bottom, "bottom",
+            null, null, panes);
     }
     if (bottom?.classList.contains("horizontal")) {
         const containers = [bottom, ...bottom.querySelectorAll(".section-parent")];
@@ -282,29 +309,33 @@ window.posterSizingReady = (async () => {
             }
         }
     }
-    const introduction = layout.querySelector("#introduction");
-    const methods = layout.querySelector("#methods");
-    if (introduction && methods && introduction.nextElementSibling === methods
-        && getComputedStyle(introduction.parentElement).flexDirection === "column") {
-        splitHandles.push(addHandle("introduction", "y", "Introduction and Materials and Methods height",
-            introduction, methods, "split"));
-    }
-    const conclusions = layout.querySelector("#conclusions");
-    const conclusionNext = conclusions?.nextElementSibling;
-    if (conclusions && conclusionNext
-        && (conclusionNext.id === "citations-acknowledgements-information-parent"
-            || conclusionNext.id === "information")
-        && getComputedStyle(conclusions.parentElement).flexDirection === "column") {
-        const label = conclusionNext.id === "information" ? "information" : "citations";
-        splitHandles.push(addHandle("conclusions", "y", `Conclusions and ${label} height`,
-            conclusions, conclusionNext, "split"));
+    for (const pane of panes) {
+        if (getComputedStyle(pane).flexDirection !== "column") continue;
+        const items = children(pane);
+        for (let index = 0; index < items.length - 1; index++) {
+            const first = items[index];
+            const second = items[index + 1];
+            const name = element => {
+                const section = element.matches(".section-parent") ? children(element)[0] : element;
+                return section.id === "methods" ? "Materials and Methods" : section.id.replaceAll("-", " ");
+            };
+            const firstName = name(first);
+            const label = `${firstName[0].toUpperCase()}${firstName.slice(1)} and ${name(second)} height`;
+            splitHandles.push(addHandle(first.id, "y", label, first, second, "split"));
+        }
     }
     function position() {
         const layoutBounds = bounds(layout);
         const zoom = scale();
         overlay.style.setProperty("--resize-handle-size", `${Math.max(16, 8 / zoom)}px`);
         for (const handle of handles) {
-            const first = bounds(handle.first);
+            const firstBounds = handle.firstGroup.map(bounds);
+            const first = {
+                left: Math.min(...firstBounds.map(rect => rect.left)),
+                right: Math.max(...firstBounds.map(rect => rect.right)),
+                top: Math.min(...firstBounds.map(rect => rect.top)),
+                bottom: Math.max(...firstBounds.map(rect => rect.bottom)),
+            };
             const second = bounds(handle.second);
             let left, top, width, height;
             if (handle.axis === "x") {
@@ -317,10 +348,9 @@ window.posterSizingReady = (async () => {
                     width = 8 * zoom;
                 }
             } else {
-                left = handle.kind === "bottom" ? layoutBounds.left : Math.max(first.left, second.left);
+                left = Math.max(first.left, second.left);
                 top = first.bottom;
-                width = handle.kind === "bottom" ? layoutBounds.width
-                    : Math.min(first.right, second.right) - left;
+                width = Math.min(first.right, second.right) - left;
                 height = second.top - first.bottom;
             }
             Object.assign(handle.gutter.style, {
