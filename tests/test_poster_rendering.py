@@ -479,6 +479,82 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(qr["height"], content["height"], delta=0.1)
         self.assertAlmostEqual(qr["x"] + qr["width"] + 32, content["x"], delta=0.1)
 
+    async def test_automatic_qr_fits_or_warns_at_printed_minimum(self) -> None:
+        await self.page.set_content("""
+            <div id="poster-content" style="transform-origin: top left">
+                <section id="information" class="section" style="height: 400px; width: 700px">
+                    <div class="header">Additional Information</div>
+                    <div class="additional-information-qr"><img alt="QR code"></div>
+                    <div class="content">Contact details</div>
+                </section>
+            </div>
+            <output id="qr-size-warning"></output>
+        """)
+        for stylesheet in ("layout.css", "graphics.css"):
+            await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-qrcode.js"))
+        warning = self.page.locator("#qr-size-warning")
+        qr = self.page.locator(".additional-information-qr")
+        section = self.page.locator("#information")
+        await self.page.wait_for_function(
+            "() => document.querySelector('.additional-information-qr').style.getPropertyValue('--qr-min-size')"
+        )
+        self.assertEqual(await warning.inner_text(), "")
+        self.assertLessEqual(
+            (await qr.bounding_box())["x"] + (await qr.bounding_box())["width"],
+            (await section.bounding_box())["x"] + (await section.bounding_box())["width"],
+        )
+
+        await section.evaluate("element => element.style.height = '180px'")
+        await self.page.wait_for_function("() => document.getElementById('qr-size-warning').textContent")
+        self.assertGreaterEqual((await qr.bounding_box())["height"], 96)
+        await section.evaluate("element => element.style.height = '400px'")
+        await self.page.wait_for_function("() => !document.getElementById('qr-size-warning').textContent")
+
+        await section.evaluate("element => element.style.width = '250px'")
+        await self.page.wait_for_function("() => document.getElementById('qr-size-warning').textContent")
+        self.assertIn("1 inch", await warning.inner_text())
+        self.assertGreaterEqual((await qr.bounding_box())["width"], 96)
+        self.assertGreaterEqual((await qr.bounding_box())["height"], 96)
+
+        await self.page.locator("#poster-content").evaluate(
+            "element => element.style.transform = 'scale(0.5)'",
+        )
+        await self.page.wait_for_function("""() =>
+            parseFloat(document.querySelector('.additional-information-qr').style.getPropertyValue('--qr-min-size')) === 192
+        """)
+        self.assertGreaterEqual((await qr.bounding_box())["width"], 96)
+        self.assertGreaterEqual((await qr.bounding_box())["height"], 96)
+        await section.evaluate("element => { element.style.width = '1400px'; element.style.height = '800px'; }")
+        await self.page.wait_for_function("() => !document.getElementById('qr-size-warning').textContent")
+
+    async def test_preview_qr_warns_when_its_section_is_too_small(self) -> None:
+        await self.page.set_content("""
+            <output id="qr-size-warning"></output>
+            <article class="poster-document">
+                <div class="poster-sections">
+                    <section style="height: 400px; width: 700px">
+                        <h2>Additional Information</h2>
+                        <div class="additional-information-qr"><img alt="QR code"></div>
+                        <div class="section-content">Contact details</div>
+                    </section>
+                </div>
+            </article>
+        """)
+        for stylesheet in ("pages/poster-document.css", "graphics.css"):
+            await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-qrcode.js"))
+        section = self.page.locator(".poster-sections > section")
+        await self.page.wait_for_function(
+            "() => document.querySelector('.additional-information-qr').style.getPropertyValue('--qr-min-size')"
+        )
+        self.assertEqual(await self.page.locator("#qr-size-warning").inner_text(), "")
+        await section.evaluate("element => element.style.width = '180px'")
+        await self.page.wait_for_function("() => document.getElementById('qr-size-warning').textContent")
+        bounds = await self.page.locator(".additional-information-qr").bounding_box()
+        self.assertGreaterEqual(bounds["width"], 96)
+        self.assertGreaterEqual(bounds["height"], 96)
+
     async def test_colored_section_headers_reach_edges_after_theme_apply(self) -> None:
         await self.editor("arena")
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-editor.js"))

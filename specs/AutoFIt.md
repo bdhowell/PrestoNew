@@ -11,9 +11,10 @@
     - Abstract pane
 1. Font size (75% to 125%)
 2. Line spacing (controlled by `line_spacing` variable)
-3. `<br>` tag display style (controlled by changing from 'block' to 'none' and vice versa)
-4. `<br>` tag vertical spacing (controlled by `sentence_separation` variable)
-5. Graphic size adjustment (controlled by `graphic_size` variable)
+3. Exploding lists
+4. `<br>` tag display style (controlled by changing from 'block' to 'none' and vice versa)
+5. `<br>` tag vertical spacing (controlled by `sentence_separation` variable)
+6. Graphic size adjustment (controlled by `graphic_size` variable)
 
 # Results Graphic
 

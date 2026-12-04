@@ -348,6 +348,11 @@ input[name="height"] {
     margin-left: 0.75rem;
 }
 
+#qr-size-warning:not(:empty) {
+    color: #fff3a3;
+    max-width: 24rem;
+}
+
 .content code {
     font-family: var(--monospace-font-face, monospace);
 }
@@ -697,7 +702,7 @@ input[name="height"] {
 
 #information:has(> .additional-information-qr) {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     row-gap: 1rem;
     min-width: 0;
@@ -712,10 +717,10 @@ input[name="height"] {
 #information > .additional-information-qr {
     grid-column: 1;
     grid-row: 2;
+    align-self: center;
     height: 100%;
-    aspect-ratio: 1;
-    min-width: 0;
-    min-height: 0;
+    min-width: var(--qr-min-size, 96px);
+    min-height: var(--qr-min-size, 96px);
     margin-right: 2rem;
     transform: translateY(-1rem);
 }

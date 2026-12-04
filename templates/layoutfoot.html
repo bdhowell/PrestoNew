@@ -55,9 +55,11 @@
             <button id="download" aria-label="Download Poster" title="Download Poster"><i class="fa-solid fa-download"></i></button>
             {% endif %}
             <output id="content-save-status" role="status" aria-live="polite"></output>
+            <output id="qr-size-warning" role="status" aria-live="polite"></output>
         </div>
         {% else %}
         <output id="content-save-status" role="status" aria-live="polite"></output>
+        <output id="qr-size-warning" role="status" aria-live="polite"></output>
         {% endif %}
         <div id="zoom-controls">
             <label for="poster-zoom">Zoom</label>

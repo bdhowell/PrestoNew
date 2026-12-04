@@ -1,0 +1,10 @@
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+    gap: var(--gutter);
+  }
+
+  #pane3 {
+    grid-column: 1 / -1;
+  }
+  

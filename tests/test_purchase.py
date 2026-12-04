@@ -428,6 +428,47 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                         await poster_rendering.poster_pdf(rendered)
                     pdf.assert_not_awaited()
 
+    async def test_pdf_preserves_minimum_printed_qr_size(self) -> None:
+        geometry = {
+            "scale": 0.3, "header": 0.2, "layout": 0.8,
+            "columns": [0.25, 0.5, 0.25], "rows": [0.7, 0.3],
+            "vertical": {"pane0": [0.4, 0.6], "pane1": [1], "pane2": [1]},
+            "horizontal": {"pane3": [0.3, 0.3, 0.4]},
+        }
+        poster = replace(DRAFT, template="arena", layout_geometry={"arena": geometry})
+        store = AsyncMock()
+        store.get.return_value = poster
+        store.section_aliases.return_value = {}
+        store.content.return_value = ([("qrcode", "https://example.test")], [])
+        with patch.object(posters, "store", return_value=store), patch.object(
+            layout, "balance_header_widths", AsyncMock(return_value={"#title": 80, "#authors": 90}),
+        ):
+            rendered = await layout.layout("arena", 11, uid=7)
+
+        new_page = Browser.new_page
+        original_pdf = Page.pdf
+        sizes = []
+
+        async def configured_page(browser, *args, **kwargs):
+            page = await new_page(browser, *args, **kwargs)
+            await page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(
+                content_type="text/css", body="",
+            ))
+            return page
+
+        async def measured_pdf(page, *args, **kwargs):
+            sizes.append(await page.locator(".additional-information-qr img").evaluate("""image => {
+                const bounds = image.getBoundingClientRect();
+                return [bounds.width, bounds.height];
+            }"""))
+            return await original_pdf(page, *args, **kwargs)
+
+        with patch.object(Browser, "new_page", configured_page), patch.object(Page, "pdf", measured_pdf):
+            result = await poster_rendering.poster_pdf(rendered)
+        self.assertTrue(result.startswith(b"%PDF-"))
+        self.assertEqual(len(sizes), 1)
+        self.assertGreaterEqual(min(sizes[0]), 95.99)
+
     async def test_pdf_matches_customized_editor_geometry_and_font_metrics(self) -> None:
         geometry = {
             "scale": 0.3, "header": 0.2, "layout": 0.8,

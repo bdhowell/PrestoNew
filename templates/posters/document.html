@@ -7,9 +7,11 @@
     <link rel="stylesheet" href="/static/css/fonts.css">
     <link rel="stylesheet" href="/static/css/pages/poster-document.css">
     <link rel="stylesheet" href="/static/css/graphics.css">
+    <script src="/static/javascript/layout-qrcode.js" defer></script>
     {% include "mathjax.html" %}
 </head>
 <body>
+<output id="qr-size-warning" role="status" aria-live="polite"></output>
 <article class="poster-document {{ theme }} {{ fonts }} {{ layout }}" style="width: {{ width }}px; height: {{ height }}px; --poster-font-scale: {{ poster.font_scale }}; --sections-font-scale: {{ poster.font_sizes.sections }}; --title-font-scale: {{ poster.font_sizes.title }}; --authors-font-scale: {{ poster.font_sizes.authors }}" data-width="{{ width }}" data-height="{{ height }}">
     <header>
         <h1>{{ poster.name }}</h1>

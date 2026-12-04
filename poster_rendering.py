@@ -103,6 +103,8 @@ async def poster_thumbnail(rendered: str, *, logo: str | None = None) -> bytes:
     document = dom.document_fromstring(rendered)
     if document.xpath('//*[@id="poster-canvas"]'):
         return await _render_poster(rendered, logo=logo, thumbnail=True)
+    for script in document.xpath('//script[@src="/static/javascript/layout-qrcode.js"]'):
+        script.getparent().remove(script)
     for link in document.xpath("//link[@rel='stylesheet']"):
         href = link.get("href", "")
         if href.startswith("/static/"):
@@ -242,11 +244,16 @@ async def _render_poster(
                 del script.attrib["src"]
             elif src != "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js":
                 script.getparent().remove(script)
-        for name in ("layout-authors", "layout-geometry", "layout-resize"):
+        for name in ("layout-authors", "layout-geometry", "layout-resize", "layout-qrcode"):
             script = etree.Element("script")
             script.text = (ROOT / f"static/javascript/{name}.js").read_text()
             document.find("body").append(script)
     else:
+        for script in document.xpath('//script[@src="/static/javascript/layout-qrcode.js"]'):
+            script.text = (ROOT / "static/javascript/layout-qrcode.js").read_text()
+            del script.attrib["src"]
+            script.getparent().remove(script)
+            document.find("body").append(script)
         posters = document.xpath(
             ".//article[contains(concat(' ', normalize-space(@class), ' '), ' poster-document ')]"
         )
@@ -292,6 +299,7 @@ async def _render_poster(
                 raise ValueError("Poster font stylesheet could not be loaded")
             if print_render:
                 await page.evaluate("() => window.posterSizingReady")
+                await page.evaluate("() => window.updatePosterQrSize()")
             await page.evaluate("""async () => {
                 await document.fonts.ready;
                 if (Array.from(document.fonts).some(font => font.status === "error")) {
@@ -299,6 +307,8 @@ async def _render_poster(
                 }
                 if (window.MathJax?.startup?.promise) await window.MathJax.startup.promise;
             }""")
+            if not print_render:
+                await page.evaluate("() => window.updatePosterQrSize?.()")
             if any(
                 urlsplit(url).hostname in ("fonts.googleapis.com", "fonts.gstatic.com")
                 for url in failed_assets

@@ -12,7 +12,8 @@ from psycopg import sql
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from lxml import html
-from starlette.requests import HTTPConnection
+from playwright.sync_api import sync_playwright
+from starlette.requests import HTTPConnection, Request
 
 import content
 import layout as routes
@@ -678,30 +679,121 @@ class LayoutRouteTests(unittest.TestCase):
             [],
         )
         self.assertFalse(document.xpath('//*[@id="template-selection-apply"]'))
-        self.assertEqual(current[0].xpath('.//span[@class="template-current-label"]/text()'),
-                         ["Current template"])
+        self.assertEqual(current[0].xpath('.//span[@class="template-current-label"]')[0].text_content().strip(),
+                         "Current template")
         preview = current[0].xpath('.//span[@class="template-preview"]')[0]
         self.assertIn("0.75000", preview.get("style"))
-        self.assertEqual(
-            current[0].xpath('.//span[contains(@class, "sample-section")]/text()'),
-            ["Introduction", "Materials and Methods", "Results", "Conclusion",
-             "Literature Cited", "Ack\u00adnowl\u00adedg\u00adements", "Additional Information"],
-        )
-        acknowledgements = current[0].xpath(
-            './/span[contains(@class, "sample-section-acknowledgements")]',
-        )[0]
-        self.assertEqual(acknowledgements.text, "Ack\u00adnowl\u00adedg\u00adements")
-        self.assertEqual(acknowledgements.get("lang"), "en")
-        section_group = current[0].xpath('.//span[@class="sample-section-group"]')
-        self.assertEqual(len(section_group), 1)
-        self.assertEqual(
-            section_group[0].xpath('./span[contains(@class, "sample-section")]/text()'),
-            ["Literature Cited", "Ack\u00adnowl\u00adedg\u00adements", "Additional Information"],
-        )
+        self.assertEqual(len(preview.xpath('./iframe[@srcdoc]')), 1)
         self.assertEqual(
             document.get_element_by_id("template-selection").xpath('.//a[@href]/@href'),
             ["/layout/dimensions?from=editor"],
         )
+
+    def test_template_examples_follow_layout_and_poster_appearance(self) -> None:
+        self.store.get.return_value = replace(
+            DRAFT, template="central", theme="red", fonts="modern",
+            theme_settings={"corners": "rounded", "colored_section_headers": True},
+        )
+        document = html.fromstring(self.client.get("/layout/template").text)
+        for name in ("central", "vertical"):
+            with self.subTest(template=name):
+                frame = document.xpath(f'//button[@data-template="{name}"]//iframe')[0]
+                example = html.document_fromstring(frame.get("srcdoc"))
+                self.assertEqual(
+                    example.find("body").get("class").split(),
+                    ["red", "corners-rounded", "colored-section-headers", "modern"],
+                )
+                self.assertTrue(example.xpath(f'//link[@href="/static/css/layouts/{name}.css"]'))
+                actual = routes.templates.env.get_template(f"layouts/{name}.html").render(
+                    request=Request({"type": "http", "headers": [], "state": {}}),
+                    poster=self.store.get.return_value, layout_template=name, read_only=True,
+                )
+                source = html.document_fromstring(actual).get_element_by_id("layout")
+                for pane in source.xpath('.//*[@data-sections]'):
+                    rendered_pane = example.get_element_by_id(pane.get("id"))
+                    self.assertEqual(rendered_pane.get("data-sections"), pane.get("data-sections"))
+                    self.assertEqual(rendered_pane.get("class"), pane.get("class"))
+                    for section in pane.get("data-sections").replace("|", ",").split(","):
+                        self.assertTrue(rendered_pane.xpath(f'.//*[@id="{section.strip()}"]'))
+                self.assertEqual(example.get_element_by_id("title").text_content(), "Title")
+                self.assertEqual(example.get_element_by_id("authors").text_content(), "Authors")
+        self.store.content.assert_not_awaited()
+        self.store.section_aliases.assert_not_awaited()
+
+    def test_template_examples_update_when_layout_changes(self) -> None:
+        self.store.get.return_value = replace(DRAFT, template="central")
+        original_get_template = routes.templates.env.get_template
+        source = (Path(__file__).resolve().parent.parent / "templates/layouts/vertical.html").read_text()
+        updated = routes.templates.env.from_string(
+            source.replace('data-sections="results"', 'data-sections="results,abstract"')
+        )
+
+        def get_template(name, *args, **kwargs):
+            return updated if name == "layouts/vertical.html" else original_get_template(name, *args, **kwargs)
+
+        with patch.object(routes.templates.env, "get_template", side_effect=get_template):
+            document = html.fromstring(self.client.get("/layout/template").text)
+        frame = document.xpath('//button[@data-template="vertical"]//iframe')[0]
+        example = html.document_fromstring(frame.get("srcdoc"))
+        self.assertEqual(example.get_element_by_id("abstract").xpath('./div[@class="header"]/text()'), ["Abstract"])
+
+    def test_template_examples_render_poster_appearance_and_fit(self) -> None:
+        self.store.get.return_value = replace(DRAFT, template="central", theme="red", fonts="modern")
+        document = html.document_fromstring(self.client.get("/layout/template").text)
+        for script in document.xpath("//script"):
+            script.getparent().remove(script)
+        page_html = html.tostring(document, encoding="unicode")
+        root = Path(__file__).resolve().parent.parent
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1200, "height": 900})
+
+                def serve(route):
+                    path = route.request.url.split("?", 1)[0].removeprefix("http://poster.test")
+                    if path == "/layout/template":
+                        route.fulfill(content_type="text/html", body=page_html)
+                    elif path.startswith("/static/") and ".." not in path:
+                        asset = root / path.lstrip("/")
+                        if asset.is_file():
+                            route.fulfill(path=str(asset))
+                        else:
+                            route.abort()
+                    else:
+                        route.abort()
+
+                page.route("**/*", serve)
+                page.goto("http://poster.test/layout/template")
+                for name in ("central", "vertical"):
+                    frame = page.frame_locator(f'button[data-template="{name}"] iframe')
+                    canvas = frame.locator("#poster-canvas")
+                    canvas.wait_for()
+                    page.wait_for_function(
+                        """name => {
+                            const frame = document.querySelector(`button[data-template="${name}"] iframe`);
+                            const canvas = frame.contentDocument.querySelector("#poster-canvas");
+                            return canvas && canvas.style.transform.startsWith("scale(");
+                        }""",
+                        arg=name,
+                    )
+                    self.assertEqual(canvas.evaluate(
+                        "element => getComputedStyle(element).getPropertyValue('--border-color').trim()"
+                    ), "#b52e32")
+                    self.assertIn("Inter", canvas.evaluate(
+                        "element => getComputedStyle(element).getPropertyValue('--body-font-face')"
+                    ))
+                    size = canvas.evaluate("""element => {
+                        const canvas = element.getBoundingClientRect();
+                        const viewport = document.getElementById("poster-container").getBoundingClientRect();
+                        return {width: canvas.width, height: canvas.height,
+                                viewportWidth: viewport.width, viewportHeight: viewport.height};
+                    }""")
+                    self.assertGreater(size["width"], 0)
+                    self.assertLessEqual(size["width"], size["viewportWidth"] + 1)
+                    self.assertLessEqual(size["height"], size["viewportHeight"] + 1)
+            finally:
+                browser.close()
 
     def test_template_page_cancel_ignores_external_referer(self) -> None:
         document = html.fromstring(self.client.get(

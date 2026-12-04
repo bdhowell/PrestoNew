@@ -120,7 +120,8 @@ From the editor's Dimensions button, the page outlines the current size, units,
 and orientation, including square sizes, and offers Return to Poster on the page
 and in Wikkit. A successful change returns to the editor; the setup flow continues
 to content upload. On the template page, select a design and use Continue or
-Return to save it and proceed.
+Return to save it and proceed. Examples use the current layout templates and
+the poster's saved font and theme, and refresh whenever the page is opened.
 
 The editor balances authors across the available header lines when the layout or
 author font size changes.
@@ -289,6 +290,11 @@ Conclusion offer math expressions. Literature Cited, Acknowledgements, and
 the QR-code input do not accept graphics. Additional Information accepts a
 single locally generated QR code; replacing it updates the stored source and
 section together.
+
+The QR code generated from the QR-code content section fits beside Additional
+Information while retaining a minimum printed size of 1 inch including its
+white border. If that space is too small, a warning asks you to enlarge the
+section; scan reliability also depends on the encoded content and viewing distance.
 
 Click an inserted graphic to show its resize handles and Move control. Drag the
 graphic itself or its Move control to position it in the text, and use the

@@ -123,7 +123,7 @@ def horizontal_resize_groups(document: etree._Element) -> dict[str, int]:
 
 async def layout(
     template: str, pid: int, *, uid: int, request: Request | None = None,
-    read_only: bool = False,
+    read_only: bool = False, example: bool = False,
 ) -> str:
     """Render a fresh template, using the trusted owner's ID for all database reads."""
     if template not in posters.TEMPLATES:
@@ -131,8 +131,13 @@ async def layout(
     poster = await posters.store().get(uid, pid)
     if poster is None:
         raise HTTPException(404, "Poster not found")
-    sections, authors = await posters.store().content(uid, pid)
-    aliases = await posters.store().section_aliases(uid, pid)
+    if example:
+        sections = [("title", "Title")]
+        authors = [("Authors", "")]
+        aliases = {}
+    else:
+        sections, authors = await posters.store().content(uid, pid)
+        aliases = await posters.store().section_aliases(uid, pid)
     values = {which: graphics.clean_section(value) for which, value in sections}
     try:
         additional_information_qr = graphics.additional_information_qr(
@@ -163,7 +168,9 @@ async def layout(
         font_sets=posters.installed_fonts(),
     )
     document = dom.document_fromstring(raw)
-    sizing = posters.LayoutSizing.model_validate((poster.layout_settings or {}).get(template, {}))
+    sizing = posters.LayoutSizing.model_validate(
+        {} if example else (poster.layout_settings or {}).get(template, {})
+    )
     layout_element = document.get_element_by_id("layout")
     layout_element.set("data-resize-settings", sizing.model_dump_json())
     layout_element.set("data-pid", str(pid))
@@ -171,11 +178,11 @@ async def layout(
     layout_element.set("data-template", template)
     layout_element.set("data-graphics-safe-dpi", str(graphics.GRAPHICS_SAFE_DPI))
     layout_element.set("data-profile-validation-interval", str(profile_validation_interval()))
-    geometry = (poster.layout_geometry or {}).get(template)
+    geometry = None if example else (poster.layout_geometry or {}).get(template)
     layout_element.set("data-initial-geometry", (
         posters.LayoutGeometry.model_validate(geometry).model_dump_json() if geometry is not None else "null"
     ))
-    if poster.logo:
+    if poster.logo and not example:
         logo = document.get_element_by_id("logo")
         etree.SubElement(logo, "img", src=f"/layout/logo?pid={pid}", alt="Poster logo")
     for pane in document.xpath('//*[@data-sections or @data-section]'):
@@ -250,6 +257,16 @@ async def layout(
     if read_only or poster.purchased:
         for element in document.xpath('//*[@contenteditable]'):
             element.set("contenteditable", "false")
+    if example:
+        for script in document.xpath("//script"):
+            script.getparent().remove(script)
+        body = document.find("body")
+        for child in list(body):
+            if child.get("id") not in ("poster-container", "controls"):
+                body.remove(child)
+        document.get_element_by_id("controls").set("style", "display: none")
+        etree.SubElement(body, "script", src="/static/javascript/layout-zoom.js")
+        return etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
     rendered = etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
     widths = await balance_header_widths(rendered, width * 96)
     for selector, percentage in widths.items():
@@ -371,12 +388,22 @@ async def template_page(request: Request) -> Response:
     from_dimensions = origin == "dimensions" or (
         origin != "editor" and cancel.path == "/layout/dimensions" and not cancel_from_editor
     )
+    try:
+        examples = {
+            template: await layout(template, poster.pid, uid=uid_for(request), request=request,
+                                   read_only=True, example=True)
+            for template in display_templates
+        }
+    except (psycopg.Error, OSError, ValueError):
+        logger.exception("Could not render template examples for poster %s", poster.pid)
+        raise HTTPException(503, "The template examples could not be loaded.") from None
     await common.resume(request)
     return render_page(
         request, "layout/template.html", "layout-template-select",
         poster=poster, orientation=orientation, display_dimensions=display_dimensions,
         available_templates=available_templates,
         display_templates=display_templates,
+        examples=examples,
         cancel_url=cancel_url, from_dimensions=from_dimensions,
     )
 
