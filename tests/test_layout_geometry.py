@@ -151,7 +151,7 @@ class GeometryStorageTests(unittest.IsolatedAsyncioTestCase):
             geometry = posters.LayoutGeometry.model_validate(GEOMETRY)
             self.assertEqual(await store.set_layout_geometry(7, 11, "arena", geometry), geometry)
             statement, params = connection.execute.await_args.args
-            self.assertIn("p.uid = %s AND p.pid = %s", statement)
+            self.assertIn("poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s", statement)
             self.assertIn("coalesce(p.template, 'arena') = %s", statement)
             self.assertIn("NOT EXISTS", statement)
             self.assertIn("(excluded.settings->'layout-geometry') || CASE", statement)
@@ -474,7 +474,9 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await toggle.get_attribute("aria-label"),
                          "Resize conclusions and information height")
         await toggle.scroll_into_view_if_needed()
-        box = await toggle.bounding_box()
+        await toggle.click()
+        handle = self.page.locator("#resize-conclusions")
+        box = await handle.bounding_box()
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         await self.page.mouse.move(x, y)
         await self.page.mouse.down()

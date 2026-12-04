@@ -88,18 +88,19 @@ async function harness() {
 
 test("a held gutter drag shows only its handle and saves final sizing on release", async () => {
     const h = await harness();
-    const [surface, handle] = h.gutters[0].children;
+    const [, handle] = h.gutters[0].children;
     const otherHandle = h.gutters[1].children[1];
-    surface.emit("pointerdown");
+    handle.hidden = false;
+    handle.emit("pointerdown");
     assert.equal(handle.hidden, false);
     assert.equal(otherHandle.hidden, true);
-    surface.emit("pointermove", {clientX: 320});
+    handle.emit("pointermove", {clientX: 320});
     await h.runTimers();
     assert.deepEqual(h.requests, []);
-    surface.emit("pointermove", {clientX: 340});
+    handle.emit("pointermove", {clientX: 340});
     await h.runTimers();
     assert.deepEqual(h.updates, []);
-    surface.emit("pointerup", {clientX: 340});
+    handle.emit("pointerup", {clientX: 340});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(handle.hidden, true);
     assert.equal(h.requests.length, 1);
@@ -110,15 +111,17 @@ test("a held gutter drag shows only its handle and saves final sizing on release
 
 test("cancelling a drag saves once, while a press without movement does not save", async () => {
     const h = await harness();
-    const [surface, handle] = h.gutters[0].children;
-    surface.emit("pointerdown");
-    surface.emit("pointerup");
+    const [, handle] = h.gutters[0].children;
+    handle.hidden = false;
+    handle.emit("pointerdown");
+    handle.emit("pointerup");
     assert.equal(handle.hidden, true);
     assert.equal(h.requests.length, 0);
-    surface.emit("pointerdown");
-    surface.emit("pointermove", {clientX: 320});
-    surface.emit("pointercancel");
-    surface.emit("lostpointercapture");
+    handle.hidden = false;
+    handle.emit("pointerdown");
+    handle.emit("pointermove", {clientX: 320});
+    handle.emit("pointercancel");
+    handle.emit("lostpointercapture");
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(handle.hidden, true);
     assert.equal(h.requests.length, 1);

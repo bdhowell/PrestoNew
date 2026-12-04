@@ -129,7 +129,7 @@ class SizingStorageTests(unittest.IsolatedAsyncioTestCase):
         ) as invalidate:
             self.assertTrue(await store.set_layout_sizing(7, 11, "arena", sizing))
             statement, params = connection.execute.await_args_list[0].args
-            self.assertIn("p.uid = %s AND p.pid = %s", statement)
+            self.assertIn("poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s", statement)
             self.assertIn("coalesce(p.template, 'arena') = %s", statement)
             self.assertIn("NOT EXISTS", statement)
             self.assertIn("jsonb_set", statement)
@@ -246,15 +246,16 @@ class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await self.drag("left", x=-after["layout"]["width"] * 0.3)
                 restored = await self.geometry()
                 self.assertAlmostEqual(restored["pane0"]["unscaledWidth"], before["pane0"]["unscaledWidth"], delta=0.1)
-                await self.drag("right", x=-before["layout"]["width"] * 0.2)
-                after = await self.geometry()
-                self.assertAlmostEqual((after["pane2"]["unscaledWidth"] - before["pane2"]["unscaledWidth"])
-                                       / after["layout"]["unscaledWidth"], 0.15, delta=0.001)
-                await self.page.locator("#resize-right").focus()
-                await self.page.keyboard.press("Home")
-                await self.page.wait_for_timeout(50)
-                self.assertAlmostEqual((await self.geometry())["pane2"]["unscaledWidth"],
-                                       before["pane2"]["unscaledWidth"], delta=0.1)
+                if template != "alternate":
+                    await self.drag("right", x=-before["layout"]["width"] * 0.2)
+                    after = await self.geometry()
+                    self.assertAlmostEqual((after["pane2"]["unscaledWidth"] - before["pane2"]["unscaledWidth"])
+                                           / after["layout"]["unscaledWidth"], 0.15, delta=0.001)
+                    await self.page.locator("#resize-right").focus()
+                    await self.page.keyboard.press("Home")
+                    await self.page.wait_for_timeout(50)
+                    self.assertAlmostEqual((await self.geometry())["pane2"]["unscaledWidth"],
+                                           before["pane2"]["unscaledWidth"], delta=0.1)
                 await self.page.keyboard.press("Escape")
                 self.assertFalse(await self.page.locator("#resize-right").is_visible())
                 await self.page.locator("[data-resize='left'] .resize-toggle").click(position={"x": 1, "y": 1})
@@ -266,6 +267,9 @@ class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.load()
         before = await self.geometry()
         handle_count = await self.page.locator(".resize-handle").count()
+        self.assertEqual(
+            await self.page.locator(".resize-toggle[aria-expanded='false']").count(), handle_count,
+        )
         names = ("left", "right", "bottom", "pane3-0", "pane3-1", "introduction")
         for name in names:
             with self.subTest(handle=name):

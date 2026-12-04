@@ -22,6 +22,7 @@ window.posterSizingReady = (async () => {
     const splitHandles = [];
     const rows = [];
     let dragging = null;
+    let handlesVisible = false;
     let pending = false;
     let saving = false;
     let dirty = false;
@@ -138,6 +139,23 @@ window.posterSizingReady = (async () => {
         position();
     }
 
+    function setHandlesVisible(visible) {
+        handlesVisible = visible;
+        for (const handle of handles) {
+            handle.separator.hidden = !visible;
+            handle.toggle.setAttribute("aria-expanded", String(visible));
+        }
+    }
+
+    function showOnlyHandle(activeHandle) {
+        handlesVisible = false;
+        for (const handle of handles) {
+            const visible = handle === activeHandle;
+            handle.separator.hidden = !visible;
+            handle.toggle.setAttribute("aria-expanded", String(visible));
+        }
+    }
+
     function addHandle(id, axis, label, first, second, kind, row = null, index = null) {
         const gutter = document.createElement("div");
         gutter.className = `resize-gutter resize-${axis}`;
@@ -146,7 +164,8 @@ window.posterSizingReady = (async () => {
         toggle.type = "button";
         toggle.className = "resize-toggle";
         toggle.setAttribute("aria-label", `Resize ${label.toLowerCase()}`);
-        toggle.title = "Press and drag to resize. Use arrow keys to resize; Home/End set limits.";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.title = "Show or hide resize handles. Use arrow keys to resize; Home/End set limits.";
         const separator = document.createElement("div");
         separator.id = `resize-${id}`;
         separator.className = "resize-handle";
@@ -166,7 +185,6 @@ window.posterSizingReady = (async () => {
             if (event.button !== 0 || dragging) return;
             const firstBounds = bounds(first);
             const secondBounds = bounds(second);
-            for (const item of handles) item.separator.hidden = item !== handle;
             dragging = {
                 handle, pointer: event.pointerId,
                 start: event[axis === "x" ? "clientX" : "clientY"],
@@ -176,10 +194,10 @@ window.posterSizingReady = (async () => {
                     : firstBounds.height + secondBounds.height,
                 moved: false,
             };
+            showOnlyHandle(handle);
             clearTimeout(timer);
             event.currentTarget.setPointerCapture(event.pointerId);
-            if (event.currentTarget === separator) separator.focus();
-            else toggle.focus();
+            separator.focus();
             event.preventDefault();
         }
         function moveDrag(event) {
@@ -196,22 +214,20 @@ window.posterSizingReady = (async () => {
             dragging = null;
             if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
             if (document.activeElement === separator) toggle.focus();
-            for (const item of handles) item.separator.hidden = true;
+            setHandlesVisible(false);
             if (moved || dirty) {
                 clearTimeout(timer);
                 save();
             }
         }
-        for (const target of [toggle, separator]) {
-            target.addEventListener("pointerdown", startDrag);
-            target.addEventListener("pointermove", moveDrag);
-            target.addEventListener("pointerup", finish);
-            target.addEventListener("pointercancel", finish);
-            target.addEventListener("lostpointercapture", finish);
+        separator.addEventListener("pointerdown", startDrag);
+        separator.addEventListener("pointermove", moveDrag);
+        for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+            separator.addEventListener(type, finish);
         }
         function resizeByKeyboard(event) {
             if (event.key === "Escape") {
-                for (const item of handles) item.separator.hidden = true;
+                setHandlesVisible(false);
                 event.preventDefault();
                 return;
             }
@@ -231,6 +247,7 @@ window.posterSizingReady = (async () => {
         }
         toggle.addEventListener("keydown", resizeByKeyboard);
         separator.addEventListener("keydown", resizeByKeyboard);
+        toggle.addEventListener("click", () => setHandlesVisible(!handlesVisible));
         return handle;
     }
 
