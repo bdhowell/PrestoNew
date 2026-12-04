@@ -151,7 +151,15 @@ class LayoutSizing(BaseModel):
     bottom: float = Field(default=0, ge=0, le=0.15)
     introduction: float | None = Field(default=None, ge=0.25, le=0.75)
     conclusions: float | None = Field(default=None, ge=0.25, le=0.75)
+    splits: dict[str, Annotated[float, Field(ge=0.25, le=0.75)]] = Field(default_factory=dict)
     sections: dict[str, list[Annotated[float, Field(ge=0.2, le=1)]]] = Field(default_factory=dict)
+
+    @field_validator("splits")
+    @classmethod
+    def split_count(cls, splits: dict[str, float]) -> dict[str, float]:
+        if len(splits) > 20:
+            raise ValueError("Too many section height boundaries.")
+        return splits
 
     @field_validator("sections")
     @classmethod

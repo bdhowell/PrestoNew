@@ -121,6 +121,23 @@ def horizontal_resize_groups(document: etree._Element) -> dict[str, int]:
     return groups
 
 
+def vertical_resize_boundaries(document: etree._Element) -> set[str]:
+    boundaries: set[str] = set()
+    for pane in document.xpath('//*[@id="layout"]/*[@data-sections]'):
+        if "horizontal" in pane.get("class", "").split():
+            continue
+        groups = [
+            [item.strip() for item in group.split("|") if item.strip()]
+            for group in pane.get("data-sections", "").split(",")
+        ]
+        groups = [items for items in groups if items]
+        boundaries.update(
+            items[0] if len(items) == 1 else f"{'-'.join(items)}-parent"
+            for items in groups[:-1]
+        )
+    return boundaries
+
+
 def geometry_matches_layout(document: etree._Element, geometry: posters.LayoutGeometry) -> bool:
     panes = document.xpath('//*[@id="layout"]/*[@data-sections]')
     expected: dict[str, dict[str, int]] = {"vertical": {}, "horizontal": {}}
@@ -559,6 +576,10 @@ async def update_sizing(request: Request) -> JSONResponse:
         if any(group not in groups or len(shares) != groups[group]
                for group, shares in sizing.sections.items()):
             raise HTTPException(422, "Choose a valid row of poster sections.")
+        boundaries = vertical_resize_boundaries(document)
+        if any(boundary not in boundaries or boundary in ("introduction", "conclusions")
+               for boundary in sizing.splits):
+            raise HTTPException(422, "Choose a valid section height boundary.")
         if sizing.bottom and not document.xpath(
             '//*[@id="layout"]/*[contains(concat(" ", normalize-space(@class), " "), " horizontal ")]'
         ):

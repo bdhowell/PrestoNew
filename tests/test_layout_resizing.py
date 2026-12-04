@@ -9,6 +9,7 @@ from lxml import html
 from pydantic import ValidationError
 
 import posters
+import layout
 from tests import test_layout, test_poster_rendering
 
 DRAFT = test_layout.DRAFT
@@ -43,6 +44,7 @@ class SizingRouteTests(unittest.TestCase):
             {"sections": {"pane3": [0.3, 0.3, 0.3]}},
             {"sections": {"pane3": [0.5, 0.5]}},
             {"sections": {"unknown": [0.5, 0.5]}},
+            {"splits": {"unknown": 0.5}}, {"splits": {"methods": 0.2}},
         ):
             with self.subTest(sizing=sizing):
                 self.assertEqual(
@@ -52,6 +54,29 @@ class SizingRouteTests(unittest.TestCase):
         for value in (float("nan"), float("inf"), float("-inf")):
             with self.assertRaises(ValidationError):
                 posters.LayoutSizing(left=value)
+
+    def test_vertical_boundaries_follow_template_structure(self) -> None:
+        document = html.fromstring("""
+            <div id="layout">
+              <div class="pane" data-sections="methods,introduction|results,conclusions"></div>
+              <div class="pane horizontal" data-sections="citations,information"></div>
+            </div>
+        """)
+        self.assertEqual(layout.vertical_resize_boundaries(document),
+                         {"methods", "introduction-results-parent"})
+
+    def test_saves_discovered_vertical_boundary_for_its_template(self) -> None:
+        self.store.set_layout_sizing.return_value = True
+        with patch.object(layout.templates.env, "get_template") as get_template:
+            get_template.return_value.render.return_value = """
+                <div id="layout">
+                  <div class="pane" data-sections="methods,introduction"></div>
+                </div>
+            """
+            response = self.client.post("/layout/sizing", json=self.payload(splits={"methods": 0.6}))
+        self.assertEqual(response.status_code, 200)
+        sizing = self.store.set_layout_sizing.await_args.args[3]
+        self.assertEqual(sizing.splits, {"methods": 0.6})
 
     def test_checks_identity_ownership_template_purchase_and_origin(self) -> None:
         self.uid = None
@@ -174,9 +199,16 @@ class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = test_poster_rendering.TextBalancingTests.asyncSetUp
     editor = test_poster_rendering.TextBalancingTests.editor
 
-    async def load(self, template: str = "arena", sizing: dict | None = None) -> None:
+    async def load(
+        self, template: str = "arena", sizing: dict | None = None, *, reverse_split: bool = False,
+    ) -> None:
         await self.page.goto("about:blank")
         await self.editor(template)
+        if reverse_split:
+            await self.page.evaluate("""() => {
+                const introduction = document.getElementById("introduction");
+                introduction.parentElement.append(introduction);
+            }""")
         await self.page.evaluate("""sizing => {
             window.sizingRequests = [];
             window.fetch = async (url, options) => {
@@ -229,6 +261,78 @@ class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.drag("left", x=before["layout"]["width"] * 0.1)
         await self.page.wait_for_function("sizingRequests.length === 1")
         await self.page.wait_for_function("profileUpdates === 1")
+
+    async def test_gutters_are_discovered_and_span_their_adjacent_areas(self) -> None:
+        for template in posters.TEMPLATES:
+            with self.subTest(template=template):
+                await self.load(template)
+                mismatches = await self.page.evaluate("""() => {
+                    const layout = document.getElementById("layout");
+                    const panes = [...layout.querySelectorAll(":scope > .pane:not(.horizontal)")];
+                    const bottom = layout.querySelector(":scope > .pane.horizontal");
+                    const children = parent => [...parent.children]
+                        .filter(child => child.matches(".section, .section-parent"));
+                    const expected = [];
+                    for (let i = 0; i < panes.length - 1; i++) {
+                        expected.push([i ? "right" : "left", "x", [panes[i]], panes[i + 1]]);
+                    }
+                    if (bottom) expected.push(["bottom", "y", panes, bottom]);
+                    for (const pane of panes) {
+                        const items = children(pane);
+                        for (let i = 0; i < items.length - 1; i++) {
+                            expected.push([items[i].id, "y", [items[i]], items[i + 1]]);
+                        }
+                    }
+                    if (bottom) {
+                        for (const row of [bottom, ...bottom.querySelectorAll(".section-parent")]) {
+                            if (getComputedStyle(row).flexDirection !== "row") continue;
+                            const items = children(row);
+                            for (let i = 0; i < items.length - 1; i++) {
+                                expected.push([`${row.id}-${i}`, "x", [items[i]], items[i + 1]]);
+                            }
+                        }
+                    }
+                    return expected.flatMap(([id, axis, group, next]) => {
+                        const gutter = layout.querySelector(`[data-resize="${id}"]`);
+                        if (!gutter) return [`missing ${id}`];
+                        const rects = group.map(item => item.getBoundingClientRect());
+                        const other = next.getBoundingClientRect();
+                        const actual = gutter.getBoundingClientRect();
+                        const start = axis === "x" ? Math.max(...rects.map(rect => rect.right))
+                            : Math.max(...rects.map(rect => rect.bottom));
+                        const end = axis === "x" ? other.left : other.top;
+                        if (end - start < 4) return [];
+                        const actualStart = axis === "x" ? actual.left : actual.top;
+                        const actualEnd = axis === "x" ? actual.right : actual.bottom;
+                        const crossStart = axis === "x"
+                            ? Math.max(...rects.map(rect => rect.top), other.top)
+                            : Math.max(Math.min(...rects.map(rect => rect.left)), other.left);
+                        const crossEnd = axis === "x"
+                            ? Math.min(...rects.map(rect => rect.bottom), other.bottom)
+                            : Math.min(Math.max(...rects.map(rect => rect.right)), other.right);
+                        const actualCrossStart = axis === "x" ? actual.top : actual.left;
+                        const actualCrossEnd = axis === "x" ? actual.bottom : actual.right;
+                        return Math.abs(actualStart - start) > 1 || Math.abs(actualEnd - end) > 1
+                            || Math.abs(actualCrossStart - crossStart) > 1
+                            || Math.abs(actualCrossEnd - crossEnd) > 1
+                            ? [`misplaced ${id}`] : [];
+                    });
+                }""")
+                self.assertEqual(mismatches, [])
+
+    async def test_split_is_discovered_from_adjacent_sections_and_restored(self) -> None:
+        await self.load(reverse_split=True)
+        self.assertEqual(await self.page.locator("#resize-introduction").count(), 0)
+        self.assertEqual(await self.page.locator("#resize-methods").count(), 1)
+        await self.drag("methods", y=10000)
+        await self.page.wait_for_function("sizingRequests.length > 0")
+        sizing = await self.page.evaluate("sizingRequests.at(-1).data.sizing")
+        self.assertAlmostEqual(sizing["splits"]["methods"], 0.75)
+        await self.load(sizing=sizing, reverse_split=True)
+        geometry = await self.geometry()
+        self.assertAlmostEqual(geometry["methods"]["height"]
+                               / (geometry["methods"]["height"] + geometry["introduction"]["height"]),
+                               0.75, delta=0.001)
 
     async def test_column_handles_toggle_preserve_total_and_enforce_inward_limits(self) -> None:
         for template in posters.TEMPLATES:

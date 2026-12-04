@@ -33,6 +33,7 @@ window.posterSizingReady = (async () => {
     const scale = () => bounds(layout).width / layout.offsetWidth;
     const children = element => Array.from(element.children)
         .filter(child => child.matches(".section, .section-parent"));
+    const legacySplit = id => id === "introduction" || id === "conclusions";
 
     function notify(error) {
         console.error("Could not save poster sizing", error);
@@ -107,7 +108,8 @@ window.posterSizingReady = (async () => {
                 + `calc((100% - ${rowGap}px) * ${1 - topShare} + ${sizing.bottom * 100}%)`;
         }
         for (const handle of splitHandles) {
-            if (sizing[handle.id] == null) continue;
+            const share = legacySplit(handle.id) ? sizing[handle.id] : sizing.splits?.[handle.id];
+            if (share == null) continue;
             const parent = handle.first.parentElement;
             const style = getComputedStyle(parent);
             const siblings = children(parent);
@@ -117,8 +119,8 @@ window.posterSizingReady = (async () => {
                 - Number.parseFloat(style.paddingBottom)
                 - (Number.parseFloat(style.rowGap) || 0) * (siblings.length - 1)
                 - others.reduce((sum, section) => sum + section.offsetHeight, 0);
-            handle.first.style.flex = `0 0 ${total * sizing[handle.id]}px`;
-            handle.second.style.flex = `0 0 ${total * (1 - sizing[handle.id])}px`;
+            handle.first.style.flex = `0 0 ${total * share}px`;
+            handle.second.style.flex = `0 0 ${total * (1 - share)}px`;
             for (const section of [handle.first, handle.second]) {
                 section.style.minHeight = "0";
             }
@@ -156,7 +158,8 @@ window.posterSizingReady = (async () => {
         }
     }
 
-    function addHandle(id, axis, label, first, second, kind, row = null, index = null) {
+    function addHandle(id, axis, label, first, second, kind, row = null, index = null,
+        firstGroup = [first]) {
         const gutter = document.createElement("div");
         gutter.className = `resize-gutter resize-${axis}`;
         gutter.dataset.resize = id;
@@ -174,12 +177,11 @@ window.posterSizingReady = (async () => {
         separator.setAttribute("role", "separator");
         separator.setAttribute("aria-orientation", axis === "x" ? "vertical" : "horizontal");
         separator.setAttribute("aria-label", label);
-        separator.setAttribute("aria-controls", kind === "bottom"
-            ? `${panes.map(pane => pane.id).join(" ")} ${second.id}` : `${first.id} ${second.id}`);
+        separator.setAttribute("aria-controls", [...firstGroup, second].map(item => item.id).join(" "));
         separator.title = "Drag or use arrow keys to resize. Home/End set limits; Escape hides.";
         gutter.append(toggle, separator);
         overlay.append(gutter);
-        const handle = {id, axis, first, second, kind, row, index, gutter, toggle, separator};
+        const handle = {id, axis, first, second, firstGroup, kind, row, index, gutter, toggle, separator};
         handles.push(handle);
         function startDrag(event) {
             if (event.button !== 0 || dragging) return;
@@ -268,7 +270,9 @@ window.posterSizingReady = (async () => {
         } else if (handle.kind === "bottom") {
             sizing.bottom = clamp(value - delta / size, 0, 0.15);
         } else if (handle.kind === "split") {
-            sizing[handle.id] = clamp(value + delta / pair, 0.25, 0.75);
+            const share = clamp(value + delta / pair, 0.25, 0.75);
+            if (legacySplit(handle.id)) sizing[handle.id] = share;
+            else (sizing.splits ??= {})[handle.id] = share;
         } else {
             const widths = value.slice();
             const minimum = bounds(layout).width * 0.2;
@@ -282,12 +286,14 @@ window.posterSizingReady = (async () => {
         changed();
     }
 
-    addHandle("left", "x", "Left column width", panes[0], panes[1], "columns");
-    if (panes.length === 3) {
-        addHandle("right", "x", "Right column width", panes[1], panes[2], "columns");
+    for (let index = 0; index < panes.length - 1; index++) {
+        const id = index === 0 ? "left" : "right";
+        addHandle(id, "x", `${id === "left" ? "Left" : "Right"} column width`,
+            panes[index], panes[index + 1], "columns");
     }
     if (bottom) {
-        addHandle("bottom", "y", "Bottom pane height", panes[0], bottom, "bottom");
+        addHandle("bottom", "y", "Bottom pane height", panes[0], bottom, "bottom",
+            null, null, panes);
     }
     if (bottom?.classList.contains("horizontal")) {
         const containers = [bottom, ...bottom.querySelectorAll(".section-parent")];
@@ -303,29 +309,33 @@ window.posterSizingReady = (async () => {
             }
         }
     }
-    const introduction = layout.querySelector("#introduction");
-    const methods = layout.querySelector("#methods");
-    if (introduction && methods && introduction.nextElementSibling === methods
-        && getComputedStyle(introduction.parentElement).flexDirection === "column") {
-        splitHandles.push(addHandle("introduction", "y", "Introduction and Materials and Methods height",
-            introduction, methods, "split"));
-    }
-    const conclusions = layout.querySelector("#conclusions");
-    const conclusionNext = conclusions?.nextElementSibling;
-    if (conclusions && conclusionNext
-        && (conclusionNext.id === "citations-acknowledgements-information-parent"
-            || conclusionNext.id === "information")
-        && getComputedStyle(conclusions.parentElement).flexDirection === "column") {
-        const label = conclusionNext.id === "information" ? "information" : "citations";
-        splitHandles.push(addHandle("conclusions", "y", `Conclusions and ${label} height`,
-            conclusions, conclusionNext, "split"));
+    for (const pane of panes) {
+        if (getComputedStyle(pane).flexDirection !== "column") continue;
+        const items = children(pane);
+        for (let index = 0; index < items.length - 1; index++) {
+            const first = items[index];
+            const second = items[index + 1];
+            const name = element => {
+                const section = element.matches(".section-parent") ? children(element)[0] : element;
+                return section.id === "methods" ? "Materials and Methods" : section.id.replaceAll("-", " ");
+            };
+            const firstName = name(first);
+            const label = `${firstName[0].toUpperCase()}${firstName.slice(1)} and ${name(second)} height`;
+            splitHandles.push(addHandle(first.id, "y", label, first, second, "split"));
+        }
     }
     function position() {
         const layoutBounds = bounds(layout);
         const zoom = scale();
         overlay.style.setProperty("--resize-handle-size", `${Math.max(16, 8 / zoom)}px`);
         for (const handle of handles) {
-            const first = bounds(handle.first);
+            const firstBounds = handle.firstGroup.map(bounds);
+            const first = {
+                left: Math.min(...firstBounds.map(rect => rect.left)),
+                right: Math.max(...firstBounds.map(rect => rect.right)),
+                top: Math.min(...firstBounds.map(rect => rect.top)),
+                bottom: Math.max(...firstBounds.map(rect => rect.bottom)),
+            };
             const second = bounds(handle.second);
             let left, top, width, height;
             if (handle.axis === "x") {
@@ -338,10 +348,9 @@ window.posterSizingReady = (async () => {
                     width = 8 * zoom;
                 }
             } else {
-                left = handle.kind === "bottom" ? layoutBounds.left : Math.max(first.left, second.left);
+                left = Math.max(first.left, second.left);
                 top = first.bottom;
-                width = handle.kind === "bottom" ? layoutBounds.width
-                    : Math.min(first.right, second.right) - left;
+                width = Math.min(first.right, second.right) - left;
                 height = second.top - first.bottom;
             }
             Object.assign(handle.gutter.style, {
