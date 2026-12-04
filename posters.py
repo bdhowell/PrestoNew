@@ -27,7 +27,8 @@ Direction = Literal["asc", "desc"]
 TEMPLATES = {
     "arena" : ["landscape", "square"],
     "central" : ["landscape", "portrait", "square"],
-    "vertical" : ["portrait"]
+    "vertical" : ["portrait", "square"],
+    "alternate": ["landscape", "portrait", "square"]
 }
 THEME_COLORS = (
     "blue", "red", "yellow", "green", "brown", "orange", "purple",
