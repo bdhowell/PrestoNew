@@ -46,6 +46,8 @@ async function harness() {
         }),
         parentElement: layout,
     }));
+    layout.classList = {contains: () => false};
+    layout.querySelectorAll = () => panes;
     Object.assign(document, {
         body: {dataset: {}},
         querySelector: () => layout,

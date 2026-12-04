@@ -133,9 +133,14 @@ def geometry_matches_layout(document: etree._Element, geometry: posters.LayoutGe
             if len(items) > 1:
                 parent_direction = "vertical" if "vertical" in classes else "horizontal"
                 expected[parent_direction][f"{'-'.join(items)}-parent"] = len(items)
-    return len(geometry.rows) == (2 if len(panes) > 3 else 1) and all(
-        {key: len(shares) for key, shares in getattr(geometry, direction).items()} == groups
-        for direction, groups in expected.items()
+    bottom_panes = [pane for pane in panes if "horizontal" in pane.get("class", "").split()]
+    return (
+        len(geometry.columns) == len(panes) - len(bottom_panes)
+        and len(geometry.rows) == (2 if bottom_panes else 1)
+        and all(
+            {key: len(shares) for key, shares in getattr(geometry, direction).items()} == groups
+            for direction, groups in expected.items()
+        )
     )
 
 
@@ -554,7 +559,9 @@ async def update_sizing(request: Request) -> JSONResponse:
         if any(group not in groups or len(shares) != groups[group]
                for group, shares in sizing.sections.items()):
             raise HTTPException(422, "Choose a valid row of poster sections.")
-        if sizing.bottom and not document.xpath('//*[@id="layout"]/*[@id="pane3"]'):
+        if sizing.bottom and not document.xpath(
+            '//*[@id="layout"]/*[contains(concat(" ", normalize-space(@class), " "), " horizontal ")]'
+        ):
             raise HTTPException(422, "This layout has no bottom pane.")
         if sizing.conclusions is not None and template not in ("central", "vertical"):
             raise HTTPException(422, "This layout has no conclusions boundary.")

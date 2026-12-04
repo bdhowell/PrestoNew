@@ -2,14 +2,14 @@ window.posterSizingReady = (async () => {
     "use strict";
 
     if (window.posterGeometryReady) await window.posterGeometryReady;
-    const layout = document.querySelector(".layout.three-column");
+    const layout = document.querySelector(".layout.three-column, .layout.two-column");
     if (!layout) return;
-    const panes = [0, 1, 2].map(index => document.getElementById(`pane${index}`));
-    if (panes.some(pane => !pane || pane.parentElement !== layout)) return;
+    const panes = [...layout.querySelectorAll(":scope > .pane:not(.horizontal)")];
+    if (panes.length !== (layout.classList.contains("two-column") ? 2 : 3)) return;
 
     const sizing = JSON.parse(layout.dataset.resizeSettings);
     const status = document.getElementById("content-save-status");
-    const bottom = layout.querySelector(":scope > #pane3");
+    const bottom = layout.querySelector(":scope > .pane.horizontal");
     const initialColumns = getComputedStyle(layout).gridTemplateColumns.split(" ").map(Number.parseFloat);
     const columnTotal = initialColumns.reduce((sum, width) => sum + width, 0);
     const columnShares = initialColumns.map(width => width / columnTotal);
@@ -94,9 +94,11 @@ window.posterSizingReady = (async () => {
     function apply() {
         const style = getComputedStyle(layout);
         const gap = Number.parseFloat(style.columnGap);
-        const offsets = [sizing.left, -sizing.left - sizing.right, sizing.right];
+        const offsets = panes.length === 2
+            ? [sizing.left, -sizing.left]
+            : [sizing.left, -sizing.left - sizing.right, sizing.right];
         layout.style.gridTemplateColumns = columnShares.map((share, index) =>
-            `calc((100% - ${2 * gap}px) * ${share} + ${offsets[index] * 100}%)`).join(" ");
+            `calc((100% - ${(panes.length - 1) * gap}px) * ${share} + ${offsets[index] * 100}%)`).join(" ");
         if (bottom) {
             const rowGap = Number.parseFloat(style.rowGap);
             layout.style.gridTemplateRows =
@@ -264,7 +266,9 @@ window.posterSizingReady = (async () => {
     }
 
     addHandle("left", "x", "Left column width", panes[0], panes[1], "columns");
-    addHandle("right", "x", "Right column width", panes[1], panes[2], "columns");
+    if (panes.length === 3) {
+        addHandle("right", "x", "Right column width", panes[1], panes[2], "columns");
+    }
     if (bottom) {
         addHandle("bottom", "y", "Bottom pane height", panes[0], bottom, "bottom");
     }

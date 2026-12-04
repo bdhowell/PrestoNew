@@ -27,7 +27,8 @@ Direction = Literal["asc", "desc"]
 TEMPLATES = {
     "arena" : ["landscape", "square"],
     "central" : ["landscape", "portrait", "square"],
-    "vertical" : ["portrait"]
+    "vertical" : ["portrait", "square"],
+    "alternate": ["landscape", "portrait", "square"]
 }
 THEME_COLORS = (
     "blue", "red", "yellow", "green", "brown", "orange", "purple",
@@ -122,7 +123,7 @@ class LayoutGeometry(BaseModel):
     scale: float = Field(gt=0, le=1)
     header: float = Field(ge=0, le=1)
     layout: float = Field(gt=0, le=1)
-    columns: list[float] = Field(min_length=3, max_length=3)
+    columns: list[float] = Field(min_length=2, max_length=3)
     rows: list[float] = Field(min_length=1, max_length=2)
     vertical: dict[str, list[float]]
     horizontal: dict[str, list[float]]
