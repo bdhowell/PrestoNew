@@ -40,6 +40,18 @@ article div.learn-more-copy-inner {
     cursor: zoom-in;
 }
 
+@media (max-width: 48rem) {
+    .landing-copy > a {
+        float: none;
+        width: min(100%, var(--landing-image-width));
+        margin: 0 auto 1.5rem;
+    }
+
+    .landing-copy img {
+        width: 100%;
+    }
+}
+
 .learn-more-graphic {
     cursor: zoom-in;
 }
