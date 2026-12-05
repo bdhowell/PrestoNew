@@ -95,9 +95,10 @@ article div.learn-more-copy-inner {
 }
 
 .landing-copy {
+    font-family: "Aladin", system-ui;
     max-width: 58rem;
     margin: 2rem auto 0;
-    font-size: 1.2rem;
+    font-size: 1.5rem;
 }
 
 .learn-more {
