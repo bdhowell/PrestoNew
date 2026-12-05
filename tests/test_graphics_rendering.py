@@ -55,3 +55,26 @@ class GraphicRenderingTests(unittest.IsolatedAsyncioTestCase):
                   '</span></body></html>')
         with patch.object(content, "store", return_value=store), self.assertRaises(ValueError):
             await graphics.embed_sources(markup, 7, 11)
+
+    async def test_landscape_poster_has_bleed_and_trim_boxes(self) -> None:
+        rendered = (
+            '<html><head></head><body>'
+            '<article class="poster-document" data-width="1200" data-height="800" '
+            'style="background:#eaf3ff">Poster</article></body></html>'
+        )
+        document = pypdfium2.PdfDocument(await poster_rendering.poster_pdf(rendered))
+        try:
+            page = document[0]
+            try:
+                self.assertEqual(page.get_size(), (972, 672))
+                self.assertEqual(page.get_trimbox(), (36, 36, 936, 636))
+                self.assertEqual(page.get_bleedbox(), (18, 18, 954, 654))
+                image = page.render(scale=1 / 3).to_pil().convert("RGB")
+                for point in ((7, 18), (image.width - 8, 18),
+                              (18, 7), (18, image.height - 8)):
+                    with self.subTest(bleed=point):
+                        self.assertEqual(image.getpixel(point), (234, 243, 255))
+            finally:
+                page.close()
+        finally:
+            document.close()

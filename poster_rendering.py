@@ -1,5 +1,6 @@
 """Browser-measured typography for poster headers."""
 
+from io import BytesIO
 import math
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ from urllib.parse import urlsplit
 
 from lxml import etree, html as dom
 from playwright.async_api import Page, Route, async_playwright
+import pypdfium2
 
 ROOT = Path(__file__).resolve().parent
 STATIC_ROOT = ROOT / "static"
@@ -14,6 +16,8 @@ BALANCE_SCRIPT = (ROOT / "static/javascript/layout-balance.js").read_text()
 AUTHOR_BALANCE_SCRIPT = (ROOT / "static/javascript/layout-authors.js").read_text()
 THUMBNAIL_WIDTH = 640
 THUMBNAIL_HEIGHT = 640
+BLEED = 24  # CSS pixels: 0.25 inches at 96 pixels per inch
+MARK_AREA = 24
 
 
 async def balance_text_width(page: Page, selector: str) -> float:
@@ -190,6 +194,8 @@ async def _render_poster(
     print_render = canvas is not None
     if print_render:
         width, height = _editor_canvas_size(canvas)
+        artwork_width = width if thumbnail else width + 2 * BLEED
+        artwork_height = height if thumbnail else height + 2 * BLEED
         container = canvas
         while container.getparent() is not None and container.get("id") != "poster-container":
             container = container.getparent()
@@ -210,10 +216,15 @@ async def _render_poster(
             if sibling.get("id") != "poster-canvas":
                 sibling.getparent().remove(sibling)
         document.find("body").set("data-print-render", "true")
-        container.attrib["style"] = f"display:block;width:{width}px;height:{height}px;overflow:hidden"
-        stage.attrib["style"] = f"position:relative;width:{width}px;height:{height}px;margin:0;overflow:hidden"
+        container.attrib["style"] = (
+            f"display:block;width:{artwork_width}px;height:{artwork_height}px;overflow:hidden"
+            + ("" if thumbnail else f";position:absolute;left:{MARK_AREA}px;top:{MARK_AREA}px")
+        )
+        stage.attrib["style"] = (
+            f"position:relative;width:{artwork_width}px;height:{artwork_height}px;margin:0;overflow:hidden"
+        )
         canvas.attrib["style"] = (
-            f"{canvas.get('style', '')};width:{width}px;height:{height}px;transform:none"
+            f"{canvas.get('style', '')};width:{artwork_width}px;height:{artwork_height}px;transform:none"
         )
         if logo is not None:
             for image in canvas.xpath('.//img[starts-with(@src, "/layout/logo")]'):
@@ -259,18 +270,47 @@ async def _render_poster(
     if not all(math.isfinite(value) and value > 0 for value in (width, height)):
         raise ValueError("Poster document has invalid print dimensions")
 
+    if not thumbnail:
+        if not print_render:
+            poster = posters[0]
+            poster.set("style", (
+                f"{poster.get('style', '')};position:absolute;left:{MARK_AREA}px;top:{MARK_AREA}px;"
+                f"width:{width + 2 * BLEED}px;height:{height + 2 * BLEED}px"
+            ))
+        mark_offset = MARK_AREA + BLEED
+        media_width = width + 2 * mark_offset
+        media_height = height + 2 * mark_offset
+        marks = dom.fragment_fromstring(
+            f'<svg id="crop-marks" width="{media_width}" height="{media_height}" '
+            'style="position:absolute;left:0;top:0;visibility:visible;pointer-events:none" '
+            'xmlns="http://www.w3.org/2000/svg"></svg>'
+        )
+        for x in (mark_offset, mark_offset + width):
+            for y1, y2 in ((0, MARK_AREA), (media_height - MARK_AREA, media_height)):
+                etree.SubElement(marks, "line", x1=str(x), y1=str(y1), x2=str(x), y2=str(y2))
+        for y in (mark_offset, mark_offset + height):
+            for x1, x2 in ((0, MARK_AREA), (media_width - MARK_AREA, media_width)):
+                etree.SubElement(marks, "line", x1=str(x1), y1=str(y), x2=str(x2), y2=str(y))
+        marks.set("stroke", "black")
+        marks.set("stroke-width", "1")
+        document.find("body").append(marks)
+    else:
+        media_width, media_height = width, height
+
     head = document.find("head")
     if head is None:
         raise ValueError("Poster document has no head")
     page_style = etree.SubElement(head, "style")
     page_style.text = (
-        f"@page {{ size: {width}px {height}px; margin: 0; }} "
-        f"html, body {{ width: {width}px; height: {height}px; margin: 0; }}"
+        f"@page {{ size: {media_width}px {media_height}px; margin: 0; }} "
+        f"html, body {{ width: {media_width}px; height: {media_height}px; margin: 0; }}"
         + (
             " body { display: block; overflow: hidden; background: #fff; } "
             "#poster-container { flex: none; } "
             "body[data-print-render='true'] #poster-container, "
-            "body[data-print-render='true'] #poster-container * { visibility: visible; }"
+            "body[data-print-render='true'] #poster-container *, "
+            "body[data-print-render='true'] #crop-marks, "
+            "body[data-print-render='true'] #crop-marks * { visibility: visible; }"
             if print_render else ""
         )
     )
@@ -279,7 +319,7 @@ async def _render_poster(
         browser = await playwright.chromium.launch()
         try:
             page = await browser.new_page(
-                viewport={"width": round(width), "height": round(height)},
+                viewport={"width": round(media_width), "height": round(media_height)},
                 device_scale_factor=1,
             )
             failed_assets: list[str] = []
@@ -325,10 +365,32 @@ async def _render_poster(
                 }""")
                 await page.set_viewport_size({"width": THUMBNAIL_WIDTH, "height": THUMBNAIL_HEIGHT})
                 return await page.locator("#thumbnail-frame").screenshot(type="png", animations="disabled")
-            return await page.pdf(
+            pdf = await page.pdf(
                 prefer_css_page_size=True, print_background=True,
                 margin={"top": 0, "right": 0, "bottom": 0, "left": 0},
             )
+            with pypdfium2.PdfDocument(pdf) as result:
+                if len(result) != 1:
+                    raise ValueError("Poster PDF must contain exactly one page")
+                pdf_page = result[0]
+                try:
+                    left, bottom, right, top = pdf_page.get_mediabox()
+                    points_per_pixel = 72 / 96
+                    bleed_inset = MARK_AREA * points_per_pixel
+                    trim_inset = (MARK_AREA + BLEED) * points_per_pixel
+                    pdf_page.set_bleedbox(
+                        left + bleed_inset, bottom + bleed_inset,
+                        right - bleed_inset, top - bleed_inset,
+                    )
+                    pdf_page.set_trimbox(
+                        left + trim_inset, bottom + trim_inset,
+                        right - trim_inset, top - trim_inset,
+                    )
+                finally:
+                    pdf_page.close()
+                output = BytesIO()
+                result.save(output)
+                return output.getvalue()
         finally:
             await browser.close()
 

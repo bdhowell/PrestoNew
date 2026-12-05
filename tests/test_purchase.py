@@ -428,7 +428,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                         await poster_rendering.poster_pdf(rendered)
                     pdf.assert_not_awaited()
 
-    async def test_pdf_matches_customized_editor_geometry_and_font_metrics(self) -> None:
+    async def test_pdf_preserves_custom_geometry_and_font_metrics_with_bleed(self) -> None:
         geometry = {
             "scale": 0.3, "header": 0.2, "layout": 0.8,
             "columns": [0.25, 0.5, 0.25], "rows": [0.7, 0.3],
@@ -514,6 +514,10 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                             style.text = (poster_rendering.ROOT / link.get("href").lstrip("/")).read_text()
                             link.getparent().replace(link, style)
                     await page.set_content(html.tostring(document, encoding="unicode"))
+                    await page.locator("#poster-canvas").evaluate("""element => {
+                        element.style.width = `${element.offsetWidth + 48}px`;
+                        element.style.height = `${element.offsetHeight + 48}px`;
+                    }""")
                     for name in ("layout-zoom", "layout-authors", "layout-geometry", "layout-resize"):
                         await page.add_script_tag(
                             path=str(poster_rendering.ROOT / f"static/javascript/{name}.js"),
@@ -605,7 +609,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await browser.close()
 
-    async def test_poster_pdf_keeps_the_editor_layout_and_full_size(self) -> None:
+    async def test_poster_pdf_has_bleed_and_crop_marks(self) -> None:
         geometry = (
             '{"scale":1,"header":0.2,"layout":0.8,"columns":[0.2,0.5,0.3],'
             '"rows":[0.7,0.3],"vertical":{"pane0":[0.4,0.6],"pane1":[1],'
@@ -619,7 +623,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
             <link rel="stylesheet" href="/static/css/layouts/arena.css">
             <link rel="stylesheet" href="/static/css/themes.css">
             <link rel="stylesheet" href="/static/css/fonts.css">
-        </head><body>
+        </head><body class="blue">
             <div id="poster-container">
                 <div id="poster-stage">
                     <div id="poster-canvas" style="width:3456px;height:4608px;--poster-font-scale:1">
@@ -629,8 +633,8 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                                  data-resize-settings='{"left":0,"right":0,"bottom":0,"introduction":null,"sections":{}}'
                                  data-initial-geometry='REPLACE_GEOMETRY'>
                                 <div id="pane0" class="pane">
-                                    <div class="section"><h2>First</h2></div>
-                                    <div class="section"><h2>Second</h2></div>
+                                    <div id="first" class="section"><h2>First</h2></div>
+                                    <div id="second" class="section"><h2>Second</h2></div>
                                 </div>
                                 <div id="pane1" class="pane"><div class="section"><h2>Third</h2></div></div>
                                 <div id="pane2" class="pane"><div class="section"><h2>Fourth</h2></div></div>
@@ -651,7 +655,9 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
         document = pypdfium2.PdfDocument(pdf)
         try:
             self.assertEqual(len(document), 1)
-            self.assertEqual(document[0].get_size(), (2592, 3456))
+            self.assertEqual(document[0].get_size(), (2664, 3528))
+            self.assertEqual(document[0].get_trimbox(), (36, 36, 2628, 3492))
+            self.assertEqual(document[0].get_bleedbox(), (18, 18, 2646, 3510))
             text = document[0].get_textpage().get_text_range()
             self.assertEqual(
                 [word for word in (
@@ -660,8 +666,22 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                  if word in text],
                 ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh"],
             )
-            image = document[0].render(scale=0.05).to_pil().convert("RGB")
-            self.assertLess(min(min(channel.getextrema()) for channel in image.split()), 255)
+            image = document[0].render(scale=1 / 3).to_pil().convert("RGB")
+            for point in (
+                (7, 18), (image.width - 8, 18),
+                (18, 7), (18, image.height - 8),
+            ):
+                with self.subTest(bleed=point):
+                    self.assertEqual(image.getpixel(point), (234, 243, 255))
+            for x, y in (
+                (12, 3), (image.width - 12, 3),
+                (12, image.height - 4), (image.width - 12, image.height - 4),
+                (3, 12), (3, image.height - 12),
+                (image.width - 4, 12), (image.width - 4, image.height - 12),
+            ):
+                with self.subTest(mark=(x, y)):
+                    self.assertLess(min(image.getpixel((x + dx, y + dy))[0]
+                                        for dx in (-1, 0) for dy in (-1, 0)), 240)
         finally:
             document.close()
 

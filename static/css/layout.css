@@ -82,7 +82,7 @@ input[name="height"] {
     top: 0;
     left: 0;
     transform-origin: top left;
-    padding: calc(5 * var(--gutter));
+    padding: 0;
 }
 
 #poster-content {
