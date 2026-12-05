@@ -217,14 +217,16 @@ async def _render_poster(
                 sibling.getparent().remove(sibling)
         document.find("body").set("data-print-render", "true")
         container.attrib["style"] = (
-            f"display:block;width:{artwork_width}px;height:{artwork_height}px;overflow:hidden"
+            f"display:block;width:{artwork_width}px;height:{artwork_height}px;overflow:hidden;"
+            "background:var(--background-color,#fff)"
             + ("" if thumbnail else f";position:absolute;left:{MARK_AREA}px;top:{MARK_AREA}px")
         )
         stage.attrib["style"] = (
             f"position:relative;width:{artwork_width}px;height:{artwork_height}px;margin:0;overflow:hidden"
         )
         canvas.attrib["style"] = (
-            f"{canvas.get('style', '')};width:{artwork_width}px;height:{artwork_height}px;transform:none"
+            f"{canvas.get('style', '')};width:{width}px;height:{height}px;"
+            f"left:{0 if thumbnail else BLEED}px;top:{0 if thumbnail else BLEED}px;transform:none"
         )
         if logo is not None:
             for image in canvas.xpath('.//img[starts-with(@src, "/layout/logo")]'):
@@ -273,9 +275,18 @@ async def _render_poster(
     if not thumbnail:
         if not print_render:
             poster = posters[0]
+            bleed_background = etree.Element(
+                "div",
+                id="poster-bleed-background",
+                style=(
+                    f"position:absolute;left:{MARK_AREA}px;top:{MARK_AREA}px;"
+                    f"width:{width + 2 * BLEED}px;height:{height + 2 * BLEED}px"
+                ),
+            )
+            poster.addprevious(bleed_background)
             poster.set("style", (
-                f"{poster.get('style', '')};position:absolute;left:{MARK_AREA}px;top:{MARK_AREA}px;"
-                f"width:{width + 2 * BLEED}px;height:{height + 2 * BLEED}px"
+                f"{poster.get('style', '')};position:absolute;left:{MARK_AREA + BLEED}px;"
+                f"top:{MARK_AREA + BLEED}px;width:{width}px;height:{height}px"
             ))
         mark_offset = MARK_AREA + BLEED
         media_width = width + 2 * mark_offset
@@ -339,6 +350,14 @@ async def _render_poster(
                 }
                 if (window.MathJax?.startup?.promise) await window.MathJax.startup.promise;
             }""")
+            if not print_render and not thumbnail:
+                await page.evaluate("""() => {
+                    const poster = document.querySelector(".poster-document");
+                    const background = document.getElementById("poster-bleed-background");
+                    if (poster && background) {
+                        background.style.background = getComputedStyle(poster).background;
+                    }
+                }""")
             if any(
                 urlsplit(url).hostname in ("fonts.googleapis.com", "fonts.gstatic.com")
                 for url in failed_assets

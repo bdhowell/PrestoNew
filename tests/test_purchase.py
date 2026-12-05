@@ -644,6 +644,8 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                                     <div class="section"><h2>Seventh</h2></div>
                                 </div>
                             </div>
+                            <div style="position:absolute;right:0;bottom:0;width:48px;height:48px;
+                                       background:#ff0000"></div>
                         </div>
                     </div>
                 </div>
@@ -673,6 +675,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
             ):
                 with self.subTest(bleed=point):
                     self.assertEqual(image.getpixel(point), (234, 243, 255))
+            self.assertEqual(image.getpixel((874, 1162)), (255, 0, 0))
             for x, y in (
                 (12, 3), (image.width - 12, 3),
                 (12, image.height - 4), (image.width - 12, image.height - 4),

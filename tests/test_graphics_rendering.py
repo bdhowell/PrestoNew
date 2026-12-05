@@ -60,7 +60,9 @@ class GraphicRenderingTests(unittest.IsolatedAsyncioTestCase):
         rendered = (
             '<html><head></head><body>'
             '<article class="poster-document" data-width="1200" data-height="800" '
-            'style="background:#eaf3ff">Poster</article></body></html>'
+            'style="background:#eaf3ff">Poster'
+            '<div style="position:absolute;right:0;bottom:0;width:12px;height:12px;'
+            'background:#ff0000"></div></article></body></html>'
         )
         document = pypdfium2.PdfDocument(await poster_rendering.poster_pdf(rendered))
         try:
@@ -74,6 +76,7 @@ class GraphicRenderingTests(unittest.IsolatedAsyncioTestCase):
                               (18, 7), (18, image.height - 8)):
                     with self.subTest(bleed=point):
                         self.assertEqual(image.getpixel(point), (234, 243, 255))
+                self.assertEqual(image.getpixel((310, 210)), (255, 0, 0))
             finally:
                 page.close()
         finally:
