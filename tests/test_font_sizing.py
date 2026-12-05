@@ -84,10 +84,11 @@ class FontSizingStorageTests(unittest.IsolatedAsyncioTestCase):
         ) as invalidate:
             self.assertTrue(await store.set_font_sizing(7, 11, "authors", 0.75))
             statement, params = connection.execute.await_args_list[0].args
-            self.assertIn("p.uid = %s AND p.pid = %s", statement)
+            self.assertIn("poster_access(p.uid, p.pid, %s, TRUE)", statement)
             self.assertIn("NOT EXISTS", statement)
             self.assertIn("jsonb_set", statement)
-            self.assertEqual(params[0].obj, {"font-sizing": {"authors": 0.75}})
+            self.assertIn("'{font-sizing}'", statement)
+            self.assertEqual(params[0].obj, {"authors": 0.75})
             self.assertEqual(params[1:], (7, 11))
             self.assertEqual(invalidate.call_count, 2)
             connection.execute.return_value.fetchone.return_value = None
@@ -104,7 +105,14 @@ class FontSizingDatabaseTests(unittest.TestCase):
     def test_persistence_preserves_other_targets_and_settings(self) -> None:
         self.connection.execute(
             "INSERT INTO userposter (uid, pid, editor, settings) VALUES (7, %s, 1, %s)",
-            (self.pid, posters.Jsonb({"other": True, "layout-resizing": {"arena": {"left": 0.1}}})),
+            (self.pid, posters.Jsonb({"other": True})),
+        )
+        self.connection.execute(
+            "UPDATE poster SET attributes = %s WHERE pid = %s",
+            (
+                posters.Jsonb({"layout-resizing": {"arena": {"left": 0.1}}}),
+                self.pid,
+            ),
         )
 
         async def exercise() -> None:
@@ -113,6 +121,9 @@ class FontSizingDatabaseTests(unittest.TestCase):
             poster = await self.store.get(7, self.pid)
             self.assertEqual(poster.font_sizes, posters.FontSizing(title=1.5, sections=0.75))
             self.assertEqual(poster.layout_settings, {"arena": {"left": 0.1}})
+            self.assertEqual(self.connection.execute(
+                "SELECT settings FROM userposter WHERE uid = 7 AND pid = %s", (self.pid,),
+            ).fetchone()[0], {"other": True})
             self.assertFalse(await self.store.set_font_sizing(8, self.pid, "authors", 1.1))
             self.connection.execute(
                 "INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (self.pid,),
@@ -120,10 +131,14 @@ class FontSizingDatabaseTests(unittest.TestCase):
             self.assertFalse(await self.store.set_font_sizing(7, self.pid, "authors", 1.1))
 
         asyncio.run(exercise())
-        settings = self.connection.execute(
-            "SELECT settings FROM userposter WHERE uid = 7 AND pid = %s", (self.pid,),
+        attributes = self.connection.execute(
+            "SELECT attributes FROM poster WHERE pid = %s", (self.pid,),
         ).fetchone()[0]
-        self.assertTrue(settings["other"])
+        self.assertEqual(attributes["font-sizing"], {"title": 1.5, "sections": 0.75})
+        self.assertEqual(attributes["layout-resizing"], {"arena": {"left": 0.1}})
+        self.assertEqual(self.connection.execute(
+            "SELECT settings FROM userposter WHERE uid = 7 AND pid = %s", (self.pid,),
+        ).fetchone()[0], {"other": True})
 
 
 class FontSizingBrowserTests(unittest.IsolatedAsyncioTestCase):

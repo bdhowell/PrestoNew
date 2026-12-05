@@ -173,7 +173,11 @@ class SizingDatabaseTests(unittest.TestCase):
     def test_persists_positions_preserves_other_settings_and_guards_writes(self) -> None:
         self.connection.execute(
             "INSERT INTO userposter (uid, pid, editor, settings) VALUES (7, %s, 1, %s)",
-            (self.pid, posters.Jsonb({"other-setting": True, "layout-resizing": {"central": {"left": 0.03}}})),
+            (self.pid, posters.Jsonb({"other-setting": True})),
+        )
+        self.connection.execute(
+            "UPDATE poster SET attributes = %s WHERE pid = %s",
+            (posters.Jsonb({"layout-resizing": {"central": {"left": 0.03}}}), self.pid),
         )
 
         async def exercise() -> None:
@@ -193,6 +197,14 @@ class SizingDatabaseTests(unittest.TestCase):
             "SELECT settings FROM userposter WHERE uid = 7 AND pid = %s", (self.pid,),
         ).fetchone()[0]
         self.assertTrue(settings["other-setting"])
+        attributes = self.connection.execute(
+            "SELECT attributes FROM poster WHERE pid = %s", (self.pid,),
+        ).fetchone()[0]
+        self.assertEqual(attributes["layout-resizing"]["arena"], {
+            "left": 0.12, "right": 0, "bottom": 0, "introduction": 0.6,
+            "conclusions": None, "splits": {}, "sections": {},
+        })
+        self.assertEqual(attributes["layout-resizing"]["central"], {"left": 0.03})
 
 
 class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):

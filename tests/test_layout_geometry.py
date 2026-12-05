@@ -154,8 +154,8 @@ class GeometryStorageTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s", statement)
             self.assertIn("coalesce(p.template, 'arena') = %s", statement)
             self.assertIn("NOT EXISTS", statement)
-            self.assertIn("(excluded.settings->'layout-geometry') || CASE", statement)
-            self.assertEqual(params[1:], (7, 11, "arena", "arena", None, "arena", "arena"))
+            self.assertIn("(%s::jsonb->'layout-geometry') || CASE", statement)
+            self.assertEqual(params[1:], ("arena", None, "arena", 7, 11, "arena", "arena"))
             self.assertEqual(invalidate.call_count, 2)
             connection.execute.return_value.fetchone.return_value = None
             self.assertIsNone(await store.set_layout_geometry(8, 11, "arena", geometry))
@@ -171,12 +171,12 @@ class GeometryStorageTests(unittest.IsolatedAsyncioTestCase):
             )
         statement, params = connection.execute.await_args.args
         self.assertIn(
-            "userposter.settings->'layout-geometry'->%s = %s::jsonb",
+            "p.attributes->'layout-geometry'->%s = %s::jsonb",
             statement,
         )
-        self.assertEqual(params[4], "vertical")
-        self.assertEqual(params[5].obj, previous.model_dump())
-        self.assertEqual(params[6], "vertical")
+        self.assertEqual(params[1], "vertical")
+        self.assertEqual(params[2].obj, previous.model_dump())
+        self.assertEqual(params[3], "vertical")
 
 
 @unittest.skipUnless(os.environ.get("LAYOUT_TEST_DATABASE_URL"), "Set LAYOUT_TEST_DATABASE_URL for PostgreSQL tests")
@@ -186,7 +186,11 @@ class GeometryDatabaseTests(unittest.TestCase):
     def test_first_geometry_survives_reinitialization_and_preserves_settings(self) -> None:
         self.connection.execute(
             "INSERT INTO userposter (uid, pid, editor, settings) VALUES (7, %s, 1, %s)",
-            (self.pid, posters.Jsonb({"font-sizing": {"title": 1.2}, "other": True})),
+            (self.pid, posters.Jsonb({"other": True})),
+        )
+        self.connection.execute(
+            "UPDATE poster SET attributes = %s WHERE pid = %s",
+            (posters.Jsonb({"font-sizing": {"title": 1.2}}), self.pid),
         )
 
         async def exercise() -> None:
@@ -197,6 +201,9 @@ class GeometryDatabaseTests(unittest.TestCase):
             poster = await self.store.get(7, self.pid)
             self.assertEqual(poster.layout_geometry, {"arena": GEOMETRY})
             self.assertEqual(poster.font_sizing, {"title": 1.2})
+            self.assertEqual(self.connection.execute(
+                "SELECT settings FROM userposter WHERE uid = 7 AND pid = %s", (self.pid,),
+            ).fetchone()[0], {"other": True})
             self.assertIsNone(await self.store.set_layout_geometry(8, self.pid, "arena", geometry))
             self.connection.execute(
                 "INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (self.pid,),

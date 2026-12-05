@@ -77,6 +77,7 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-thumbnai
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/image-assessment.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-image-classification.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/auto-fit.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-attributes.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/graphic-placements.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-complexity.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/source-dpi.sql
@@ -86,6 +87,12 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-download
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/download-cooldown.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/sharing.sql
 ```
+
+The poster-attributes migration moves poster-wide editor settings from the
+owner's `userposter.settings` into `poster.attributes` and removes those
+duplicate keys from all user rows. Poster attributes are shared by all users
+with access to that poster. It also initializes missing spacing and margin
+attributes for existing posters; new posters receive the same defaults.
 
 The QR-code section migration renames the legacy `future plans` enum value.
 Apply it before deploying code that uses the `qrcode` section name. The poster

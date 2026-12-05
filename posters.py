@@ -292,14 +292,10 @@ class PosterStore:
                (SELECT min(c.starts) FROM show s JOIN conference c USING (cid)
                 WHERE s.pid = p.pid) AS conference_date,
                p.resumption, p.units, p.logo, p.logotype, p.moreinfopng, p.fonts,
-               (SELECT u.settings->'layout-resizing' FROM userposter u
-                WHERE u.uid = p.uid AND u.pid = p.pid),
-               (SELECT u.settings->'font-sizing' FROM userposter u
-                WHERE u.uid = p.uid AND u.pid = p.pid),
-               (SELECT u.settings->'layout-geometry' FROM userposter u
-                WHERE u.uid = p.uid AND u.pid = p.pid),
-               (SELECT u.settings->'theme-settings' FROM userposter u
-                WHERE u.uid = p.uid AND u.pid = p.pid),
+               p.attributes->'layout-resizing',
+               p.attributes->'font-sizing',
+               p.attributes->'layout-geometry',
+               p.attributes->'theme-settings',
                p.uid = viewer.uid AS owner,
                poster_access(p.uid, p.pid, viewer.uid, TRUE) AS editor
         FROM poster p
@@ -691,24 +687,14 @@ class PosterStore:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
-                "UPDATE poster p SET theme = %s, updated = now() "
+                "UPDATE poster p SET theme = %s, "
+                "attributes = jsonb_set(coalesce(p.attributes, '{}'::jsonb), "
+                "'{theme-settings}', %s::jsonb, TRUE), updated = now() "
                 "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND NOT EXISTS "
                 "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) RETURNING p.pid",
-                (theme, uid, pid),
+                (theme, Jsonb(settings.model_dump()), uid, pid),
             )
             saved = await cursor.fetchone() is not None
-            if saved:
-                await connection.execute(
-                    "INSERT INTO userposter (uid, pid, editor, settings) "
-                    "SELECT p.uid, p.pid, 1, %s FROM poster p WHERE p.pid = %s "
-                    "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
-                    "userposter.settings, '{theme-settings}', "
-                    "excluded.settings->'theme-settings')",
-                    (
-                        Jsonb({"theme-settings": settings.model_dump()}),
-                        pid,
-                    ),
-                )
         self.invalidate(uid, pid)
         return saved
 
@@ -736,22 +722,15 @@ class PosterStore:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
-                "INSERT INTO userposter (uid, pid, editor, settings) "
-                "SELECT p.uid, p.pid, 1, %s FROM poster p "
-                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
+                "UPDATE poster p SET attributes = jsonb_set("
+                "coalesce(p.attributes, '{}'::jsonb), '{font-sizing}', "
+                "coalesce(p.attributes->'font-sizing', '{}'::jsonb) || %s::jsonb, TRUE), "
+                "updated = now() WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
-                "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
-                "userposter.settings, '{font-sizing}', "
-                "coalesce(userposter.settings->'font-sizing', '{}'::jsonb) "
-                "|| (excluded.settings->'font-sizing')) RETURNING pid",
-                (Jsonb({"font-sizing": sizing.model_dump(exclude_unset=True)}), uid, pid),
+                "RETURNING p.pid",
+                (Jsonb(sizing.model_dump(exclude_unset=True)), uid, pid),
             )
             saved = await cursor.fetchone() is not None
-            if saved:
-                await connection.execute(
-                    "UPDATE poster p SET updated = now() "
-                    "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s", (uid, pid),
-                )
         self.invalidate(uid, pid)
         return saved
 
@@ -765,23 +744,21 @@ class PosterStore:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
-                "INSERT INTO userposter (uid, pid, editor, settings) "
-                "SELECT p.uid, p.pid, 1, %s FROM poster p "
+                "UPDATE poster p SET attributes = jsonb_set("
+                "coalesce(p.attributes, '{}'::jsonb), '{layout-geometry}', "
+                "(%s::jsonb->'layout-geometry') || CASE "
+                "WHEN p.attributes->'layout-geometry'->%s = %s::jsonb "
+                "THEN coalesce(p.attributes->'layout-geometry', '{}'::jsonb) - %s "
+                "ELSE coalesce(p.attributes->'layout-geometry', '{}'::jsonb) END, TRUE) "
                 "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                 "AND coalesce(p.template, 'arena') = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
-                "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
-                "userposter.settings, '{layout-geometry}', "
-                "(excluded.settings->'layout-geometry') || CASE "
-                "WHEN userposter.settings->'layout-geometry'->%s = %s::jsonb "
-                "THEN coalesce(userposter.settings->'layout-geometry', '{}'::jsonb) - %s "
-                "ELSE coalesce(userposter.settings->'layout-geometry', '{}'::jsonb) END) "
-                "RETURNING settings->'layout-geometry'->%s",
+                "RETURNING p.attributes->'layout-geometry'->%s",
                 (
                     Jsonb({"layout-geometry": {template: geometry.model_dump()}}),
-                    uid, pid, template, template,
+                    template,
                     Jsonb(replace_stale.model_dump()) if replace_stale is not None else None,
-                    template, template,
+                    template, uid, pid, template, template,
                 ),
             )
             row = await cursor.fetchone()
@@ -797,23 +774,16 @@ class PosterStore:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
-                "INSERT INTO userposter (uid, pid, editor, settings) "
-                "SELECT p.uid, p.pid, 1, %s FROM poster p "
-                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
+                "UPDATE poster p SET attributes = jsonb_set("
+                "coalesce(p.attributes, '{}'::jsonb), '{layout-resizing}', "
+                "coalesce(p.attributes->'layout-resizing', '{}'::jsonb) || %s::jsonb, TRUE), "
+                "updated = now() WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
                 "AND coalesce(p.template, 'arena') = %s "
                 "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
-                "ON CONFLICT (uid, pid) DO UPDATE SET settings = jsonb_set("
-                "userposter.settings, '{layout-resizing}', "
-                "coalesce(userposter.settings->'layout-resizing', '{}'::jsonb) "
-                "|| (excluded.settings->'layout-resizing')) RETURNING pid",
-                (Jsonb({"layout-resizing": {template: sizing.model_dump()}}), uid, pid, template),
+                "RETURNING p.pid",
+                (Jsonb({template: sizing.model_dump()}), uid, pid, template),
             )
             saved = await cursor.fetchone() is not None
-            if saved:
-                await connection.execute(
-                    "UPDATE poster p SET updated = now() "
-                    "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s", (uid, pid),
-                )
         self.invalidate(uid, pid)
         return saved
 

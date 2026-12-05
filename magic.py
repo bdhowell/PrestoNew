@@ -891,7 +891,7 @@ async def _fit_graphic_section(
 
 async def _fit_snapshot(
     connection: psycopg.AsyncConnection, uid: int, pid: int, *, lock: bool = False,
-) -> tuple[str, str | None, dict[str, str]]:
+) -> tuple[str, dict[str, str]]:
     cursor = await connection.execute(
         "SELECT to_jsonb(p)::text FROM poster p "
         "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
@@ -903,17 +903,10 @@ async def _fit_snapshot(
         raise HTTPException(409, "This poster can no longer be edited.")
     poster_state = row[0]
     cursor = await connection.execute(
-        "SELECT u.settings::text FROM userposter u JOIN poster p USING (pid) "
-        "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND u.uid = p.uid"
-        + (" FOR UPDATE" if lock else ""), (uid, pid),
-    )
-    row = await cursor.fetchone()
-    settings = row[0] if row else None
-    cursor = await connection.execute(
         "SELECT which::text, content FROM section WHERE pid = %s ORDER BY which"
         + (" FOR UPDATE" if lock else ""), (pid,),
     )
-    return poster_state, settings, dict(await cursor.fetchall())
+    return poster_state, dict(await cursor.fetchall())
 
 
 async def _active_fit_run(
@@ -956,7 +949,7 @@ async def auto_fit(
             "WHERE pid = %s ORDER BY version DESC", (pid,),
         )
         history = await cursor.fetchall()
-    saved = snapshot[2]
+    saved = snapshot[1]
     revisions: dict[str, str] = {}
     originals: dict[str, str] = {}
     sizings: dict[str, dict] = {}
@@ -1224,7 +1217,7 @@ async def apply_fit_suggestion(request: Request, response: Response, pid: int) -
             if row is None:
                 raise HTTPException(404, "Auto-fit suggestion not found.")
             name, text, original = row
-            current = snapshot[2].get(name)
+            current = snapshot[1].get(name)
             if current != expected:
                 raise HTTPException(409, {
                     "message": "The section changed. Please review it and try again.",
@@ -1309,7 +1302,7 @@ async def cancel_fit_run(request: Request, response: Response, pid: int) -> dict
                 (run_id, sizing_id) if sizing_id is not None else (run_id,),
             )
             applications = await cursor.fetchall()
-            current = snapshot[2]
+            current = snapshot[1]
             simulated = dict(current)
             conflicts = {}
             for _, name, prior, text in applications:

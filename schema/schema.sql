@@ -76,6 +76,8 @@ CREATE TABLE poster (
     theme        TEXT,
     fonts        TEXT,         -- name of the font set used in the poster
     searchable   INTEGER NOT NULL DEFAULT 0 CHECK (searchable IN (0, 1)),
+    attributes   JSONB NOT NULL DEFAULT
+        '{"listSpacing": 1.5, "sentenceSeparation": 1.5, "lineSpacing": 1.5, "sideMargins": 1.0}'::jsonb,
     created      TIMESTAMPTZ NOT NULL,
     updated      TIMESTAMPTZ,
     search_vector tsvector,
@@ -89,8 +91,7 @@ CREATE INDEX idx_poster_embedding_ivfflat ON poster
 USING ivfflat (embedding vector_cosine_ops)
 WITH (lists = 100);
 
--- Permissions and configuration. settings['layout-resizing'][template] stores
--- normalized pane offsets and section shares; other settings are preserved.
+-- Permissions and per-user settings. Poster-wide configuration is stored in poster.attributes.
 
 CREATE TABLE userposter (
     uid       INTEGER NOT NULL REFERENCES "user"(uid) ON DELETE CASCADE,

@@ -562,13 +562,13 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
             invalidate.assert_called_with(7, 11)
             with self.assertRaises(ValueError):
                 await store.set_theme(7, 11, "unknown", settings)
-        statement, params = connection.execute.call_args_list[1].args
+        statement, params = connection.execute.call_args.args
         self.assertIn("theme-settings", statement)
-        self.assertEqual(params[0:2], (7, 11))
-        update, update_params = connection.execute.call_args_list[0].args
-        self.assertIn("NOT EXISTS", update)
-        self.assertIn("purchase", update)
-        self.assertEqual(update_params, ("green", 7, 11))
+        self.assertIn("NOT EXISTS", statement)
+        self.assertIn("purchase", statement)
+        self.assertEqual(params[0], "green")
+        self.assertEqual(params[1].obj, settings.model_dump())
+        self.assertEqual(params[2:], (7, 11))
 
     async def test_resumption_update_is_parameterized_and_owner_scoped(self) -> None:
         store = posters.PosterStore()
@@ -786,6 +786,56 @@ class PosterDatabaseTests(unittest.TestCase):
             "FROM sharing WHERE pid = %s", (pid,),
         ).fetchone()
         self.assertEqual(row, ("recipient@example.test", True, None))
+
+    def test_poster_attributes_migration_moves_only_owner_configuration(self) -> None:
+        pid = self.create("Research")
+        self.connection.execute(
+            "UPDATE poster SET attributes = %s WHERE pid = %s",
+            (posters.Jsonb({"listSpacing": 2.0}), pid),
+        )
+        self.connection.execute(
+            "INSERT INTO userposter (uid, pid, editor, settings) VALUES "
+            "(7, %s, 1, %s), (8, %s, 1, %s)",
+            (
+                pid, posters.Jsonb({"font-sizing": {"title": 1.2}, "custom": "owner"}),
+                pid, posters.Jsonb({"font-sizing": {"title": 0.8}, "custom": "shared"}),
+            ),
+        )
+        migration = (ROOT / "schema/poster-attributes.sql").read_text()
+        self.connection.execute(migration)
+        self.connection.execute(migration)
+        self.assertEqual(self.connection.execute(
+            "SELECT attributes FROM poster WHERE pid = %s", (pid,),
+        ).fetchone()[0], {
+            "listSpacing": 2.0,
+            "sentenceSeparation": 1.5,
+            "lineSpacing": 1.5,
+            "sideMargins": 1.0,
+            "font-sizing": {"title": 1.2},
+        })
+        self.assertEqual(self.connection.execute(
+            "SELECT uid, settings FROM userposter WHERE pid = %s ORDER BY uid", (pid,),
+        ).fetchall(), [(7, {"custom": "owner"}), (8, {"custom": "shared"})])
+
+        async def verify_shared_attribute() -> None:
+            owner = await self.store.get(7, pid)
+            shared = await self.store.get(8, pid)
+            self.assertEqual(owner.font_sizing, shared.font_sizing)
+            self.assertEqual(shared.font_sizing, {"title": 1.2})
+
+        asyncio.run(verify_shared_attribute())
+
+    def test_new_posters_start_with_spacing_attributes(self) -> None:
+        pid, created = asyncio.run(self.store.new_or_existing(7))
+        self.assertTrue(created)
+        self.assertEqual(self.connection.execute(
+            "SELECT attributes FROM poster WHERE pid = %s", (pid,),
+        ).fetchone()[0], {
+            "listSpacing": 1.5,
+            "sentenceSeparation": 1.5,
+            "lineSpacing": 1.5,
+            "sideMargins": 1.0,
+        })
 
     def test_download_recording_requires_owned_purchase_and_enforces_cooldown(self) -> None:
         pid = self.create("Research")

@@ -312,7 +312,7 @@ class AutoFitTests(unittest.IsolatedAsyncioTestCase):
         self.connection.execute.return_value.fetchall.return_value = []
         self.connection.execute.return_value.fetchone.return_value = (42,)
         self.saved = {"results": "<p>Original full text</p>", "introduction": "<p>Other text</p>"}
-        self.snapshot = ("poster", "settings", self.saved)
+        self.snapshot = ("poster", self.saved)
         self.snapshots = AsyncMock(return_value=self.snapshot)
         self.fit = AsyncMock(return_value="<p>Short text</p>")
         self.page = Mock()
