@@ -1102,14 +1102,13 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                 .filter(rect => rect.width && rect.height);
             return {
                 area, padding: parseFloat(style.paddingLeft),
-                gutter: parseFloat(getComputedStyle(document.getElementById("layout")).gap),
                 left: Math.min(...rectangles.map(rect => rect.left)),
                 top: Math.min(...rectangles.map(rect => rect.top)),
                 right: Math.max(...rectangles.map(rect => rect.right)),
                 bottom: Math.max(...rectangles.map(rect => rect.bottom)),
             };
         }""")
-        self.assertAlmostEqual(bounds["padding"], 5 * bounds["gutter"], delta=0.1)
+        self.assertAlmostEqual(bounds["padding"], 0, delta=0.1)
         for side in ("left", "top"):
             self.assertGreaterEqual(bounds[side], bounds["area"][side] - 1)
         for side in ("right", "bottom"):
@@ -1153,7 +1152,7 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
             await self.editor(template)
             await self.page.locator("#methods .content").evaluate("""element => {
                 element.innerHTML = "<p>Detailed experimental methods and observations. </p>"
-                    .repeat(20);
+                    .repeat(30);
             }""")
             for font_size in ("1.2rem", "2.0rem"):
                 for zoom in ("100", "fit"):

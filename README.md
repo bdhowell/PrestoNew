@@ -311,7 +311,9 @@ Printable PDFs restore the selected template's saved geometry and manual gutter
 adjustments, including column, row, and section sizes. They retain the editor's
 font set, font sizing, and Google Fonts stylesheet; export requires access to
 Google Fonts and reports a rendering error rather than downloading a PDF with
-failed font loads.
+failed font loads. The selected dimensions are the trim size; PDFs include a
+quarter-inch bleed on every side, crop marks outside the bleed, and PDF trim and
+bleed boxes. Artwork extends into the bleed and will be cut at the crop marks.
 Print saves the draft and opens `/account/download` for purchase confirmation.
 Until Stripe checkout is integrated, the centered Aladin Buy button records
 `POSTER_PRICE`, returns to the read-only layout, and downloads the PDF while

@@ -320,6 +320,113 @@ class IntroductionBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.route("**/*", serve)
         await self.page.route_web_socket("**/wikkit/ws", lambda socket: None)
 
+    async def test_home_brand_and_signin_layout(self) -> None:
+        await self.page.context.add_cookies([{
+            "name": identity.NAME_COOKIE, "value": "Ada", "domain": "wikkit.test", "path": "/",
+        }])
+        await self.page.goto("http://wikkit.test/wikkit/home")
+        for width in (1440, 1280, 800):
+            with self.subTest(width=width):
+                await self.page.set_viewport_size({"width": width, "height": 900})
+                await self.page.evaluate("() => document.fonts.ready")
+                layout = await self.page.evaluate("""() => {
+                    const box = selector => {
+                        const rect = document.querySelector(selector).getBoundingClientRect();
+                        return {left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom};
+                    };
+                    const lineCount = element => {
+                        const range = document.createRange();
+                        range.selectNodeContents(element);
+                        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
+                    };
+                    const copyRange = document.createRange();
+                    copyRange.selectNodeContents(document.querySelector(".landing-copy > div > p").firstChild);
+                    return {
+                        brand: box(".landing-header .brand"),
+                        logo: box(".landing-header .brand-logo"),
+                        name: box(".landing-header .brand-name"),
+                        panel: box(".landing-header .panel"),
+                        copyLeft: copyRange.getClientRects()[0].left,
+                        lines: [...document.querySelectorAll(
+                            ".landing-header .panel > h2, .landing-header .panel > p, "
+                            + ".landing-header .account-form .actions button"
+                        )].map(lineCount),
+                    };
+                }""")
+                self.assertGreaterEqual(layout["name"]["top"], layout["logo"]["bottom"])
+                if width > 800:
+                    self.assertGreaterEqual(layout["panel"]["left"], layout["brand"]["right"] - 1)
+                    self.assertAlmostEqual(layout["panel"]["left"], layout["copyLeft"], delta=1)
+                else:
+                    self.assertGreaterEqual(layout["panel"]["top"], layout["brand"]["bottom"])
+                self.assertAlmostEqual(
+                    (layout["name"]["left"] + layout["name"]["right"]) / 2,
+                    (layout["logo"]["left"] + layout["logo"]["right"]) / 2, delta=1,
+                )
+                self.assertTrue(all(lines == 1 for lines in layout["lines"]), layout["lines"])
+
+    async def test_learn_more_columns_and_actions(self) -> None:
+        await self.page.goto("http://wikkit.test/wikkit/learn-more")
+        image_link = self.page.locator(".learn-more-image")
+        await expect(image_link).to_have_attribute("href", "/static/graphics/AIAYN.pdf")
+        await expect(image_link).to_contain_text("Click to view the printable PDF")
+        await self.page.locator(".learn-more-copy-inner").evaluate("""element => {
+            const extra = document.createElement("p");
+            extra.textContent = "Additional poster information. ".repeat(100);
+            element.append(extra);
+        }""")
+
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                await self.page.set_viewport_size({"width": width, "height": 900})
+                bounds = await self.page.evaluate("""() => {
+                    const rect = selector => {
+                        const box = document.querySelector(selector).getBoundingClientRect();
+                        return {left: box.left, right: box.right, top: box.top, bottom: box.bottom};
+                    };
+                    const copy = document.querySelector(".learn-more-copy-inner");
+                    return {
+                        layout: rect(".learn-more"), image: rect(".learn-more-graphic"),
+                        message: rect(".learn-more-image span"), copy: rect(".learn-more-copy"),
+                        last: rect(".learn-more-copy-inner p:last-child"),
+                        actions: rect(".learn-more > .introduction-actions"),
+                        buttons: [...document.querySelectorAll(".learn-more > .introduction-actions a")]
+                            .map(element => {
+                                const box = element.getBoundingClientRect();
+                                return {left: box.left, right: box.right, top: box.top};
+                            }),
+                        scrollHeight: copy.scrollHeight, clientHeight: copy.clientHeight,
+                        pageWidth: document.documentElement.scrollWidth,
+                    };
+                }""")
+                self.assertLessEqual(bounds["message"]["bottom"], bounds["image"]["top"] + 1)
+                self.assertAlmostEqual(
+                    (bounds["message"]["left"] + bounds["message"]["right"]) / 2,
+                    (bounds["image"]["left"] + bounds["image"]["right"]) / 2, delta=1,
+                )
+                self.assertGreater(bounds["copy"]["bottom"], bounds["image"]["bottom"])
+                self.assertLessEqual(bounds["scrollHeight"], bounds["clientHeight"] + 1)
+                self.assertGreaterEqual(
+                    bounds["actions"]["top"], max(bounds["copy"]["bottom"], bounds["image"]["bottom"]),
+                )
+                self.assertAlmostEqual(
+                    (bounds["actions"]["left"] + bounds["actions"]["right"]) / 2,
+                    (bounds["layout"]["left"] + bounds["layout"]["right"]) / 2, delta=1,
+                )
+                first, last = bounds["buttons"]
+                center = (bounds["layout"]["left"] + bounds["layout"]["right"]) / 2
+                if abs(first["top"] - last["top"]) < 1:
+                    self.assertAlmostEqual((first["left"] + last["right"]) / 2, center, delta=1)
+                else:
+                    for button in bounds["buttons"]:
+                        self.assertAlmostEqual((button["left"] + button["right"]) / 2, center, delta=1)
+                self.assertLessEqual(bounds["pageWidth"], width)
+                if width > 768:
+                    self.assertGreaterEqual(bounds["copy"]["left"], bounds["image"]["right"])
+                    self.assertGreaterEqual(bounds["last"]["left"], bounds["copy"]["left"])
+                else:
+                    self.assertGreaterEqual(bounds["copy"]["top"], bounds["image"]["bottom"])
+
     async def test_landing_layout_signin_and_navigation(self) -> None:
         await self.page.goto("http://wikkit.test/")
         brand = await self.page.locator(".landing-header .brand").bounding_box()

@@ -1,3 +1,73 @@
+h1 {
+    margin-bottom: 0;
+}
+
+p {
+    margin-bottom: 24px;
+    margin-top: 0;
+}
+
+section div {
+    margin-top: 0px;
+}
+
+article div.learn-more-copy-inner {
+    font-family: "Aladin", system-ui;
+    line-height: 1.45;
+}
+
+.landing {
+    --landing-image-width: 300px;
+    --landing-image-gap: 3rem;
+}
+
+.landing-copy > a {
+    display: block;
+    float: left;
+    width: var(--landing-image-width);
+    text-align: center;
+    margin-right: var(--landing-image-gap);
+    text-decoration: none;
+}
+
+.landing-copy span {
+    text-align: center;
+    display: block;
+}
+
+.landing-copy img {
+    width: var(--landing-image-width);
+    cursor: zoom-in;
+}
+
+@media (max-width: 48rem) {
+    .landing-copy > a {
+        float: none;
+        width: min(100%, var(--landing-image-width));
+        margin: 0 auto 1.5rem;
+    }
+
+    .landing-copy img {
+        width: 100%;
+    }
+}
+
+.learn-more-graphic {
+    cursor: zoom-in;
+}
+
+::-webkit-scrollbar {
+  -webkit-appearance: none;
+  width: 7px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background-color: rgba(0, 0, 0, .5);
+  box-shadow: 0 0 1px rgba(255, 255, 255, .5);
+}
+
+
 .landing,
 .learn-more,
 .introduction {
@@ -6,13 +76,18 @@
 }
 
 .landing-header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 2rem;
+    gap: var(--landing-image-gap);
+    max-width: 58rem;
+    margin: 0 auto;
+    padding: 0 1.5rem;
 }
 
 .landing-header .brand {
+    flex: 0 1 var(--landing-image-width);
+    flex-direction: column;
     margin: 1rem 0;
     gap: 1rem;
 }
@@ -22,13 +97,16 @@
 }
 
 .landing-header .brand-name {
-    font-size: clamp(2.5rem, 5vw, 5rem);
+    font-size: clamp(2.5rem, 5vw, 4.8rem);
     overflow-wrap: anywhere;
 }
 
 .landing-header .panel {
     box-sizing: border-box;
+    flex: 1 1 32rem;
     width: 100%;
+    max-width: 36rem;
+    margin: 0;
 }
 
 .landing-header .panel .button {
@@ -42,19 +120,29 @@
 }
 
 .landing-copy {
+    font-family: "Aladin", system-ui;
     max-width: 58rem;
     margin: 2rem auto 0;
-    font-size: 1.2rem;
+    font-size: 1.5rem;
 }
 
 .learn-more {
     display: grid;
     grid-template-columns: minmax(14rem, 0.8fr) minmax(0, 1.2fr);
-    align-items: center;
+    align-items: start;
     gap: 2rem;
     max-width: 76rem;
     margin: 0 auto;
     padding: 1rem 1.5rem;
+}
+
+.learn-more-image {
+    position: relative;
+    margin-top: 107px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
 }
 
 .learn-more-graphic {
@@ -68,6 +156,11 @@
     font-family: "Aladin", system-ui;
     font-size: 1.5rem;
     line-height: 1.45;
+}
+
+.learn-more > .introduction-actions {
+    grid-column: 1 / -1;
+    margin-top: 0;
 }
 
 .introduction h1,
@@ -166,7 +259,6 @@
 }
 
 @media (max-width: 48rem) {
-    .landing-header,
     .introduction-steps,
     .learn-more {
         grid-template-columns: 1fr;
@@ -174,6 +266,10 @@
 
     .landing-header .brand-logo {
         width: min(42vw, 14rem);
+    }
+
+    .landing-header .brand {
+        flex-basis: 100%;
     }
 
     .learn-more-graphic {
@@ -191,8 +287,15 @@
         --wikkit-panel-space: 0px;
     }
 
+    body[data-page="wikkit-learn-more"]:has(> #chatbot:not(.chat-hidden)) {
+        --wikkit-panel-space: 0px;
+        transition: none;
+    }
+
     body[data-page="wikkit-introduction"] #chatbot,
-    body[data-page="wikkit-introduction"] .chatbot-launcher {
+    body[data-page="wikkit-introduction"] .chatbot-launcher,
+    body[data-page="wikkit-learn-more"] #chatbot,
+    body[data-page="wikkit-learn-more"] .chatbot-launcher {
         display: none;
     }
 }
