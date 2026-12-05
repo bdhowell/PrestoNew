@@ -21,7 +21,7 @@ article div.learn-more-copy-inner {
     --landing-image-gap: 3rem;
 }
 
-.landing-copy a {
+.landing-copy > a {
     display: block;
     float: left;
     width: var(--landing-image-width);
