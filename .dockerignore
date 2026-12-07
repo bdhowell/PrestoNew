@@ -1,0 +1,34 @@
+# Local virtualenv (lives in the repo root)
+bin/
+lib/
+include/
+share/
+pyvenv.cfg
+
+# Local data, secrets and caches
+.env
+ENV
+sources/
+cache/
+__pycache__/
+**/__pycache__/
+*.pyc
+.DS_Store
+.docs
+
+# Not needed at runtime
+.git/
+.github/
+infra/
+tests/
+specs/
+artwork/
+PDFs/
+scratch/
+test.html
+test_diagram_legibility.py
+upscale_eval.py
+score_images.py
+README.md
+Dockerfile
+.dockerignore

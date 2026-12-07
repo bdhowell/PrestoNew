@@ -10,3 +10,10 @@ pyvenv.cfg
 __pycache__/
 *.pyc
 .docs
+
+# Terraform (commit .terraform.lock.hcl)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
