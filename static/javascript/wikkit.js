@@ -189,6 +189,7 @@
         let memoryRequestId = 0;
         let responseVersion = 0;
         let leaving = false;
+        let navigationStarted = -Infinity;
         const memoryRequests = new Map();
         const reminderInterval = 120000;
         let configuration = { CHAT_WORD_INTERVAL: 400, CHAT_WORD_DEVIATION: 100 };
@@ -699,7 +700,9 @@
             }
         });
         socket?.addEventListener("close", (event) => {
-            if (leaving) {
+            // Firefox closes sockets when navigation starts, before pagehide fires;
+            // treat that as leaving so the notice is not saved into the next page.
+            if (leaving || event.code === 1001 || Date.now() - navigationStarted < 5000) {
                 return;
             }
             closed = true;
@@ -725,6 +728,9 @@
         });
 
         chatinput.addEventListener("input", resetReminder);
+        window.addEventListener("beforeunload", () => {
+            navigationStarted = Date.now();
+        });
         window.addEventListener("pagehide", () => {
             leaving = true;
             stopRequest();
