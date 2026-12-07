@@ -1,0 +1,28 @@
+# Ordered migration manifest used by schema/migrate.py.
+#
+# schema.sql always reflects the current schema. On an empty database migrate.py
+# loads schema.sql and records every migration below as applied. On an existing
+# database it applies, in this order, each migration not yet recorded in
+# schema_migrations.
+#
+# Add new migrations to the END of this list. Never reorder or rename entries.
+# Files containing CONCURRENTLY are run statement by statement outside a
+# transaction; all others run in a single transaction.
+source-analysis-cleanup.sql
+source-thumbnail.sql
+image-assessment.sql
+source-image-classification.sql
+auto-fit.sql
+poster-attributes.sql
+graphic-placements.sql
+source-complexity.sql
+source-dpi.sql
+section-alias.sql
+section-qrcode.sql
+poster-downloads-cleanup.sql
+download-cooldown.sql
+sharing.sql
+poster-dimensions.sql
+section-summarization.sql
+source-extraction.sql
+query-indexes.sql

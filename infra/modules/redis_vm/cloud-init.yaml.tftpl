@@ -1,0 +1,73 @@
+#cloud-config
+# Container-Optimized OS: /etc is rebuilt on every boot and cloud-init reapplies
+# this file each time. Redis data lives on the attached persistent disk.
+
+bootcmd:
+  - mkdir -p /mnt/disks/redis
+  - blkid /dev/disk/by-id/google-${data_device} || mkfs.ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard /dev/disk/by-id/google-${data_device}
+  - mountpoint -q /mnt/disks/redis || mount -o discard,defaults /dev/disk/by-id/google-${data_device} /mnt/disks/redis
+  - chown 999:999 /mnt/disks/redis
+
+write_files:
+  - path: /etc/redis/write-config.sh
+    permissions: "0700"
+    owner: root
+    content: |
+      #!/bin/bash
+      # Fetch the password from Secret Manager with the VM's service account and
+      # write redis.conf to tmpfs. The password never appears in VM metadata.
+      set -euo pipefail
+      md=http://metadata.google.internal/computeMetadata/v1
+      token=$(curl -sf -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" \
+        | sed -E 's/.*"access_token" *: *"([^"]+)".*/\1/')
+      body=$(curl -sf -H "Authorization: Bearer $token" \
+        "https://secretmanager.googleapis.com/v1/projects/${project}/secrets/${password_secret}/versions/latest:access" \
+        | tr -d '\n ')
+      password=$(printf '%s' "$body" | sed -E 's/.*"data":"([^"]+)".*/\1/' | base64 -d)
+      [ -n "$password" ] || { echo "empty Redis password" >&2; exit 1; }
+      install -d -m 0700 -o 999 -g 999 /run/redis
+      umask 077
+      cat > /run/redis/redis.conf <<EOF
+      bind 0.0.0.0
+      port 6379
+      dir /data
+      appendonly yes
+      appendfsync everysec
+      save ""
+      maxmemory ${maxmemory}
+      maxmemory-policy volatile-lru
+      requirepass $password
+      EOF
+      chown 999:999 /run/redis/redis.conf
+      mkdir -p /home/redis-svc
+
+  - path: /etc/systemd/system/redis.service
+    permissions: "0644"
+    owner: root
+    content: |
+      [Unit]
+      Description=Redis
+      Wants=network-online.target
+      After=network-online.target docker.service
+      Requires=docker.service
+
+      [Service]
+      Environment=HOME=/home/redis-svc
+      ExecStartPre=/bin/bash /etc/redis/write-config.sh
+      ExecStartPre=/usr/bin/docker-credential-gcr configure-docker --registries ${registry_host}
+      ExecStartPre=-/usr/bin/docker rm -f redis
+      ExecStart=/usr/bin/docker run --rm --name redis \
+        -p 6379:6379 \
+        -v /mnt/disks/redis:/data \
+        -v /run/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro \
+        ${image} redis-server /usr/local/etc/redis/redis.conf
+      ExecStop=/usr/bin/docker stop redis
+      Restart=always
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - systemctl daemon-reload
+  - systemctl start redis.service
