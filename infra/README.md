@@ -54,13 +54,14 @@ Prerequisites: Owner on the project, `gcloud`, `terraform` ≥ 1.9, `gh`.
 gcloud auth application-default login
 gcloud config set project presto-516720
 
-# 1. Bootstrap (local state at first)
+# 1. Bootstrap. Already done for presto-516720; its state is in
+#    gs://presto-516720-tfstate/bootstrap, so just `terraform init && terraform apply`
+#    to change it. For a brand-new project: comment out the backend block in
+#    versions.tf, apply with local state, restore the block, then migrate.
 cd infra/bootstrap
 terraform init
 terraform apply
-# Move bootstrap state into the new bucket: uncomment the backend block in
-# versions.tf, then
-terraform init -migrate-state
+terraform init -migrate-state   # new project only, after restoring the backend block
 
 # 2. GitHub repository variables (prints the gh commands)
 terraform output -raw github_variables_command | sh
