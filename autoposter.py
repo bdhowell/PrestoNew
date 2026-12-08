@@ -101,6 +101,14 @@ async def analyze_layout(page: Page):
         'section_spacea': section_space
     }
 
+def _break_kind(attrs):
+    classes = (dict(attrs).get("class", "") or "").split()
+    return next(
+        (name for name in ("sentence", "paragraph", "list-item", "list") if name in classes),
+        "paragraph",
+    )
+
+
 class _SectionTextParser(HTMLParser):
     def __init__(self, html: str):
         super().__init__(convert_charrefs=False)
@@ -146,14 +154,10 @@ class _SectionTextParser(HTMLParser):
             raise ValueError("Missing HTML start tag text.")
         end = self._offset() + len(raw_tag)
         if tag == "br":
-            classes = dict(attrs).get("class", "") or ""
-            if "sentence" in classes.split():
+            kind = _break_kind(attrs)
+            if kind == "sentence":
                 self._append(" ", end)
             else:
-                kind = next(
-                    (name for name in ("paragraph", "list-item", "list") if name in classes.split()),
-                    "paragraph",
-                )
                 self._boundary(end, kind, True)
         elif tag in ("ol", "ul"):
             self.list_boundaries.append((len(self.characters), self._offset(), False))
@@ -179,7 +183,15 @@ _INLINE_CLOSING_TAG = re.compile(
 _BREAK_TAG = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
 
 
-def _existing_break_after(html: str, offset: int) -> int | None:
+class _BreakParser(HTMLParser):
+    def handle_starttag(self, tag, attrs):
+        self.kind = _break_kind(attrs)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+
+def _existing_break_after(html: str, offset: int, kind: str) -> tuple[int | None, int]:
     position = offset
     while True:
         remaining = html[position:]
@@ -188,8 +200,16 @@ def _existing_break_after(html: str, offset: int) -> int | None:
         if not closing:
             break
         position = closing.end()
-    existing = _BREAK_TAG.match(html, position)
-    return existing.end() if existing else None
+    insertion_offset = offset
+    while existing := _BREAK_TAG.match(html, position):
+        parser = _BreakParser()
+        parser.feed(existing.group())
+        if getattr(parser, "kind", None) == kind:
+            return existing.end(), insertion_offset
+        insertion_offset = existing.end()
+        position = insertion_offset
+        position += len(html[position:]) - len(html[position:].lstrip())
+    return None, insertion_offset
 
 
 def _after_inline_closings(html: str, offset: int) -> int:
@@ -220,11 +240,14 @@ async def find_insertion_point(page: Page, section: str, graphic):
     def add_boundary(offset: int, kind: str, boundary_id: str, existing: bool = False):
         if kind == "sentence":
             offset = _after_inline_closings(html, offset)
-        existing_end = offset if existing else _existing_break_after(html, offset)
+        if existing:
+            existing_end, insertion_offset = offset, offset
+        else:
+            existing_end, insertion_offset = _existing_break_after(html, offset, kind)
         if existing_end is not None:
             additions.append((existing_end, "", boundary_id))
         else:
-            additions.append((offset, f'<br class="{kind}">', boundary_id))
+            additions.append((offset if kind == "sentence" else insertion_offset, f'<br class="{kind}">', boundary_id))
 
     for paragraph_match in re.finditer(r"[^\r\n]+", text):
         raw_paragraph = paragraph_match.group(0)

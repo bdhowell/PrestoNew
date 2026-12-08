@@ -241,6 +241,81 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             '\n[[[G]]]\n</ul><br class="list" data-x="2">',
         )
 
+    async def test_breaks_are_reused_only_for_their_boundary_type(self):
+        cases = [
+            (
+                'First.<br class="sentence">',
+                "B2",
+                'First.<br class="sentence"><br class="paragraph">\n[[[G]]]\n',
+            ),
+            (
+                'First.<br class="paragraph">',
+                "B1",
+                'First.<br class="sentence">\n[[[G]]]\n<br class="paragraph">',
+            ),
+            (
+                'First.<br class="sentence"><br class="paragraph" data-x="1">',
+                "B2",
+                'First.<br class="sentence"><br class="paragraph" data-x="1">\n[[[G]]]\n',
+            ),
+            (
+                'First.<br>',
+                "B2",
+                'First.<br class="sentence"><br>\n[[[G]]]\n',
+            ),
+        ]
+        for html, preferred, expected in cases:
+            with self.subTest(html=html, preferred=preferred):
+                placement = {
+                    "image_id": "figure-1",
+                    "section_id": "Results",
+                    "placement_recommended": True,
+                    "preferred_boundary": preferred,
+                    "candidates": [],
+                }
+                client = Mock()
+                client.__aenter__ = AsyncMock(return_value=client)
+                client.__aexit__ = AsyncMock(return_value=None)
+                client.responses = Mock(
+                    create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+                )
+                page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+                with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+                    result = await autoposter.find_insertion_point(
+                        page, "Results", {"description": "A bar chart"}
+                    )
+
+                self.assertEqual(result["text_with_graphic"], expected)
+
+    async def test_mismatched_list_breaks_are_preserved(self):
+        html = '<ul><li>One.</li><br class="paragraph"></ul><br class="list-item">'
+        placement = {
+            "image_id": "figure-1",
+            "section_id": "Results",
+            "placement_recommended": True,
+            "preferred_boundary": "B2",
+            "candidates": [],
+        }
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        client.responses = Mock(
+            create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+        )
+        page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+        with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+            result = await autoposter.find_insertion_point(
+                page, "Results", {"description": "A bar chart"}
+            )
+
+        self.assertEqual(
+            result["text_with_graphic"],
+            '<ul><li>One.<br class="sentence"></li><br class="paragraph">'
+            '<br class="list-item">\n[[[G]]]\n</ul><br class="list-item"><br class="list">',
+        )
+
     async def test_nested_paragraph_and_list_item_have_separate_boundaries(self):
         html = '<ol><li><p><strong>A &amp; B.</strong></p></li></ol>'
         placement = {
