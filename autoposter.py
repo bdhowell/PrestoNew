@@ -120,6 +120,7 @@ class _SectionTextParser(HTMLParser):
         self.boundaries: dict[int, tuple[int, str, bool]] = {}
         self.structural_boundaries: list[tuple[int, int, str]] = []
         self.list_boundaries: list[tuple[int, int, bool]] = []
+        self.has_html_tags = False
 
     def _offset(self):
         line, column = self.getpos()
@@ -149,6 +150,7 @@ class _SectionTextParser(HTMLParser):
         self._append(unescape(self.html[self._offset():end]), end)
 
     def handle_starttag(self, tag, attrs):
+        self.has_html_tags = True
         raw_tag = self.get_starttag_text()
         if raw_tag is None:
             raise ValueError("Missing HTML start tag text.")
@@ -166,6 +168,7 @@ class _SectionTextParser(HTMLParser):
         self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
+        self.has_html_tags = True
         end = self.html.find(">", self._offset()) + 1
         if tag in ("p", "div", "li"):
             kind = "list-item" if tag == "li" else "paragraph"
@@ -227,7 +230,10 @@ async def find_insertion_point(page: Page, section: str, graphic):
     html = await locator.inner_html()
     parser = _SectionTextParser(html)
     parser.feed(html)
-    text = "".join(parser.characters)
+    text = "".join(
+        " " if parser.has_html_tags and character in "\r\n" and index not in parser.boundaries else character
+        for index, character in enumerate(parser.characters)
+    )
     if not text:
         return None
 

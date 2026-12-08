@@ -210,6 +210,47 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             {"sentence", "paragraph", "list-item", "list"},
         )
 
+    async def test_html_source_newlines_do_not_create_boundaries(self):
+        html = (
+            '<p>The measured rate\nwas unchanged.</p>\n'
+            '<p>Next <em>result\nremained</em> stable.</p>'
+        )
+        placement = {
+            "image_id": "figure-1",
+            "section_id": "Results",
+            "placement_recommended": True,
+            "preferred_boundary": "B2",
+            "candidates": [],
+        }
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        client.responses = Mock(
+            create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+        )
+        page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+        with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+            result = await autoposter.find_insertion_point(
+                page, "Results", {"description": "A bar chart"}
+            )
+
+        self.assertEqual(
+            [paragraph["text"] for paragraph in result["paragraphs"]],
+            ["The measured rate was unchanged.", "Next result remained stable."],
+        )
+        self.assertEqual(
+            [sentence["text"] for paragraph in result["paragraphs"] for sentence in paragraph["sentences"]],
+            ["The measured rate was unchanged.", "Next result remained stable."],
+        )
+        self.assertEqual(
+            result["text_with_graphic"],
+            '<p>The measured rate\nwas unchanged.<br class="sentence"></p>'
+            '<br class="paragraph">\n[[[G]]]\n\n'
+            '<p>Next <em>result\nremained</em> stable.<br class="sentence"></p>'
+            '<br class="paragraph">',
+        )
+
     async def test_existing_list_breaks_are_not_duplicated(self):
         html = (
             '<ul><li>One.<br class="sentence"></li><br class="list-item" data-x="1">'
