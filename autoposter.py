@@ -120,6 +120,8 @@ class _SectionTextParser(HTMLParser):
         self.structural_boundaries: list[tuple[int, int, str]] = []
         self.list_boundaries: list[tuple[int, int, bool]] = []
         self.has_html_tags = False
+        self.atomic_tag: str | None = None
+        self.atomic_depth = 0
 
     def _offset(self):
         line, column = self.getpos()
@@ -136,14 +138,19 @@ class _SectionTextParser(HTMLParser):
         self._append("\n", end)
 
     def handle_data(self, data):
-        self._append(data, self._offset() + len(data), literal=True)
+        if not self.atomic_tag:
+            self._append(data, self._offset() + len(data), literal=True)
 
     def handle_entityref(self, name):
+        if self.atomic_tag:
+            return
         end = self._offset() + len(name) + 1
         end += self.html[end:end + 1] == ";"
         self._append(unescape(self.html[self._offset():end]), end)
 
     def handle_charref(self, name):
+        if self.atomic_tag:
+            return
         end = self._offset() + len(name) + 2
         end += self.html[end:end + 1] == ";"
         self._append(unescape(self.html[self._offset():end]), end)
@@ -154,7 +161,18 @@ class _SectionTextParser(HTMLParser):
         if raw_tag is None:
             raise ValueError("Missing HTML start tag text.")
         end = self._offset() + len(raw_tag)
-        if tag == "br":
+        if self.atomic_tag:
+            if tag == self.atomic_tag:
+                self.atomic_depth += 1
+        elif tag in ("math", "mjx-container") or {"graphic", "graphic-math"} & set(
+            (dict(attrs).get("class", "") or "").split()
+        ):
+            if tag in ("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"):
+                self._append("\ufffc", end)
+            else:
+                self.atomic_tag = tag
+                self.atomic_depth = 1
+        elif tag == "br":
             kind = _break_kind(attrs)
             if kind == "sentence":
                 self._append(" ", end)
@@ -164,11 +182,24 @@ class _SectionTextParser(HTMLParser):
             self.list_boundaries.append((len(self.characters), self._offset(), False))
 
     def handle_startendtag(self, tag, attrs):
+        if self.atomic_tag:
+            return
         self.handle_starttag(tag, attrs)
+        if self.atomic_tag == tag:
+            self.atomic_tag = None
+            self.atomic_depth = 0
+            self._append("\ufffc", self._offset() + len(self.get_starttag_text()))
 
     def handle_endtag(self, tag):
         self.has_html_tags = True
         end = self.html.find(">", self._offset()) + 1
+        if self.atomic_tag:
+            if tag == self.atomic_tag:
+                self.atomic_depth -= 1
+                if not self.atomic_depth:
+                    self.atomic_tag = None
+                    self._append("\ufffc", end)
+            return
         if tag in ("p", "div", "li"):
             kind = "list-item" if tag == "li" else "paragraph"
             self.structural_boundaries.append((len(self.characters), end, kind))

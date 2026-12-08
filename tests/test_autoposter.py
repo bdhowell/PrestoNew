@@ -103,6 +103,38 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BreakTaggingTests(unittest.TestCase):
+    def test_graphic_and_math_subtrees_are_atomic(self):
+        graphics = [
+            r'<span class="graphic-math">\[\text{e.g.}\]</span>',
+            r'<span class="graphic" data-type="math"><span class="graphic-math">'
+            r'\[\text{e.g.}\]</span><div>More!<br>Data?</div></span>',
+            '<span class="extra graphic"><img src="x" alt="Image."></span>',
+            '<math><mtext>e.g.</mtext></math>',
+            '<mjx-container><span>e.g.</span></mjx-container>',
+            '<span class="graphic-math"/>',
+            '<img class="graphic" src="x" alt="Image.">',
+        ]
+        for graphic in graphics:
+            with self.subTest(graphic=graphic):
+                source = f"<p>Before {graphic} after. Next.</p>"
+                tagged = autoposter.tag_brs(source)
+                result = "".join(tagged.parts)
+                self.assertIn(graphic, result)
+                self.assertEqual(
+                    [candidate["boundary_type"] for candidate in tagged.candidates],
+                    ["sentence", "sentence", "paragraph"],
+                )
+                self.assertEqual(autoposter.brtag(result), result)
+                for part in tagged.boundary_parts.values():
+                    marked = "".join(tagged.parts[:part]) + "[[[G]]]" + "".join(tagged.parts[part:])
+                    self.assertIn(graphic, marked)
+
+    def test_standalone_math_graphic_is_not_split(self):
+        graphic = r'<span class="graphic-math">\[\text{e.g.}\]</span>'
+        expected = graphic + '<br class="sentence"><br class="paragraph">'
+        self.assertEqual(autoposter.brtag(graphic), expected)
+        self.assertEqual(autoposter.brtag(expected), expected)
+
     def test_brtag_merges_tagged_fragments_and_is_idempotent(self):
         cases = [
             (
