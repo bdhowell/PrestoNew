@@ -24,7 +24,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                 return_value=SimpleNamespace(output_text=json.dumps(placement))
             )
         )
-        locator = Mock(inner_text=AsyncMock(return_value=section_text))
+        locator = Mock(inner_html=AsyncMock(return_value=section_text))
         page = Mock(locator=Mock(return_value=locator))
 
         with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
@@ -78,7 +78,9 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             result["text_with_graphic"],
-            "Intro sentence. Next sentence.\n[[[G]]]\nSecond paragraph.",
+            'Intro sentence.<br class="sentence"> Next sentence.<br class="sentence">'
+            '\n[[[G]]]\n<br class="paragraph">\n\nSecond paragraph.'
+            '<br class="sentence"><br class="paragraph">',
         )
 
     async def test_unrecommended_placement_has_no_graphic_marker(self):
@@ -97,7 +99,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                 return_value=SimpleNamespace(output_text=json.dumps(placement))
             )
         )
-        locator = Mock(inner_text=AsyncMock(return_value="One sentence."))
+        locator = Mock(inner_html=AsyncMock(return_value="One sentence."))
         page = Mock(locator=Mock(return_value=locator))
 
         with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
@@ -123,7 +125,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                 return_value=SimpleNamespace(output_text=json.dumps(placement))
             )
         )
-        locator = Mock(inner_text=AsyncMock(return_value="First paragraph.\n\nSecond."))
+        locator = Mock(inner_html=AsyncMock(return_value="First paragraph.\n\nSecond."))
         page = Mock(locator=Mock(return_value=locator))
 
         with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
@@ -133,5 +135,107 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            "First paragraph.\n[[[G]]]\nSecond.",
+            'First paragraph.<br class="sentence"><br class="paragraph">'
+            '\n[[[G]]]\n\n\nSecond.<br class="sentence"><br class="paragraph">',
+        )
+
+    async def test_preserves_existing_breaks_and_marks_missing_html_boundaries(self):
+        html = (
+            '<p>First <em>result.</em><br class="sentence" data-existing="yes">'
+            ' Next result.</p><ol><li>One.</li><li>Two!</li></ol>'
+            '<p>Last paragraph.</p>'
+        )
+        placement = {
+            "image_id": "figure-1",
+            "section_id": "Results",
+            "placement_recommended": True,
+            "preferred_boundary": "B1",
+            "candidates": [],
+        }
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        client.responses = Mock(
+            create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+        )
+        page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+        with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+            result = await autoposter.find_insertion_point(
+                page, "Results", {"description": "A bar chart"}
+            )
+
+        self.assertEqual(
+            result["text_with_graphic"],
+            '<p>First <em>result.</em><br class="sentence" data-existing="yes">'
+            '\n[[[G]]]\n Next result.<br class="sentence"></p><br class="paragraph">'
+            '<ol><li>One.<br class="sentence"></li><br class="list-item">'
+            '<li>Two!<br class="sentence"></li><br class="list-item"></ol>'
+            '<br class="list"><p>Last paragraph.<br class="sentence"></p>'
+            '<br class="paragraph">',
+        )
+        source = json.loads(client.responses.create.await_args.kwargs["input"][0]["content"][0]["text"])
+        self.assertEqual(
+            {candidate["boundary_type"] for candidate in source["candidates"]},
+            {"sentence", "paragraph", "list-item", "list"},
+        )
+
+    async def test_existing_list_breaks_are_not_duplicated(self):
+        html = (
+            '<ul><li>One.<br class="sentence"></li><br class="list-item" data-x="1">'
+            '</ul><br class="list" data-x="2">'
+        )
+        placement = {
+            "image_id": "figure-1",
+            "section_id": "Results",
+            "placement_recommended": True,
+            "preferred_boundary": "B2",
+            "candidates": [],
+        }
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        client.responses = Mock(
+            create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+        )
+        page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+        with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+            result = await autoposter.find_insertion_point(
+                page, "Results", {"description": "A bar chart"}
+            )
+
+        self.assertEqual(
+            result["text_with_graphic"],
+            '<ul><li>One.<br class="sentence"></li><br class="list-item" data-x="1">'
+            '\n[[[G]]]\n</ul><br class="list" data-x="2">',
+        )
+
+    async def test_nested_paragraph_and_list_item_have_separate_boundaries(self):
+        html = '<ol><li><p><strong>A &amp; B.</strong></p></li></ol>'
+        placement = {
+            "image_id": "figure-1",
+            "section_id": "Results",
+            "placement_recommended": True,
+            "preferred_boundary": "B3",
+            "candidates": [],
+        }
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        client.responses = Mock(
+            create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+        )
+        page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+        with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+            result = await autoposter.find_insertion_point(
+                page, "Results", {"description": "A bar chart"}
+            )
+
+        self.assertEqual(
+            result["text_with_graphic"],
+            '<ol><li><p><strong>A &amp; B.</strong><br class="sentence"></p>'
+            '<br class="paragraph"></li><br class="list-item">\n[[[G]]]\n'
+            '</ol><br class="list">',
         )
