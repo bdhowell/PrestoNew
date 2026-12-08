@@ -154,6 +154,10 @@ class _SectionTextParser(HTMLParser):
         if raw_tag is None:
             raise ValueError("Missing HTML start tag text.")
         end = self._offset() + len(raw_tag)
+        if tag in ("p", "div", "li", "ol", "ul"):
+            last_boundary = next(reversed(self.boundaries), -1)
+            if any(not character.isspace() for character in self.characters[last_boundary + 1:]):
+                self._boundary(self._offset(), "paragraph")
         if tag == "br":
             kind = _break_kind(attrs)
             if kind == "sentence":
