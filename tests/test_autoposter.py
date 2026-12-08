@@ -1,7 +1,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from playwright.async_api import async_playwright
 
@@ -70,6 +70,36 @@ class LayoutAnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(analysis["methods_graphical_percentage"], 0)
         with patch.dict("os.environ", {"GRAPHIC_THRESHOLD": "30"}):
             self.assertTrue(autoposter.wants_graphic(analysis, "results"))
+
+
+class AutoposterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_methods_graphic_analysis_reaches_autofit(self):
+        for wants_methods in (False, True):
+            with self.subTest(wants_methods=wants_methods):
+                page = Mock()
+                page_context = MagicMock()
+                page_context.__aenter__.return_value = page
+                analysis = {"section_spacea": {}}
+                graphic = {"description": "A diagram"}
+                store = Mock(get=AsyncMock(return_value={"id": 1}))
+                with (
+                    patch.object(autoposter.posters, "store", return_value=store),
+                    patch.object(autoposter, "_poster_page", return_value=page_context),
+                    patch.object(autoposter, "analyze_layout", new_callable=AsyncMock, return_value=analysis),
+                    patch.object(autoposter, "wants_graphic", side_effect=[False, wants_methods]),
+                    patch.object(autoposter, "find_suitable_graphic", return_value=graphic) as find_graphic,
+                    patch.object(autoposter, "find_insertion_point", new_callable=AsyncMock) as find_insertion,
+                    patch.object(autoposter, "autofit", new_callable=AsyncMock) as autofit,
+                ):
+                    self.assertTrue(await autoposter.autoposter(1, uid=2))
+
+                autofit.assert_awaited_once_with(1, uid=2)
+                if wants_methods:
+                    find_graphic.assert_called_once_with(analysis, "Methods")
+                    find_insertion.assert_awaited_once_with(page, "Methods", graphic)
+                else:
+                    find_graphic.assert_not_called()
+                    find_insertion.assert_not_awaited()
 
 
 class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
@@ -275,6 +305,81 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             result["text_with_graphic"],
             '<ul><li>One.<br class="sentence"></li><br class="list-item" data-x="1">'
             '\n[[[G]]]\n</ul><br class="list" data-x="2">',
+        )
+
+    async def test_breaks_are_reused_only_for_their_boundary_type(self):
+        cases = [
+            (
+                'First.<br class="sentence">',
+                "B2",
+                'First.<br class="sentence"><br class="paragraph">\n[[[G]]]\n',
+            ),
+            (
+                'First.<br class="paragraph">',
+                "B1",
+                'First.<br class="sentence">\n[[[G]]]\n<br class="paragraph">',
+            ),
+            (
+                'First.<br class="sentence"><br class="paragraph" data-x="1">',
+                "B2",
+                'First.<br class="sentence"><br class="paragraph" data-x="1">\n[[[G]]]\n',
+            ),
+            (
+                'First.<br>',
+                "B2",
+                'First.<br class="sentence"><br>\n[[[G]]]\n',
+            ),
+        ]
+        for html, preferred, expected in cases:
+            with self.subTest(html=html, preferred=preferred):
+                placement = {
+                    "image_id": "figure-1",
+                    "section_id": "Results",
+                    "placement_recommended": True,
+                    "preferred_boundary": preferred,
+                    "candidates": [],
+                }
+                client = Mock()
+                client.__aenter__ = AsyncMock(return_value=client)
+                client.__aexit__ = AsyncMock(return_value=None)
+                client.responses = Mock(
+                    create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+                )
+                page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+                with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+                    result = await autoposter.find_insertion_point(
+                        page, "Results", {"description": "A bar chart"}
+                    )
+
+                self.assertEqual(result["text_with_graphic"], expected)
+
+    async def test_mismatched_list_breaks_are_preserved(self):
+        html = '<ul><li>One.</li><br class="paragraph"></ul><br class="list-item">'
+        placement = {
+            "image_id": "figure-1",
+            "section_id": "Results",
+            "placement_recommended": True,
+            "preferred_boundary": "B2",
+            "candidates": [],
+        }
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        client.responses = Mock(
+            create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+        )
+        page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+        with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+            result = await autoposter.find_insertion_point(
+                page, "Results", {"description": "A bar chart"}
+            )
+
+        self.assertEqual(
+            result["text_with_graphic"],
+            '<ul><li>One.<br class="sentence"></li><br class="paragraph">'
+            '<br class="list-item">\n[[[G]]]\n</ul><br class="list-item"><br class="list">',
         )
 
     async def test_nested_paragraph_and_list_item_have_separate_boundaries(self):
