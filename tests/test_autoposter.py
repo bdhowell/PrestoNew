@@ -37,6 +37,55 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
 
 
 class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_decimal_numbers_are_not_sentence_boundaries(self):
+        cases = [
+            (
+                "<p>The measured rate was 0.05 mg/ml. The value was 3.14e-2.</p>",
+                ["The measured rate was 0.05 mg/ml.", "The value was 3.14e-2."],
+                '<p>The measured rate was 0.05 mg/ml.<br class="sentence">'
+                '\n[[[G]]]\n The value was 3.14e-2.<br class="sentence"></p>'
+                '<br class="paragraph">',
+            ),
+            (
+                "<p>The measured rate was 0.05</p>",
+                ["The measured rate was 0.05"],
+                '<p>The measured rate was 0.05<br class="sentence">'
+                '\n[[[G]]]\n</p><br class="paragraph">',
+            ),
+        ]
+        for html, expected_sentences, expected_html in cases:
+            with self.subTest(html=html):
+                placement = {
+                    "image_id": "figure-1",
+                    "section_id": "Results",
+                    "placement_recommended": True,
+                    "preferred_boundary": "B1",
+                    "candidates": [],
+                }
+                client = Mock()
+                client.__aenter__ = AsyncMock(return_value=client)
+                client.__aexit__ = AsyncMock(return_value=None)
+                client.responses = Mock(
+                    create=AsyncMock(return_value=SimpleNamespace(output_text=json.dumps(placement)))
+                )
+                page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
+
+                with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+                    result = await autoposter.find_insertion_point(
+                        page, "Results", {"description": "A bar chart"}
+                    )
+
+                self.assertEqual(
+                    [sentence["text"] for sentence in result["paragraphs"][0]["sentences"]],
+                    expected_sentences,
+                )
+                self.assertEqual(result["text_with_graphic"], expected_html)
+                source = json.loads(client.responses.create.await_args.kwargs["input"][0]["content"][0]["text"])
+                self.assertEqual(
+                    [candidate["boundary_type"] for candidate in source["candidates"]],
+                    ["sentence"] * len(expected_sentences) + ["paragraph"],
+                )
+
     async def test_returns_parsed_text_and_graphic_marker_at_selected_boundary(self):
         section_text = "Intro sentence. Next sentence.\n\nSecond paragraph."
         placement = {

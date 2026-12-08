@@ -270,7 +270,12 @@ async def find_insertion_point(page: Page, section: str, graphic):
             "sentences": sentences,
         }
 
-        sentence_matches = list(re.finditer(r"[^.!?]*[.!?]+(?:[\"')\]]*)?|[^.!?]+$", paragraph))
+        decimal_point = r"(?<=\d)\.(?=\d)"
+        sentence_character = rf"(?:[^.!?]|{decimal_point})"
+        sentence_terminator = rf"(?:(?!{decimal_point})[.!?])"
+        sentence_matches = re.finditer(
+            rf"{sentence_character}*(?:{sentence_terminator}+[\"')\]]*|$)", paragraph
+        )
         for match in sentence_matches:
             raw_sentence = match.group(0)
             sentence = raw_sentence.strip()
