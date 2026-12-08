@@ -1,9 +1,39 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import autoposter
+
+
+class AutoposterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_methods_graphic_analysis_reaches_autofit(self):
+        for wants_methods in (False, True):
+            with self.subTest(wants_methods=wants_methods):
+                page = Mock()
+                page_context = MagicMock()
+                page_context.__aenter__.return_value = page
+                analysis = {"section_spacea": {}}
+                graphic = {"description": "A diagram"}
+                store = Mock(get=AsyncMock(return_value={"id": 1}))
+                with (
+                    patch.object(autoposter.posters, "store", return_value=store),
+                    patch.object(autoposter, "_poster_page", return_value=page_context),
+                    patch.object(autoposter, "analyze_layout", new_callable=AsyncMock, return_value=analysis),
+                    patch.object(autoposter, "wants_graphic", side_effect=[False, wants_methods]),
+                    patch.object(autoposter, "find_suitable_graphic", return_value=graphic) as find_graphic,
+                    patch.object(autoposter, "find_insertion_point", new_callable=AsyncMock) as find_insertion,
+                    patch.object(autoposter, "autofit", new_callable=AsyncMock) as autofit,
+                ):
+                    self.assertTrue(await autoposter.autoposter(1, uid=2))
+
+                autofit.assert_awaited_once_with(1, uid=2)
+                if wants_methods:
+                    find_graphic.assert_called_once_with(analysis, "Methods")
+                    find_insertion.assert_awaited_once_with(page, "Methods", graphic)
+                else:
+                    find_graphic.assert_not_called()
+                    find_insertion.assert_not_awaited()
 
 
 class InsertionPointTests(unittest.IsolatedAsyncioTestCase):

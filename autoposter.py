@@ -558,15 +558,6 @@ async def autoposter(pid: int, *, uid: int):
             suitable_graphic = find_suitable_graphic(layout_analysis, 'Methods')
             if suitable_graphic:
                 await find_insertion_point(page, 'Methods', suitable_graphic)
-    
-
-    if not has_graphic(layout_analysis, 'Methods'):
-        method_space = compute_space(layout_analysis, 'Methods')
-        
-        suitable_graphic = find_suitable_graphic(layout_analysis, 'Methods')
-        if suitable_graphic:
-            find_insertion_point(layout_analysis, 'Methods', suitable_graphic)
-
     await autofit(pid, uid=uid)
 
     return True
