@@ -516,7 +516,9 @@ def find_suitable_graphic(layout, section: str):
 async def autofit(pid: int, page: Page | None = None, *, uid: int):
     poster = await posters.store().get(uid, pid)
 
-    async with page or _poster_page(pid, uid=uid) as page:
+    from contextlib import nullcontext
+
+    async with (nullcontext(page) if page is not None else _poster_page(pid, uid=uid)) as page:
         layout_analysis = await analyze_layout(page)
         for critical_section in STANDARD_CRITICAL_SECTIONS:
             adjust_critical_section(page, critical_section)
