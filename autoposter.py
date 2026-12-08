@@ -202,7 +202,8 @@ def _after_inline_closings(html: str, offset: int) -> int:
 
 async def find_insertion_point(page: Page, section: str, graphic):
     """Choose a boundary and return parsed text with the recommended insertion marker."""
-    locator = page.locator(f'.content[data-section="{section}"]')
+    section_key = {"methods": "materials and methods", "further information": "additional information"}.get(section.casefold(), section.casefold())
+    locator = page.locator(f'.content[data-section="{section_key}"]')
     html = await locator.inner_html()
     parser = _SectionTextParser(html)
     parser.feed(html)
