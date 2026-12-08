@@ -1,4 +1,14 @@
+import os
+import json
+import re
+from html import unescape
 from html.parser import HTMLParser
+
+import openai
+
+import posters
+
+from magic import Page, _poster_page
 
 
 # state constants
@@ -22,110 +32,487 @@ RESULTS_GRAPHIC_SHRINKING = 11
 METHODS_GRAPHIC_GROWING = 12
 METHODS_GRAPHIC_SHRINKING = 13
 
+STANDARD_CRITICAL_SECTIONS = ['results','methods']
+
+CRITICAL_SECTIONS = {
+    'alternate' : ['results'],
+    'arena' : STANDARD_CRITICAL_SECTIONS,
+    'center' : STANDARD_CRITICAL_SECTIONS,
+    'vertical' : STANDARD_CRITICAL_SECTIONS
+}
 
 
-def compute_space(layout, section: str):
+
+async def compute_space(page: Page, section: str):
     # Use playwright to compute the available space for the section
     # If the section contains a graphic, compute the graphics's space
-    # Returns the dimensional, graphical, and unoccupied space for the section
-    dimensional_space = compute_dimensional_space(layout, section)
-    graphical_space = compute_graphical_space(layout, section)
-    unoccupied_space = dimensional_space - graphical_space
-    return dimensional_space, graphical_space, unoccupied_space
+    # Returns the dimensional, graphical, scrollable, vertical, and unoccupied space for the section
+ 
+    dimensional = await page.eval_on_selector(f"#{section}", "(el) => el.clientHeight * el.clientWidth")
+    scrollable = await page.eval_on_selector(f"#{section}", "(el) => el.scrollHeight * el.scrollWidth")
+
+    return {
+        'dimensional': dimensional, 
+        'graphical': await page.eval_on_selector_all(f"#{section} img", "(images) => images.reduce((area, image) => area + image.clientHeight * image.clientWidth, 0)"),
+        'scrollable': scrollable,
+        'vertical': await page.eval_on_selector(f"#{section}", "(el) => el.scrollHeight - el.clientHeight"),
+        'unoccupied' : scrollable - dimensional,
+    }
+
+def wants_graphic(sections: dict, section: str):
+    section_space = sections.get("section_spacea", {}).get(section, {})
+
+    graphical = section_space.get('graphical', 0)
+    dimensional = section_space.get('dimensional', 0) or 1
+
+    graphical_percentage = graphical / dimensional * 100
+
+    return graphical_percentage < float(os.getenv('GRAPHIC_THRESHOLD', 30))
+
+async def analyze_layout(page: Page):
+    # get space for each section
+    section_space = {}
+
+    total_occupied  = 0
+    total_available = 0
+
+    section_ids = await page.eval_on_selector_all(".section[id]", "(sections) => sections.map(section => section.id)")
+    for section in section_ids:
+        section_space[section] = await compute_space(page, section)
+
+        total_occupied  += section_space[section]['scrollable']
+        total_available += section_space[section]['dimensional']
+
+    results = section_space.get('results', {})
+    methods = section_space.get('methods', {})
+
+    percentage_occupied = (total_occupied / total_available * 100) if total_available > 0 else 0
+    results_graphical_percentage = results.get('graphical', 0) / (results.get('dimensional', 0) or 1) * 100
+    methods_graphical_percentage = methods.get('graphical', 0) / (methods.get('dimensional', 0) or 1) * 100
+
+    return {
+        'total_occupied': total_occupied,
+        'total_available': total_available,
+        'percentage_occupied': percentage_occupied,
+        'results_graphical_percentage': results_graphical_percentage,
+        'methods_graphical_percentage': methods_graphical_percentage,
+        'section_spacea': section_space
+    }
+
+def _break_kind(attrs):
+    classes = (dict(attrs).get("class", "") or "").split()
+    return next(
+        (name for name in ("sentence", "paragraph", "list-item", "list") if name in classes),
+        "paragraph",
+    )
 
 
-def find_insertion_point(layout, section: str, graphic):
-    # Look for the appropriate place to insert the graphic within the section
-    # Breakddown sentence 
-    # Implement logic to find the insertion point for the graphic in the given section
-    
-    # A vision-capable OpenAI API model can analyze an image and its associated scientific poster section and identify the semantically optimal insertion point at either a paragraph or a sentence boundary.
+class _SectionTextParser(HTMLParser):
+    def __init__(self, html: str):
+        super().__init__(convert_charrefs=False)
+        self.html = html
+        self.line_offsets = [0]
+        self.line_offsets.extend(match.end() for match in re.finditer("\n", html))
+        self.characters: list[str] = []
+        self.ends: list[int] = []
+        self.boundaries: dict[int, tuple[int, str, bool]] = {}
+        self.structural_boundaries: list[tuple[int, int, str]] = []
+        self.list_boundaries: list[tuple[int, int, bool]] = []
+        self.has_html_tags = False
 
-    # The model can consider:
-    # What the image depicts, including charts, diagrams, photographs, and their embedded labels.
-    # Where the text introduces the subject illustrated by the image.
-    # Where the image provides supporting evidence for a scientific assertion.
-    # Whether inserting the image would disrupt the continuity of an argument or explanation.
-    # Whether a sentence boundary or paragraph boundary would be more appropriate.
+    def _offset(self):
+        line, column = self.getpos()
+        return self.line_offsets[line - 1] + column
 
-    # Separate semantic placement from geometric layout optimization. 
-    # The API determines where the image belongs in the narrative, while your layout algorithm determines how to accommodate it physically within the container.
-    #     1. Identify candidate insertion points
-    #         Rather than asking the model to return a character offset, identify and uniquely label every permissible insertion point before submitting the text.
+    def _append(self, text: str, end: int, *, literal: bool = False):
+        start = end - len(text)
+        for index, character in enumerate(text):
+            self.characters.append(character)
+            self.ends.append(start + index + 1 if literal else end)
 
-    #     2. Construct the placement prompt
-    PLACEMENT_PROMPT = """
-You are evaluating the placement of a scientific graphic
-within a section of a scientific presentation poster.
+    def _boundary(self, end: int, kind: str, existing: bool = False):
+        self.boundaries[len(self.characters)] = (end, kind, existing)
+        self._append("\n", end)
 
-Analyze the supplied graphic and sectional text.
+    def handle_data(self, data):
+        self._append(data, self._offset() + len(data), literal=True)
 
-The text contains uniquely identified candidate insertion
-points at sentence and paragraph boundaries.
+    def handle_entityref(self, name):
+        end = self._offset() + len(name) + 1
+        end += self.html[end:end + 1] == ";"
+        self._append(unescape(self.html[self._offset():end]), end)
 
-Evaluate each insertion point according to:
+    def handle_charref(self, name):
+        end = self._offset() + len(name) + 2
+        end += self.html[end:end + 1] == ";"
+        self._append(unescape(self.html[self._offset():end]), end)
 
-1. Semantic proximity to the subject of the graphic.
-2. Proximity to statements illustrated or supported by
-   the graphic.
+    def handle_starttag(self, tag, attrs):
+        self.has_html_tags = True
+        raw_tag = self.get_starttag_text()
+        if raw_tag is None:
+            raise ValueError("Missing HTML start tag text.")
+        end = self._offset() + len(raw_tag)
+        if tag == "br":
+            kind = _break_kind(attrs)
+            if kind == "sentence":
+                self._append(" ", end)
+            else:
+                self._boundary(end, kind, True)
+        elif tag in ("ol", "ul"):
+            self.list_boundaries.append((len(self.characters), self._offset(), False))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        self.has_html_tags = True
+        end = self.html.find(">", self._offset()) + 1
+        if tag in ("p", "div", "li"):
+            kind = "list-item" if tag == "li" else "paragraph"
+            self.structural_boundaries.append((len(self.characters), end, kind))
+            self._boundary(end, kind)
+        elif tag in ("ol", "ul"):
+            self.list_boundaries.append((len(self.characters), end, True))
+            self._boundary(end, "list")
+
+
+_INLINE_CLOSING_TAG = re.compile(
+    r"</(?:a|abbr|b|cite|code|em|i|mark|s|small|span|strong|sub|sup|u)\s*>",
+    re.IGNORECASE,
+)
+_BREAK_TAG = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
+
+
+class _BreakParser(HTMLParser):
+    def handle_starttag(self, tag, attrs):
+        self.kind = _break_kind(attrs)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+
+def _existing_break_after(html: str, offset: int, kind: str) -> tuple[int | None, int]:
+    position = offset
+    while True:
+        remaining = html[position:]
+        position += len(remaining) - len(remaining.lstrip())
+        closing = _INLINE_CLOSING_TAG.match(html, position)
+        if not closing:
+            break
+        position = closing.end()
+    insertion_offset = offset
+    while existing := _BREAK_TAG.match(html, position):
+        parser = _BreakParser()
+        parser.feed(existing.group())
+        if getattr(parser, "kind", None) == kind:
+            return existing.end(), insertion_offset
+        insertion_offset = existing.end()
+        position = insertion_offset
+        position += len(html[position:]) - len(html[position:].lstrip())
+    return None, insertion_offset
+
+
+def _after_inline_closings(html: str, offset: int) -> int:
+    while True:
+        closing = _INLINE_CLOSING_TAG.match(html, offset)
+        if closing is None:
+            return offset
+        offset = closing.end()
+
+
+async def find_insertion_point(page: Page, section: str, graphic):
+    """Choose a boundary and return parsed text with the recommended insertion marker."""
+    section_key = {"methods": "materials and methods", "further information": "additional information"}.get(section.casefold(), section.casefold())
+    locator = page.locator(f'.content[data-section="{section_key}"]')
+    html = await locator.inner_html()
+    parser = _SectionTextParser(html)
+    parser.feed(html)
+    text = "".join(
+        " " if parser.has_html_tags and character in "\r\n" and index not in parser.boundaries else character
+        for index, character in enumerate(parser.characters)
+    )
+    if not text:
+        return None
+
+    candidates: list[dict[str, object]] = []
+    paragraphs: list[dict[str, object]] = []
+    labels: list[tuple[int, str]] = []
+    additions: list[tuple[int, str, str | None]] = []
+    covered_structural_offsets: set[int] = set()
+
+    def add_boundary(offset: int, kind: str, boundary_id: str, existing: bool = False):
+        if kind == "sentence":
+            offset = _after_inline_closings(html, offset)
+        if existing:
+            existing_end, insertion_offset = offset, offset
+        else:
+            existing_end, insertion_offset = _existing_break_after(html, offset, kind)
+        if existing_end is not None:
+            additions.append((existing_end, "", boundary_id))
+        else:
+            additions.append((offset if kind == "sentence" else insertion_offset, f'<br class="{kind}">', boundary_id))
+
+    for paragraph_match in re.finditer(r"[^\r\n]+", text):
+        raw_paragraph = paragraph_match.group(0)
+        paragraph = raw_paragraph.strip()
+        if not paragraph:
+            continue
+        paragraph_index = len(paragraphs) + 1
+        paragraph_offset = paragraph_match.start() + len(raw_paragraph) - len(raw_paragraph.lstrip())
+        sentences: list[dict[str, object]] = []
+        parsed_paragraph = {
+            "paragraph_index": paragraph_index,
+            "text": paragraph,
+            "character_start": paragraph_offset,
+            "sentences": sentences,
+        }
+
+        decimal_point = r"(?<=\d)\.(?=\d)"
+        sentence_character = rf"(?:[^.!?]|{decimal_point})"
+        sentence_terminator = rf"(?:(?!{decimal_point})[.!?])"
+        sentence_matches = re.finditer(
+            rf"{sentence_character}*(?:{sentence_terminator}+[\"')\]]*|$)", paragraph
+        )
+        for match in sentence_matches:
+            raw_sentence = match.group(0)
+            sentence = raw_sentence.strip()
+            if not sentence:
+                continue
+            sentence_start = match.start() + len(raw_sentence) - len(raw_sentence.lstrip())
+            sentence_end = match.start() + len(raw_sentence.rstrip())
+            boundary_id = f"B{len(candidates) + 1}"
+            sentence_data = {
+                "sentence_index": len(sentences) + 1,
+                "boundary_id": boundary_id,
+                "text": sentence,
+                "character_start": paragraph_offset + sentence_start,
+                "character_end": paragraph_offset + sentence_end,
+            }
+            candidate = {
+                "boundary_id": boundary_id,
+                "boundary_type": "sentence",
+                "character_offset": paragraph_offset + sentence_end,
+                "paragraph_index": paragraph_index,
+                "sentence_index": sentence_data["sentence_index"],
+                "context": sentence,
+            }
+            candidates.append(candidate)
+            sentences.append(sentence_data)
+            labels.append((paragraph_offset + sentence_end, f" [{boundary_id}:sentence]"))
+            add_boundary(parser.ends[paragraph_offset + sentence_end - 1], "sentence", boundary_id)
+
+        boundary_id = f"B{len(candidates) + 1}"
+        paragraph_end = paragraph_offset + len(paragraph)
+        parsed_paragraph["boundary_id"] = boundary_id
+        parsed_paragraph["character_end"] = paragraph_end
+        paragraphs.append(parsed_paragraph)
+        separator = parser.boundaries.get(paragraph_match.end())
+        boundary_offset, boundary_type, existing = (
+            separator if separator else (parser.ends[paragraph_end - 1], "paragraph", False)
+        )
+        candidate = {
+            "boundary_id": boundary_id,
+            "boundary_type": boundary_type,
+            "character_offset": paragraph_end,
+            "paragraph_index": paragraph_index,
+            "context": paragraph,
+        }
+        candidates.append(candidate)
+        labels.append((paragraph_end, f" [{boundary_id}:{boundary_type}]"))
+        add_boundary(boundary_offset, boundary_type, boundary_id, existing)
+        if separator and not existing:
+            covered_structural_offsets.add(boundary_offset)
+
+    for text_offset, html_offset, boundary_type in parser.structural_boundaries:
+        if html_offset in covered_structural_offsets:
+            continue
+        boundary_id = f"B{len(candidates) + 1}"
+        candidates.append({
+            "boundary_id": boundary_id,
+            "boundary_type": boundary_type,
+            "character_offset": text_offset,
+            "context": "",
+        })
+        labels.append((text_offset, f" [{boundary_id}:{boundary_type}]"))
+        add_boundary(html_offset, boundary_type, boundary_id)
+
+    for text_offset, html_offset, is_end in parser.list_boundaries:
+        boundary_id = f"B{len(candidates) + 1}"
+        candidates.append({
+            "boundary_id": boundary_id,
+            "boundary_type": "list",
+            "character_offset": text_offset,
+            "context": "",
+        })
+        labels.append((text_offset, f" [{boundary_id}:list]"))
+        if is_end:
+            add_boundary(html_offset, "list", boundary_id)
+        else:
+            additions.append((html_offset, "", boundary_id))
+
+    if not candidates:
+        return None
+
+    valid_ids = {candidate["boundary_id"] for candidate in candidates}
+    labeled_parts = []
+    cursor = 0
+    for offset, label in sorted(labels, key=lambda item: item[0]):
+        labeled_parts.extend((text[cursor:offset], label))
+        cursor = offset
+    labeled_parts.append(text[cursor:])
+    labeled_text = "".join(labeled_parts)
+
+    graphic_url = None
+    graphic_description = None
+    if isinstance(graphic, str):
+        graphic_url = graphic if graphic.startswith(("http://", "https://", "data:")) else None
+    elif isinstance(graphic, dict):
+        graphic_url = graphic.get("image_url") or graphic.get("src") or graphic.get("url")
+        graphic_description = graphic.get("description")
+    else:
+        graphic_url = getattr(graphic, "image_url", None) or getattr(graphic, "src", None)
+        graphic_description = getattr(graphic, "description", None)
+
+    if not graphic_url:
+        sid = (
+            graphic.get("sid")
+            if isinstance(graphic, dict)
+            else getattr(graphic, "sid", None)
+        )
+        if sid is not None:
+            image = page.locator(
+                f'[data-sid="{sid}"] img, .graphic[data-sid="{sid}"] img'
+            ).first
+            if await image.count():
+                graphic_url = await image.get_attribute("src")
+
+    if not graphic_url and not graphic_description:
+        return None
+
+    placement_prompt = """
+You evaluate placement of a scientific graphic in a poster section.
+The supplied text contains every permissible candidate at a labeled
+sentence, paragraph, list-item, or list boundary. The labels are not text belonging to
+the poster.
+
+Score each candidate from 0 to 100 for:
+1. Semantic proximity to the graphic.
+2. Proximity to statements illustrated or supported by the graphic.
 3. Preservation of narrative continuity.
-4. Whether sufficient explanatory context precedes
-   the graphic.
-5. Whether the placement facilitates comprehension.
-6. Preference for paragraph boundaries over sentence
-   boundaries when otherwise approximately equivalent.
+4. Sufficient explanatory context before the graphic.
+5. Comprehension value.
+6. Paragraph boundaries over sentence boundaries when approximately equivalent.
+7. Embedded list <ul>, <ol>, and table <table> boundaries, especially upper boundaries, over sentence and paragraph boundaries when approximately equivalent.
 
-Assign each candidate a suitability score from 0 to 100.
-
-Identify the preferred insertion point and explain
-your selection.
-
-If the graphic is not sufficiently relevant to the
-section, indicate that no placement is recommended.
-
-Do not rewrite or modify the sectional text.
-Do not invent insertion points.
-Do not consider geometric layout, image dimensions,
-or available physical space.
+Recommend a placement only if the graphic is sufficiently relevant.
+Do not rewrite the text, invent a boundary, or consider layout geometry.
+Return JSON only.
 """
+    source = {
+        "image_id": "figure",
+        "section_id": section,
+        "section_text": labeled_text,
+        "candidates": [
+            {
+                "boundary_id": candidate["boundary_id"],
+                "boundary_type": candidate["boundary_type"],
+            }
+            for candidate in candidates
+        ],
+    }
+    if graphic_description:
+        source["graphic_description"] = graphic_description
 
-    # Have the API evaluate all candidate insertion points, rather than return only the preferred one.
+    if isinstance(graphic, dict):
+        image_id = graphic.get("sid") or graphic.get("filename") or "figure"
+    else:
+        image_id = getattr(graphic, "filename", None) or getattr(graphic, "sid", None)
+        if image_id is None:
+            image_id = graphic if isinstance(graphic, (str, int)) else "figure"
 
-    # Exaple response:
+    source["image_id"] = str(image_id)
 
-    # {
-    # {
-    #   "image_id": "figure_001",
-    #   "section_id": "results",
-    #   "placement_recommended": true,
-    #   "preferred_boundary": "B2",
-    #   "candidates": [
-    #    {
-    #   "boundary_id": "B2",
-    #   "boundary_type": "paragraph",
-    #   "score": 96,
-    #   "reason": "Immediately follows the findings illustrated by the graph."
-    # },
-    # {
-    #   "boundary_id": "B1",
-    #   "boundary_type": "sentence",
-    #   "score": 82,
-    #   "reason": "Relevant but precedes the primary experimental finding."
-    # },
-    # {
-    #   "boundary_id": "B3",
-    #   "boundary_type": "sentence",
-    #   "score": 35,
-    #   "reason": "Interrupts discussion of nutrient availability."
-    # },
-    # {
-    #   "boundary_id": "B4",
-    #   "boundary_type": "paragraph",
-    #   "score": 28,
-    #   "reason": "Too far removed from the relevant findings."
-    # }
-    # ]
-    # }
+    content = [{"type": "input_text", "text": json.dumps(source, ensure_ascii=False)}]
+    if graphic_url:
+        content.insert(0, {"type": "input_image", "image_url": graphic_url, "detail": "high"})
+
+    response_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "image_id": {"type": "string"},
+            "section_id": {"type": "string"},
+            "placement_recommended": {"type": "boolean"},
+            "preferred_boundary": {"type": ["string", "null"]},
+            "candidates": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "boundary_id": {"type": "string"},
+                        "boundary_type": {"type": "string", "enum": ["sentence", "paragraph", "list-item", "list"]},
+                        "score": {"type": "integer", "minimum": 0, "maximum": 100},
+                        "reason": {"type": "string"},
+                    },
+                    "required": ["boundary_id", "boundary_type", "score", "reason"],
+                },
+            },
+        },
+        "required": [
+            "image_id", "section_id", "placement_recommended",
+            "preferred_boundary", "candidates",
+        ],
+    }
+
+    model = os.getenv("OPENAI_POSTER_MODEL", "gpt-4.1")
+    async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
+        response = await client.responses.create(
+            model=model,
+            instructions=placement_prompt,
+            input=[{"role": "user", "content": content}],
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "graphic_placement",
+                    "schema": response_schema,
+                    "strict": True,
+                }
+            },
+        )
+
+    try:
+        result = json.loads(response.output_text)
+    except (json.JSONDecodeError, AttributeError) as error:
+        raise ValueError("The graphic placement response was not valid JSON.") from error
+
+    preferred = result.get("preferred_boundary")
+    if preferred not in valid_ids:
+        result["placement_recommended"] = False
+        result["preferred_boundary"] = None
+
+    preferred_candidate = next(
+        (candidate for candidate in candidates if candidate["boundary_id"] == result["preferred_boundary"]),
+        None,
+    )
+    if result["placement_recommended"] and preferred_candidate is not None:
+        parts = []
+        cursor = 0
+        for offset, markup, boundary_id in sorted(additions, key=lambda item: item[0]):
+            parts.append(html[cursor:offset])
+            parts.append(markup)
+            if boundary_id == result["preferred_boundary"]:
+                parts.append("\n[[[G]]]\n")
+            cursor = offset
+        parts.append(html[cursor:])
+        text_with_graphic = "".join(parts)
+    else:
+        text_with_graphic = None
+
+    result["paragraphs"] = paragraphs
+    result["text_with_graphic"] = text_with_graphic
+    return result
 
 
 def adjust_critical_section(layout, section: str):
@@ -153,85 +540,56 @@ def toggle_br_explosion(layout):
 def find_suitable_graphic(layout, section: str):
     return None
 
-def needs_graphic(layout, section: str):
-    # determine the amount of free vertical space in the section
-    # if more than 30% text
-
-    # if not enough then check whether line spacing can be adjusted
-    #   if can 
-    # check how much vertical space is available in the section
-    # if not enough then check whether sentences are expanded
-    return True
-
-def has_graphic(layout, section: str):
-    class ImgFinder(HTMLParser):
-        def __init__(self):
-            super().__init__()
-            self.found = False
-
-        def handle_starttag(self, tag, attrs):
-            if tag == "img":
-                self.found = True
-
-    parser = ImgFinder()
-    parser.feed(layout[section])
-    return parser.found
 
 
 
-def autofit(layout):
-    state = None
 
-    adjustment = 0
-    line_spacing = 1
-    sentence_separation = 1
-    font_size = 100 # percentage
+async def autofit(pid: int, page: Page | None = None, *, uid: int):
+    poster = await posters.store().get(uid, pid)
 
-    # change <br> tags from 'block' to 'none'
-    # change <br> tag vertical spacing to 1px # rem? something else?
+    from contextlib import nullcontext
 
-    while True:
-        # Determine the current state of the layout and set the appropriate state constant
-
-        for critical_section in ['Results', 'Materials and Methods']:
-            adjust_critical_section(layout, critical_section)   
-
-
+    async with (nullcontext(page) if page is not None else _poster_page(pid, uid=uid)) as page:
+        layout_analysis = await analyze_layout(page)
+        for critical_section in STANDARD_CRITICAL_SECTIONS:
+            adjust_critical_section(page, critical_section)
         for regular_section in ['Introduction', 'Discussion', 'Conclusion']:
-            adjust_regular_section(layout, regular_section)
-
-
+            adjust_regular_section(layout_analysis, regular_section)
         for optional_section in ['Abstract', 'Acknowledgements', 'Literature Cited', 'Further Information']:
-            adjust_optional_section(layout, optional_section)
-
-        if state:
-            # change <br> tags from 'none' to 'block' 
-        elif state == BR_SPACING_INCREASING:
-            sentence_separation += 1
-            change <br> tag vertical spacing to sentence_separation
+            adjust_optional_section(layout_analysis, optional_section)
+        return layout_analysis
 
 
-def autoposter(layout):
-    graphic_size = 100 # percentage
-
-    if not has_graphic(layout, 'Results'):
-        if needs_graphic(layout, 'Results'):
-            suitable_graphic = find_suitable_graphic(layout, 'Results')
-            if suitable_graphic:
-                find_insertion_point(layout, 'Results', suitable_graphic)
-                results_space = compute_space(layout, 'Results')
-
-        suitable_graphic = find_suitable_graphic(layout, 'Results')
-        if suitable_graphic:
-            find_insertion_point(layout, 'Results', suitable_graphic)
-        
-
-    if not has_graphic(layout, 'Methods'):
-        method_space = compute_space(layout, 'Methods')
-        
-        suitable_graphic = find_suitable_graphic(layout, 'Methods')
-        if suitable_graphic:
-            find_insertion_point(layout, 'Methods', suitable_graphic)
-
-    autofit(layout)
+async def autoposter(pid: int, *, uid: int):
+    poster = await posters.store().get(uid, pid)
+    if not poster:
+        return False
     
+    async with _poster_page(pid, uid=uid) as page:
+        layout_analysis = await analyze_layout(page)
+
+        if wants_graphic(layout_analysis, 'results'):
+            suitable_graphic = find_suitable_graphic(layout_analysis, 'Results')
+            if suitable_graphic:
+                if ip := await find_insertion_point(page, 'Results', suitable_graphic):
+                    if ip["placement_recommended"]:
+                        # INSERT THE GRAPHIC HERE
+                        # ENLARGE THE GRAPHIC ACCORDING TO THE EXISTING LIMITS
+                        pass
+                    else:
+                        # Could not find a suitable insertion point
+                        pass
+                else:
+                    # Could not find a suitable insertion point
+                    pass
+            else:
+                # Could not find a suitable graphic
+                pass
+
+        if wants_graphic(layout_analysis, 'methods'):
+            suitable_graphic = find_suitable_graphic(layout_analysis, 'Methods')
+            if suitable_graphic:
+                await find_insertion_point(page, 'Methods', suitable_graphic)
+    await autofit(pid, uid=uid)
+
+    return True
