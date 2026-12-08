@@ -349,12 +349,11 @@ async def find_insertion_point(page: Page, section: str, graphic):
             else getattr(graphic, "sid", None)
         )
         if sid is not None:
-            try:
-                graphic_url = await page.locator(
-                    f'[data-sid="{sid}"] img, .graphic[data-sid="{sid}"] img'
-                ).get_attribute("src")
-            except (AttributeError, KeyError):
-                graphic_url = None
+            image = page.locator(
+                f'[data-sid="{sid}"] img, .graphic[data-sid="{sid}"] img'
+            ).first
+            if await image.count():
+                graphic_url = await image.get_attribute("src")
 
     if not graphic_url and not graphic_description:
         return None
