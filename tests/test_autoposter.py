@@ -185,6 +185,43 @@ class BreakTaggingTests(unittest.TestCase):
                 tagged = autoposter.brtag(source)
                 self.assertEqual(autoposter.brtag(tagged), tagged)
 
+    def test_opening_blocks_separate_preceding_text(self):
+        cases = [
+            ("First line<div>Second line.</div>", "div"),
+            ("First line<p>Second line.</p>", "p"),
+            ("First line<ul><li>Second line.</li></ul>", "ul"),
+        ]
+        for source, tag in cases:
+            with self.subTest(source=source):
+                tagged = autoposter.tag_brs(source)
+                self.assertEqual([paragraph["text"] for paragraph in tagged.paragraphs], [
+                    "First line", "Second line."
+                ])
+                first = tagged.paragraphs[0]
+                candidate = next(c for c in tagged.candidates if c["boundary_id"] == first["boundary_id"])
+                self.assertEqual(candidate["boundary_type"], "paragraph")
+                parts = tagged.parts[:]
+                parts.insert(tagged.boundary_parts[first["boundary_id"]], "[[[G]]]")
+                self.assertIn(f'<br class="paragraph">[[[G]]]<{tag}>', "".join(parts))
+                result = "".join(tagged.parts)
+                self.assertEqual(autoposter.brtag(result), result)
+
+    def test_opening_blocks_do_not_duplicate_existing_separators(self):
+        for source in (
+            '<p>First line</p> \n <div>Second line.</div>',
+            'First line<br class="paragraph"> \n <div>Second line.</div>',
+            '<div> <p>Second line.</p></div>',
+        ):
+            with self.subTest(source=source):
+                tagged = autoposter.tag_brs(source)
+                self.assertEqual(
+                    [paragraph["text"] for paragraph in tagged.paragraphs],
+                    ["First line", "Second line."] if "First line" in source else ["Second line."],
+                )
+                result = "".join(tagged.parts)
+                self.assertEqual(autoposter.brtag(result), result)
+                self.assertEqual(result.count('<br class="paragraph">'), 2)
+
 
 class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
     async def test_decimal_numbers_are_not_sentence_boundaries(self):

@@ -164,7 +164,12 @@ class _SectionTextParser(HTMLParser):
         if self.atomic_tag:
             if tag == self.atomic_tag:
                 self.atomic_depth += 1
-        elif tag in ("math", "mjx-container") or {"graphic", "graphic-math"} & set(
+            return
+        if tag in ("p", "div", "li", "ol", "ul"):
+            last_boundary = next(reversed(self.boundaries), -1)
+            if any(not character.isspace() for character in self.characters[last_boundary + 1:]):
+                self._boundary(self._offset(), "paragraph")
+        if tag in ("math", "mjx-container") or {"graphic", "graphic-math"} & set(
             (dict(attrs).get("class", "") or "").split()
         ):
             if tag in ("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"):
