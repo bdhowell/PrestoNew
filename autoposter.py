@@ -34,8 +34,6 @@ METHODS_GRAPHIC_SHRINKING = 13
 
 STANDARD_CRITICAL_SECTIONS = ['results','methods']
 
-SECTIONS = ['Results', 'Materials and Methods', 'Introduction', 'Discussion', 'Conclusion', 'Abstract', 'Acknowledgements', 'Literature Cited', 'Further Information']
-
 CRITICAL_SECTIONS = {
     'alternate' : ['results'],
     'arena' : STANDARD_CRITICAL_SECTIONS,
@@ -62,11 +60,10 @@ async def compute_space(page: Page, section: str):
     }
 
 def wants_graphic(sections: dict, section: str):
-    section_key = {"results": "Results", "methods": "Materials and Methods"}.get(section, section)
-    section_space = sections.get("section_spacea", {}).get(section_key, {})
+    section_space = sections.get("section_spacea", {}).get(section, {})
 
     graphical = section_space.get('graphical', 0)
-    dimensional = section_space.get('dimensional', 1)
+    dimensional = section_space.get('dimensional', 0) or 1
 
     graphical_percentage = graphical / dimensional * 100
 
@@ -79,18 +76,19 @@ async def analyze_layout(page: Page):
     total_occupied  = 0
     total_available = 0
 
-    for section in SECTIONS:
+    section_ids = await page.eval_on_selector_all(".section[id]", "(sections) => sections.map(section => section.id)")
+    for section in section_ids:
         section_space[section] = await compute_space(page, section)
 
         total_occupied  += section_space[section]['scrollable']
         total_available += section_space[section]['dimensional']
 
-    results = section_space.get('Results', {})
-    methods = section_space.get('Methods', {})
+    results = section_space.get('results', {})
+    methods = section_space.get('methods', {})
 
     percentage_occupied = (total_occupied / total_available * 100) if total_available > 0 else 0
-    results_graphical_percentage = results.get('graphical', 0) / results.get('dimensional', 1) * 100
-    methods_graphical_percentage = methods.get('graphical', 0) / methods.get('dimensional', 1) * 100
+    results_graphical_percentage = results.get('graphical', 0) / (results.get('dimensional', 0) or 1) * 100
+    methods_graphical_percentage = methods.get('graphical', 0) / (methods.get('dimensional', 0) or 1) * 100
 
     return {
         'total_occupied': total_occupied,

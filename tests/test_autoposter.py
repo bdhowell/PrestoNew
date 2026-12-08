@@ -3,7 +3,73 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from playwright.async_api import async_playwright
+
 import autoposter
+
+
+class LayoutAnalysisTests(unittest.IsolatedAsyncioTestCase):
+    async def test_measures_rendered_sections_on_page(self):
+        playwright = await async_playwright().start()
+        self.addAsyncCleanup(playwright.stop)
+        browser = await playwright.chromium.launch()
+        self.addAsyncCleanup(browser.close)
+        page = await browser.new_page()
+        await page.set_content("""
+            <style>
+                .section { width: 100px; height: 100px; }
+                img { width: 40px; height: 100px; }
+            </style>
+            <div class="section" id="results"><img></div>
+            <div class="section" id="methods"><img></div>
+            <div class="section" id="citations"></div>
+        """)
+        analysis = await autoposter.analyze_layout(page)
+
+        self.assertEqual(list(analysis["section_spacea"]), ["results", "methods", "citations"])
+        self.assertEqual(analysis["total_available"], 30000)
+        self.assertEqual(analysis["results_graphical_percentage"], 40)
+        self.assertEqual(analysis["methods_graphical_percentage"], 40)
+        with patch.dict("os.environ", {"GRAPHIC_THRESHOLD": "30"}):
+            self.assertFalse(autoposter.wants_graphic(analysis, "results"))
+            self.assertFalse(autoposter.wants_graphic(analysis, "methods"))
+
+    async def test_measures_rendered_section_ids_and_uses_them_for_graphic_decisions(self):
+        page = Mock(eval_on_selector_all=AsyncMock(return_value=["results", "methods", "citations"]))
+        spaces = {
+            "results": {"scrollable": 120, "dimensional": 100, "graphical": 40},
+            "methods": {"scrollable": 180, "dimensional": 200, "graphical": 20},
+            "citations": {"scrollable": 50, "dimensional": 50, "graphical": 0},
+        }
+
+        with patch.object(autoposter, "compute_space", new=AsyncMock(side_effect=lambda page, section: spaces[section])) as measure:
+            analysis = await autoposter.analyze_layout(page)
+
+        page.eval_on_selector_all.assert_awaited_once_with(
+            ".section[id]", "(sections) => sections.map(section => section.id)"
+        )
+        self.assertEqual([call.args[1] for call in measure.await_args_list], list(spaces))
+        self.assertEqual(analysis["section_spacea"], spaces)
+        self.assertEqual(analysis["total_occupied"], 350)
+        self.assertEqual(analysis["total_available"], 350)
+        self.assertEqual(analysis["percentage_occupied"], 100)
+        self.assertEqual(analysis["results_graphical_percentage"], 40)
+        self.assertEqual(analysis["methods_graphical_percentage"], 10)
+        with patch.dict("os.environ", {"GRAPHIC_THRESHOLD": "30"}):
+            self.assertFalse(autoposter.wants_graphic(analysis, "results"))
+            self.assertTrue(autoposter.wants_graphic(analysis, "methods"))
+
+    async def test_missing_and_zero_size_sections_do_not_break_analysis(self):
+        page = Mock(eval_on_selector_all=AsyncMock(return_value=["results"]))
+        space = {"scrollable": 0, "dimensional": 0, "graphical": 0}
+        with patch.object(autoposter, "compute_space", new=AsyncMock(return_value=space)):
+            analysis = await autoposter.analyze_layout(page)
+
+        self.assertEqual(analysis["percentage_occupied"], 0)
+        self.assertEqual(analysis["results_graphical_percentage"], 0)
+        self.assertEqual(analysis["methods_graphical_percentage"], 0)
+        with patch.dict("os.environ", {"GRAPHIC_THRESHOLD": "30"}):
+            self.assertTrue(autoposter.wants_graphic(analysis, "results"))
 
 
 class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
