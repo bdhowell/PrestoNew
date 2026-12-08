@@ -315,7 +315,7 @@ def tag_brs(section_text: str) -> _TaggedSection:
         paragraphs.append(parsed_paragraph)
         separator = parser.boundaries.get(paragraph_match.end())
         boundary_offset, boundary_type, existing = (
-            separator if separator else (parser.ends[paragraph_end - 1], "paragraph", False)
+            separator if separator else (_after_inline_closings(html, parser.ends[paragraph_end - 1]), "paragraph", False)
         )
         candidate = {
             "boundary_id": boundary_id,
