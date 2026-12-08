@@ -102,6 +102,127 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
                     find_insertion.assert_not_awaited()
 
 
+class BreakTaggingTests(unittest.TestCase):
+    def test_graphic_and_math_subtrees_are_atomic(self):
+        graphics = [
+            r'<span class="graphic-math">\[\text{e.g.}\]</span>',
+            r'<span class="graphic" data-type="math"><span class="graphic-math">'
+            r'\[\text{e.g.}\]</span><div>More!<br>Data?</div></span>',
+            '<span class="extra graphic"><img src="x" alt="Image."></span>',
+            '<math><mtext>e.g.</mtext></math>',
+            '<mjx-container><span>e.g.</span></mjx-container>',
+            '<span class="graphic-math"/>',
+            '<img class="graphic" src="x" alt="Image.">',
+        ]
+        for graphic in graphics:
+            with self.subTest(graphic=graphic):
+                source = f"<p>Before {graphic} after. Next.</p>"
+                tagged = autoposter.tag_brs(source)
+                result = "".join(tagged.parts)
+                self.assertIn(graphic, result)
+                self.assertEqual(
+                    [candidate["boundary_type"] for candidate in tagged.candidates],
+                    ["sentence", "sentence", "paragraph"],
+                )
+                self.assertEqual(autoposter.brtag(result), result)
+                for part in tagged.boundary_parts.values():
+                    marked = "".join(tagged.parts[:part]) + "[[[G]]]" + "".join(tagged.parts[part:])
+                    self.assertIn(graphic, marked)
+
+    def test_standalone_math_graphic_is_not_split(self):
+        graphic = r'<span class="graphic-math">\[\text{e.g.}\]</span>'
+        expected = graphic + '<br class="sentence"><br class="paragraph">'
+        self.assertEqual(autoposter.brtag(graphic), expected)
+        self.assertEqual(autoposter.brtag(expected), expected)
+
+    def test_brtag_merges_tagged_fragments_and_is_idempotent(self):
+        cases = [
+            (
+                "First. Second.\n\nThird.",
+                'First.<br class="sentence"> Second.<br class="sentence">'
+                '<br class="paragraph">\n\nThird.<br class="sentence"><br class="paragraph">',
+            ),
+            (
+                '<p>One.</p><ol><li>Two!</li></ol>',
+                '<p>One.<br class="sentence"></p><br class="paragraph">'
+                '<ol><li>Two!<br class="sentence"></li><br class="list-item">'
+                '</ol><br class="list">',
+            ),
+            (
+                '<p>First.<br class="sentence" data-existing="yes"> Second.</p>'
+                '<br class="paragraph" data-existing="yes">',
+                '<p>First.<br class="sentence" data-existing="yes"> Second.'
+                '<br class="sentence"></p><br class="paragraph" data-existing="yes">',
+            ),
+            (
+                '<ul><li>One.<br class="sentence"></li><br class="list-item" data-x="1">'
+                '</ul><br class="list" data-x="2">',
+                '<ul><li>One.<br class="sentence"></li><br class="list-item" data-x="1">'
+                '</ul><br class="list" data-x="2">',
+            ),
+            (
+                'First.<br>',
+                'First.<br class="sentence"><br>',
+            ),
+            ("", ""),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                tagged = autoposter.tag_brs(source)
+                self.assertEqual("".join(tagged.parts), expected)
+                self.assertEqual(autoposter.brtag(source), expected)
+                self.assertEqual(autoposter.brtag(expected), expected)
+
+    def test_existing_and_nested_boundaries_are_not_duplicated(self):
+        cases = [
+            '<ol><li><p><strong>A &amp; B.</strong></p></li></ol>',
+            '<ul><li>One.</li><br class="paragraph"></ul><br class="list-item">',
+            '<p>One.</p><br class="paragraph"><p>Two.</p>',
+            'First.<br class="sentence"><br class="paragraph" data-x="1">',
+        ]
+        for source in cases:
+            with self.subTest(source=source):
+                tagged = autoposter.brtag(source)
+                self.assertEqual(autoposter.brtag(tagged), tagged)
+
+    def test_opening_blocks_separate_preceding_text(self):
+        cases = [
+            ("First line<div>Second line.</div>", "div"),
+            ("First line<p>Second line.</p>", "p"),
+            ("First line<ul><li>Second line.</li></ul>", "ul"),
+        ]
+        for source, tag in cases:
+            with self.subTest(source=source):
+                tagged = autoposter.tag_brs(source)
+                self.assertEqual([paragraph["text"] for paragraph in tagged.paragraphs], [
+                    "First line", "Second line."
+                ])
+                first = tagged.paragraphs[0]
+                candidate = next(c for c in tagged.candidates if c["boundary_id"] == first["boundary_id"])
+                self.assertEqual(candidate["boundary_type"], "paragraph")
+                parts = tagged.parts[:]
+                parts.insert(tagged.boundary_parts[first["boundary_id"]], "[[[G]]]")
+                self.assertIn(f'<br class="paragraph">[[[G]]]<{tag}>', "".join(parts))
+                result = "".join(tagged.parts)
+                self.assertEqual(autoposter.brtag(result), result)
+
+    def test_opening_blocks_do_not_duplicate_existing_separators(self):
+        for source in (
+            '<p>First line</p> \n <div>Second line.</div>',
+            'First line<br class="paragraph"> \n <div>Second line.</div>',
+            '<div> <p>Second line.</p></div>',
+        ):
+            with self.subTest(source=source):
+                tagged = autoposter.tag_brs(source)
+                self.assertEqual(
+                    [paragraph["text"] for paragraph in tagged.paragraphs],
+                    ["First line", "Second line."] if "First line" in source else ["Second line."],
+                )
+                result = "".join(tagged.parts)
+                self.assertEqual(autoposter.brtag(result), result)
+                self.assertEqual(result.count('<br class="paragraph">'), 2)
+
+
 class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
     async def test_decimal_numbers_are_not_sentence_boundaries(self):
         cases = [
@@ -136,11 +257,19 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                 )
                 page = Mock(locator=Mock(return_value=Mock(inner_html=AsyncMock(return_value=html))))
 
-                with patch.object(autoposter.openai, "AsyncOpenAI", return_value=client):
+                with (
+                    patch.object(autoposter.openai, "AsyncOpenAI", return_value=client),
+                    patch.object(autoposter, "tag_brs", wraps=autoposter.tag_brs) as tag_brs,
+                ):
                     result = await autoposter.find_insertion_point(
                         page, "Results", {"description": "A bar chart"}
                     )
 
+                tag_brs.assert_called_once_with(html)
+                self.assertEqual(
+                    result["text_with_graphic"].replace("\n[[[G]]]\n", ""),
+                    autoposter.brtag(html),
+                )
                 self.assertEqual(
                     [sentence["text"] for sentence in result["paragraphs"][0]["sentences"]],
                     expected_sentences,

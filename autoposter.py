@@ -1,6 +1,7 @@
 import os
 import json
 import re
+from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
 
@@ -47,12 +48,12 @@ async def compute_space(page: Page, section: str):
     # Use playwright to compute the available space for the section
     # If the section contains a graphic, compute the graphics's space
     # Returns the dimensional, graphical, scrollable, vertical, and unoccupied space for the section
- 
+
     dimensional = await page.eval_on_selector(f"#{section}", "(el) => el.clientHeight * el.clientWidth")
     scrollable = await page.eval_on_selector(f"#{section}", "(el) => el.scrollHeight * el.scrollWidth")
 
     return {
-        'dimensional': dimensional, 
+        'dimensional': dimensional,
         'graphical': await page.eval_on_selector_all(f"#{section} img", "(images) => images.reduce((area, image) => area + image.clientHeight * image.clientWidth, 0)"),
         'scrollable': scrollable,
         'vertical': await page.eval_on_selector(f"#{section}", "(el) => el.scrollHeight - el.clientHeight"),
@@ -119,6 +120,8 @@ class _SectionTextParser(HTMLParser):
         self.structural_boundaries: list[tuple[int, int, str]] = []
         self.list_boundaries: list[tuple[int, int, bool]] = []
         self.has_html_tags = False
+        self.atomic_tag: str | None = None
+        self.atomic_depth = 0
 
     def _offset(self):
         line, column = self.getpos()
@@ -135,14 +138,19 @@ class _SectionTextParser(HTMLParser):
         self._append("\n", end)
 
     def handle_data(self, data):
-        self._append(data, self._offset() + len(data), literal=True)
+        if not self.atomic_tag:
+            self._append(data, self._offset() + len(data), literal=True)
 
     def handle_entityref(self, name):
+        if self.atomic_tag:
+            return
         end = self._offset() + len(name) + 1
         end += self.html[end:end + 1] == ";"
         self._append(unescape(self.html[self._offset():end]), end)
 
     def handle_charref(self, name):
+        if self.atomic_tag:
+            return
         end = self._offset() + len(name) + 2
         end += self.html[end:end + 1] == ";"
         self._append(unescape(self.html[self._offset():end]), end)
@@ -153,7 +161,23 @@ class _SectionTextParser(HTMLParser):
         if raw_tag is None:
             raise ValueError("Missing HTML start tag text.")
         end = self._offset() + len(raw_tag)
-        if tag == "br":
+        if self.atomic_tag:
+            if tag == self.atomic_tag:
+                self.atomic_depth += 1
+            return
+        if tag in ("p", "div", "li", "ol", "ul"):
+            last_boundary = next(reversed(self.boundaries), -1)
+            if any(not character.isspace() for character in self.characters[last_boundary + 1:]):
+                self._boundary(self._offset(), "paragraph")
+        if tag in ("math", "mjx-container") or {"graphic", "graphic-math"} & set(
+            (dict(attrs).get("class", "") or "").split()
+        ):
+            if tag in ("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"):
+                self._append("\ufffc", end)
+            else:
+                self.atomic_tag = tag
+                self.atomic_depth = 1
+        elif tag == "br":
             kind = _break_kind(attrs)
             if kind == "sentence":
                 self._append(" ", end)
@@ -163,11 +187,24 @@ class _SectionTextParser(HTMLParser):
             self.list_boundaries.append((len(self.characters), self._offset(), False))
 
     def handle_startendtag(self, tag, attrs):
+        if self.atomic_tag:
+            return
         self.handle_starttag(tag, attrs)
+        if self.atomic_tag == tag:
+            self.atomic_tag = None
+            self.atomic_depth = 0
+            self._append("\ufffc", self._offset() + len(self.get_starttag_text()))
 
     def handle_endtag(self, tag):
         self.has_html_tags = True
         end = self.html.find(">", self._offset()) + 1
+        if self.atomic_tag:
+            if tag == self.atomic_tag:
+                self.atomic_depth -= 1
+                if not self.atomic_depth:
+                    self.atomic_tag = None
+                    self._append("\ufffc", end)
+            return
         if tag in ("p", "div", "li"):
             kind = "list-item" if tag == "li" else "paragraph"
             self.structural_boundaries.append((len(self.characters), end, kind))
@@ -221,20 +258,25 @@ def _after_inline_closings(html: str, offset: int) -> int:
         offset = closing.end()
 
 
-async def find_insertion_point(page: Page, section: str, graphic):
-    """Choose a boundary and return parsed text with the recommended insertion marker."""
-    section_key = {"methods": "materials and methods", "further information": "additional information"}.get(section.casefold(), section.casefold())
-    locator = page.locator(f'.content[data-section="{section_key}"]')
-    html = await locator.inner_html()
+@dataclass
+class _TaggedSection:
+    parts: list[str]
+    boundary_parts: dict[str, int]
+    text: str
+    paragraphs: list[dict[str, object]]
+    candidates: list[dict[str, object]]
+    labels: list[tuple[int, str]]
+
+
+def tag_brs(section_text: str) -> _TaggedSection:
+    """Split section HTML into mergeable fragments with tagged boundaries."""
+    html = section_text
     parser = _SectionTextParser(html)
     parser.feed(html)
     text = "".join(
         " " if parser.has_html_tags and character in "\r\n" and index not in parser.boundaries else character
         for index, character in enumerate(parser.characters)
     )
-    if not text:
-        return None
-
     candidates: list[dict[str, object]] = []
     paragraphs: list[dict[str, object]] = []
     labels: list[tuple[int, str]] = []
@@ -268,7 +310,7 @@ async def find_insertion_point(page: Page, section: str, graphic):
             "sentences": sentences,
         }
 
-        decimal_point = r"(?<=\d)\.(?=\d)"
+        decimal_point = r"\.(?=\d)"
         sentence_character = rf"(?:[^.!?]|{decimal_point})"
         sentence_terminator = rf"(?:(?!{decimal_point})[.!?])"
         sentence_matches = re.finditer(
@@ -309,7 +351,7 @@ async def find_insertion_point(page: Page, section: str, graphic):
         paragraphs.append(parsed_paragraph)
         separator = parser.boundaries.get(paragraph_match.end())
         boundary_offset, boundary_type, existing = (
-            separator if separator else (parser.ends[paragraph_end - 1], "paragraph", False)
+            separator if separator else (_after_inline_closings(html, parser.ends[paragraph_end - 1]), "paragraph", False)
         )
         candidate = {
             "boundary_id": boundary_id,
@@ -351,16 +393,39 @@ async def find_insertion_point(page: Page, section: str, graphic):
         else:
             additions.append((html_offset, "", boundary_id))
 
+    parts = []
+    boundary_parts = {}
+    cursor = 0
+    for offset, markup, boundary_id in sorted(additions, key=lambda item: item[0]):
+        parts.extend((html[cursor:offset], markup))
+        if boundary_id is not None:
+            boundary_parts[boundary_id] = len(parts)
+        cursor = offset
+    parts.append(html[cursor:])
+    return _TaggedSection(parts, boundary_parts, text, paragraphs, candidates, labels)
+
+
+def brtag(section_text: str) -> str:
+    """Return section HTML with missing boundary breaks added."""
+    return "".join(tag_brs(section_text).parts)
+
+
+async def find_insertion_point(page: Page, section: str, graphic):
+    """Choose a boundary and return parsed text with the recommended insertion marker."""
+    section_key = {"methods": "materials and methods", "further information": "additional information"}.get(section.casefold(), section.casefold())
+    locator = page.locator(f'.content[data-section="{section_key}"]')
+    tagged = tag_brs(await locator.inner_html())
+    candidates = tagged.candidates
     if not candidates:
         return None
 
     valid_ids = {candidate["boundary_id"] for candidate in candidates}
     labeled_parts = []
     cursor = 0
-    for offset, label in sorted(labels, key=lambda item: item[0]):
-        labeled_parts.extend((text[cursor:offset], label))
+    for offset, label in sorted(tagged.labels, key=lambda item: item[0]):
+        labeled_parts.extend((tagged.text[cursor:offset], label))
         cursor = offset
-    labeled_parts.append(text[cursor:])
+    labeled_parts.append(tagged.text[cursor:])
     labeled_text = "".join(labeled_parts)
 
     graphic_url = None
@@ -497,20 +562,13 @@ Return JSON only.
         None,
     )
     if result["placement_recommended"] and preferred_candidate is not None:
-        parts = []
-        cursor = 0
-        for offset, markup, boundary_id in sorted(additions, key=lambda item: item[0]):
-            parts.append(html[cursor:offset])
-            parts.append(markup)
-            if boundary_id == result["preferred_boundary"]:
-                parts.append("\n[[[G]]]\n")
-            cursor = offset
-        parts.append(html[cursor:])
+        parts = tagged.parts.copy()
+        parts.insert(tagged.boundary_parts[preferred], "\n[[[G]]]\n")
         text_with_graphic = "".join(parts)
     else:
         text_with_graphic = None
 
-    result["paragraphs"] = paragraphs
+    result["paragraphs"] = tagged.paragraphs
     result["text_with_graphic"] = text_with_graphic
     return result
 
@@ -564,7 +622,7 @@ async def autoposter(pid: int, *, uid: int):
     poster = await posters.store().get(uid, pid)
     if not poster:
         return False
-    
+
     async with _poster_page(pid, uid=uid) as page:
         layout_analysis = await analyze_layout(page)
 
