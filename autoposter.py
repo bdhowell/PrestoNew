@@ -55,7 +55,7 @@ async def compute_space(page: Page, section: str):
 
     return {
         'dimensional': dimensional, 
-        'graphical': await page.eval_on_selector(f"#{section} img", "(el) => el ? el.clientHeight * el.clientWidth : null"),
+        'graphical': await page.eval_on_selector_all(f"#{section} img", "(images) => images.reduce((area, image) => area + image.clientHeight * image.clientWidth, 0)"),
         'scrollable': scrollable,
         'vertical': await page.eval_on_selector(f"#{section}", "(el) => el.scrollHeight - el.clientHeight"),
         'unoccupied' : scrollable - dimensional,
