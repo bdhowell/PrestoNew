@@ -62,7 +62,8 @@ async def compute_space(page: Page, section: str):
     }
 
 def wants_graphic(sections: dict, section: str):
-    section_space = sections.get(section, {})
+    section_key = {"results": "Results", "methods": "Materials and Methods"}.get(section, section)
+    section_space = sections.get("section_spacea", {}).get(section_key, {})
 
     graphical = section_space.get('graphical', 0)
     dimensional = section_space.get('dimensional', 1)
