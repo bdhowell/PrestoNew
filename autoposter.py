@@ -274,7 +274,7 @@ def tag_brs(section_text: str) -> _TaggedSection:
             "sentences": sentences,
         }
 
-        decimal_point = r"(?<=\d)\.(?=\d)"
+        decimal_point = r"\.(?=\d)"
         sentence_character = rf"(?:[^.!?]|{decimal_point})"
         sentence_terminator = rf"(?:(?!{decimal_point})[.!?])"
         sentence_matches = re.finditer(
