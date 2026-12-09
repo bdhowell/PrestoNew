@@ -42,7 +42,65 @@ CRITICAL_SECTIONS = {
     'vertical' : STANDARD_CRITICAL_SECTIONS
 }
 
+SECTION_PRIORITIES = {
+    'Results' : 1,
+    'Methods' : 2,
+    'Introduction' : 3,
+    'Conclusion' : 4,
+    'Literature Cited' : 5,
+    'Acknowledgements' : 6,
+    'Further Information' : 7,
+    'Abstract' : 8,
+}
 
+MARGINS_DOF = {
+    'priority': 2,
+    'min': 75,
+    'max': 125,
+    'step': 1,
+    'scale' : 0.01,
+    'default': 100,
+    'unit': 'em',
+}
+
+LINE_TYPE_SPACING = {
+        'min': 75,
+        'max': 125,
+        'step': 1,
+        'scale' : 0.01,
+        'default': 100,
+        'unit': 'em',
+}
+
+DEGREES_OF_FREEDOM = {
+    'resizing': 0,                                                  # try resizing gutters
+    'font-size': {
+        'priority': 1,
+        'min': 75,
+        'max': 125,
+        'step': 1,
+        'scale' : 0.01,
+        'default': 100,
+        'unit': 'em',
+    },
+    'side-margins': {
+        'priority': 2,
+        'min': 75,
+        'max': 125,
+        'step': 1,
+        'scale' : 0.01,
+        'default': 100,
+        'unit': 'em',
+    },
+    'line-spacing': LINE_TYPE_SPACING | {"priority": 1},            # new vertical-spacing control  
+    'sentence-spacing': LINE_TYPE_SPACING | {"priority": 4},        # new vertical-spacingcontrol
+    'paragraph-spacing': LINE_TYPE_SPACING | {"priority": 3},       # new vertical-spacing control  (shows thick paragraph boundaries)
+    'list-spacing': LINE_TYPE_SPACING | {"priority": 2},
+    'list-item-spacing': LINE_TYPE_SPACING | {"priority": 3},
+    'graphic-size': 1,
+    'graphic-alignment': {
+        'allowed': ['left', 'center', 'right'],}
+}
 
 async def compute_space(page: Page, section: str):
     # Use playwright to compute the available space for the section
@@ -117,8 +175,6 @@ class _SectionTextParser(HTMLParser):
         self.characters: list[str] = []
         self.ends: list[int] = []
         self.boundaries: dict[int, tuple[int, str, bool]] = {}
-        self.structural_boundaries: list[tuple[int, int, str]] = []
-        self.list_boundaries: list[tuple[int, int, bool]] = []
         self.has_html_tags = False
         self.atomic_tag: str | None = None
         self.atomic_depth = 0
@@ -181,10 +237,6 @@ class _SectionTextParser(HTMLParser):
             kind = _break_kind(attrs)
             if kind == "sentence":
                 self._append(" ", end)
-            else:
-                self._boundary(end, kind, True)
-        elif tag in ("ol", "ul"):
-            self.list_boundaries.append((len(self.characters), self._offset(), False))
 
     def handle_startendtag(self, tag, attrs):
         if self.atomic_tag:
@@ -206,12 +258,7 @@ class _SectionTextParser(HTMLParser):
                     self._append("\ufffc", end)
             return
         if tag in ("p", "div", "li"):
-            kind = "list-item" if tag == "li" else "paragraph"
-            self.structural_boundaries.append((len(self.characters), end, kind))
-            self._boundary(end, kind)
-        elif tag in ("ol", "ul"):
-            self.list_boundaries.append((len(self.characters), end, True))
-            self._boundary(end, "list")
+            self._boundary(end, "paragraph")
 
 
 _INLINE_CLOSING_TAG = re.compile(
@@ -229,7 +276,7 @@ class _BreakParser(HTMLParser):
         self.handle_starttag(tag, attrs)
 
 
-def _existing_break_after(html: str, offset: int, kind: str) -> tuple[int | None, int]:
+def _existing_break_after(html: str, offset: int) -> int | None:
     position = offset
     while True:
         remaining = html[position:]
@@ -238,16 +285,14 @@ def _existing_break_after(html: str, offset: int, kind: str) -> tuple[int | None
         if not closing:
             break
         position = closing.end()
-    insertion_offset = offset
     while existing := _BREAK_TAG.match(html, position):
         parser = _BreakParser()
         parser.feed(existing.group())
-        if getattr(parser, "kind", None) == kind:
-            return existing.end(), insertion_offset
-        insertion_offset = existing.end()
-        position = insertion_offset
+        if getattr(parser, "kind", None) == "sentence":
+            return existing.end()
+        position = existing.end()
         position += len(html[position:]) - len(html[position:].lstrip())
-    return None, insertion_offset
+    return None
 
 
 def _after_inline_closings(html: str, offset: int) -> int:
@@ -281,19 +326,14 @@ def tag_brs(section_text: str) -> _TaggedSection:
     paragraphs: list[dict[str, object]] = []
     labels: list[tuple[int, str]] = []
     additions: list[tuple[int, str, str | None]] = []
-    covered_structural_offsets: set[int] = set()
 
-    def add_boundary(offset: int, kind: str, boundary_id: str, existing: bool = False):
-        if kind == "sentence":
-            offset = _after_inline_closings(html, offset)
-        if existing:
-            existing_end, insertion_offset = offset, offset
-        else:
-            existing_end, insertion_offset = _existing_break_after(html, offset, kind)
+    def add_sentence_boundary(offset: int, boundary_id: str):
+        offset = _after_inline_closings(html, offset)
+        existing_end = _existing_break_after(html, offset)
         if existing_end is not None:
             additions.append((existing_end, "", boundary_id))
         else:
-            additions.append((offset if kind == "sentence" else insertion_offset, f'<br class="{kind}">', boundary_id))
+            additions.append((offset, '<br class="sentence">', boundary_id))
 
     for paragraph_match in re.finditer(r"[^\r\n]+", text):
         raw_paragraph = paragraph_match.group(0)
@@ -342,56 +382,11 @@ def tag_brs(section_text: str) -> _TaggedSection:
             candidates.append(candidate)
             sentences.append(sentence_data)
             labels.append((paragraph_offset + sentence_end, f" [{boundary_id}:sentence]"))
-            add_boundary(parser.ends[paragraph_offset + sentence_end - 1], "sentence", boundary_id)
+            add_sentence_boundary(parser.ends[paragraph_offset + sentence_end - 1], boundary_id)
 
-        boundary_id = f"B{len(candidates) + 1}"
         paragraph_end = paragraph_offset + len(paragraph)
-        parsed_paragraph["boundary_id"] = boundary_id
         parsed_paragraph["character_end"] = paragraph_end
         paragraphs.append(parsed_paragraph)
-        separator = parser.boundaries.get(paragraph_match.end())
-        boundary_offset, boundary_type, existing = (
-            separator if separator else (_after_inline_closings(html, parser.ends[paragraph_end - 1]), "paragraph", False)
-        )
-        candidate = {
-            "boundary_id": boundary_id,
-            "boundary_type": boundary_type,
-            "character_offset": paragraph_end,
-            "paragraph_index": paragraph_index,
-            "context": paragraph,
-        }
-        candidates.append(candidate)
-        labels.append((paragraph_end, f" [{boundary_id}:{boundary_type}]"))
-        add_boundary(boundary_offset, boundary_type, boundary_id, existing)
-        if separator and not existing:
-            covered_structural_offsets.add(boundary_offset)
-
-    for text_offset, html_offset, boundary_type in parser.structural_boundaries:
-        if html_offset in covered_structural_offsets:
-            continue
-        boundary_id = f"B{len(candidates) + 1}"
-        candidates.append({
-            "boundary_id": boundary_id,
-            "boundary_type": boundary_type,
-            "character_offset": text_offset,
-            "context": "",
-        })
-        labels.append((text_offset, f" [{boundary_id}:{boundary_type}]"))
-        add_boundary(html_offset, boundary_type, boundary_id)
-
-    for text_offset, html_offset, is_end in parser.list_boundaries:
-        boundary_id = f"B{len(candidates) + 1}"
-        candidates.append({
-            "boundary_id": boundary_id,
-            "boundary_type": "list",
-            "character_offset": text_offset,
-            "context": "",
-        })
-        labels.append((text_offset, f" [{boundary_id}:list]"))
-        if is_end:
-            add_boundary(html_offset, "list", boundary_id)
-        else:
-            additions.append((html_offset, "", boundary_id))
 
     parts = []
     boundary_parts = {}
@@ -458,7 +453,7 @@ async def find_insertion_point(page: Page, section: str, graphic):
     placement_prompt = """
 You evaluate placement of a scientific graphic in a poster section.
 The supplied text contains every permissible candidate at a labeled
-sentence, paragraph, list-item, or list boundary. The labels are not text belonging to
+sentence boundary. The labels are not text belonging to
 the poster.
 
 Score each candidate from 0 to 100 for:
@@ -467,8 +462,6 @@ Score each candidate from 0 to 100 for:
 3. Preservation of narrative continuity.
 4. Sufficient explanatory context before the graphic.
 5. Comprehension value.
-6. Paragraph boundaries over sentence boundaries when approximately equivalent.
-7. Embedded list <ul>, <ol>, and table <table> boundaries, especially upper boundaries, over sentence and paragraph boundaries when approximately equivalent.
 
 Recommend a placement only if the graphic is sufficiently relevant.
 Do not rewrite the text, invent a boundary, or consider layout geometry.
@@ -517,7 +510,7 @@ Return JSON only.
                     "additionalProperties": False,
                     "properties": {
                         "boundary_id": {"type": "string"},
-                        "boundary_type": {"type": "string", "enum": ["sentence", "paragraph", "list-item", "list"]},
+                        "boundary_type": {"type": "string", "enum": ["sentence"]},
                         "score": {"type": "integer", "minimum": 0, "maximum": 100},
                         "reason": {"type": "string"},
                     },
@@ -602,6 +595,13 @@ def find_suitable_graphic(layout, section: str):
 
 
 
+    
+
+async def find_space(layout, section: str):
+    return None
+
+
+
 async def autofit(pid: int, page: Page | None = None, *, uid: int):
     poster = await posters.store().get(uid, pid)
 
@@ -631,8 +631,9 @@ async def autoposter(pid: int, *, uid: int):
             if suitable_graphic:
                 if ip := await find_insertion_point(page, 'Results', suitable_graphic):
                     if ip["placement_recommended"]:
+                        
                         # INSERT THE GRAPHIC HERE
-                        # ENLARGE THE GRAPHIC ACCORDING TO THE EXISTING LIMITS
+                        # SIZE THE GRAPHIC ACCORDING TO THE EXISTING LIMITS
                         pass
                     else:
                         # Could not find a suitable insertion point

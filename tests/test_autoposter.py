@@ -122,7 +122,7 @@ class BreakTaggingTests(unittest.TestCase):
                 self.assertIn(graphic, result)
                 self.assertEqual(
                     [candidate["boundary_type"] for candidate in tagged.candidates],
-                    ["sentence", "sentence", "paragraph"],
+                    ["sentence", "sentence"],
                 )
                 self.assertEqual(autoposter.brtag(result), result)
                 for part in tagged.boundary_parts.values():
@@ -131,7 +131,7 @@ class BreakTaggingTests(unittest.TestCase):
 
     def test_standalone_math_graphic_is_not_split(self):
         graphic = r'<span class="graphic-math">\[\text{e.g.}\]</span>'
-        expected = graphic + '<br class="sentence"><br class="paragraph">'
+        expected = graphic + '<br class="sentence">'
         self.assertEqual(autoposter.brtag(graphic), expected)
         self.assertEqual(autoposter.brtag(expected), expected)
 
@@ -140,13 +140,12 @@ class BreakTaggingTests(unittest.TestCase):
             (
                 "First. Second.\n\nThird.",
                 'First.<br class="sentence"> Second.<br class="sentence">'
-                '<br class="paragraph">\n\nThird.<br class="sentence"><br class="paragraph">',
+                '\n\nThird.<br class="sentence">',
             ),
             (
                 '<p>One.</p><ol><li>Two!</li></ol>',
-                '<p>One.<br class="sentence"></p><br class="paragraph">'
-                '<ol><li>Two!<br class="sentence"></li><br class="list-item">'
-                '</ol><br class="list">',
+                '<p>One.<br class="sentence"></p>'
+                '<ol><li>Two!<br class="sentence"></li></ol>',
             ),
             (
                 '<p>First.<br class="sentence" data-existing="yes"> Second.</p>'
@@ -197,12 +196,7 @@ class BreakTaggingTests(unittest.TestCase):
                 self.assertEqual([paragraph["text"] for paragraph in tagged.paragraphs], [
                     "First line", "Second line."
                 ])
-                first = tagged.paragraphs[0]
-                candidate = next(c for c in tagged.candidates if c["boundary_id"] == first["boundary_id"])
-                self.assertEqual(candidate["boundary_type"], "paragraph")
-                parts = tagged.parts[:]
-                parts.insert(tagged.boundary_parts[first["boundary_id"]], "[[[G]]]")
-                self.assertIn(f'<br class="paragraph">[[[G]]]<{tag}>', "".join(parts))
+                self.assertTrue(all(candidate["boundary_type"] == "sentence" for candidate in tagged.candidates))
                 result = "".join(tagged.parts)
                 self.assertEqual(autoposter.brtag(result), result)
 
@@ -220,7 +214,6 @@ class BreakTaggingTests(unittest.TestCase):
                 )
                 result = "".join(tagged.parts)
                 self.assertEqual(autoposter.brtag(result), result)
-                self.assertEqual(result.count('<br class="paragraph">'), 2)
 
 
 class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
@@ -230,14 +223,13 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                 "<p>The measured rate was 0.05 mg/ml. The value was 3.14e-2.</p>",
                 ["The measured rate was 0.05 mg/ml.", "The value was 3.14e-2."],
                 '<p>The measured rate was 0.05 mg/ml.<br class="sentence">'
-                '\n[[[G]]]\n The value was 3.14e-2.<br class="sentence"></p>'
-                '<br class="paragraph">',
+                '\n[[[G]]]\n The value was 3.14e-2.<br class="sentence"></p>',
             ),
             (
                 "<p>The measured rate was 0.05</p>",
                 ["The measured rate was 0.05"],
                 '<p>The measured rate was 0.05<br class="sentence">'
-                '\n[[[G]]]\n</p><br class="paragraph">',
+                '\n[[[G]]]\n</p>',
             ),
         ]
         for html, expected_sentences, expected_html in cases:
@@ -278,7 +270,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                 source = json.loads(client.responses.create.await_args.kwargs["input"][0]["content"][0]["text"])
                 self.assertEqual(
                     [candidate["boundary_type"] for candidate in source["candidates"]],
-                    ["sentence"] * len(expected_sentences) + ["paragraph"],
+                    ["sentence"] * len(expected_sentences),
                 )
 
     async def test_returns_parsed_text_and_graphic_marker_at_selected_boundary(self):
@@ -329,7 +321,6 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                             "character_end": 30,
                         },
                     ],
-                    "boundary_id": "B3",
                     "character_end": 30,
                 },
                 {
@@ -339,13 +330,12 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                     "sentences": [
                         {
                             "sentence_index": 1,
-                            "boundary_id": "B4",
+                            "boundary_id": "B3",
                             "text": "Second paragraph.",
                             "character_start": 32,
                             "character_end": 49,
                         }
                     ],
-                    "boundary_id": "B5",
                     "character_end": 49,
                 },
             ],
@@ -353,8 +343,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             result["text_with_graphic"],
             'Intro sentence.<br class="sentence"> Next sentence.<br class="sentence">'
-            '\n[[[G]]]\n<br class="paragraph">\n\nSecond paragraph.'
-            '<br class="sentence"><br class="paragraph">',
+            '\n[[[G]]]\n\n\nSecond paragraph.<br class="sentence">',
         )
 
     async def test_unrecommended_placement_has_no_graphic_marker(self):
@@ -388,7 +377,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             "image_id": "figure-1",
             "section_id": "Results",
             "placement_recommended": True,
-            "preferred_boundary": "B2",
+            "preferred_boundary": "B1",
             "candidates": [],
         }
         client = Mock()
@@ -409,8 +398,8 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            'First paragraph.<br class="sentence"><br class="paragraph">'
-            '\n[[[G]]]\n\n\nSecond.<br class="sentence"><br class="paragraph">',
+            'First paragraph.<br class="sentence">'
+            '\n[[[G]]]\n\n\nSecond.<br class="sentence">',
         )
 
     async def test_preserves_existing_breaks_and_marks_missing_html_boundaries(self):
@@ -442,16 +431,15 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             result["text_with_graphic"],
             '<p>First <em>result.</em><br class="sentence" data-existing="yes">'
-            '\n[[[G]]]\n Next result.<br class="sentence"></p><br class="paragraph">'
-            '<ol><li>One.<br class="sentence"></li><br class="list-item">'
-            '<li>Two!<br class="sentence"></li><br class="list-item"></ol>'
-            '<br class="list"><p>Last paragraph.<br class="sentence"></p>'
-            '<br class="paragraph">',
+            '\n[[[G]]]\n Next result.<br class="sentence"></p>'
+            '<ol><li>One.<br class="sentence"></li>'
+            '<li>Two!<br class="sentence"></li></ol>'
+            '<p>Last paragraph.<br class="sentence"></p>',
         )
         source = json.loads(client.responses.create.await_args.kwargs["input"][0]["content"][0]["text"])
         self.assertEqual(
             {candidate["boundary_type"] for candidate in source["candidates"]},
-            {"sentence", "paragraph", "list-item", "list"},
+            {"sentence"},
         )
 
     async def test_html_source_newlines_do_not_create_boundaries(self):
@@ -489,10 +477,9 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             result["text_with_graphic"],
-            '<p>The measured rate\nwas unchanged.<br class="sentence"></p>'
-            '<br class="paragraph">\n[[[G]]]\n\n'
-            '<p>Next <em>result\nremained</em> stable.<br class="sentence"></p>'
-            '<br class="paragraph">',
+            '<p>The measured rate\nwas unchanged.<br class="sentence"></p>\n'
+            '<p>Next <em>result\nremained</em> stable.<br class="sentence">'
+            '\n[[[G]]]\n</p>',
         )
 
     async def test_existing_list_breaks_are_not_duplicated(self):
@@ -504,7 +491,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             "image_id": "figure-1",
             "section_id": "Results",
             "placement_recommended": True,
-            "preferred_boundary": "B2",
+            "preferred_boundary": "B1",
             "candidates": [],
         }
         client = Mock()
@@ -522,31 +509,26 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            '<ul><li>One.<br class="sentence"></li><br class="list-item" data-x="1">'
-            '\n[[[G]]]\n</ul><br class="list" data-x="2">',
+            '<ul><li>One.<br class="sentence">\n[[[G]]]\n</li>'
+            '<br class="list-item" data-x="1"></ul><br class="list" data-x="2">',
         )
 
     async def test_breaks_are_reused_only_for_their_boundary_type(self):
         cases = [
             (
                 'First.<br class="sentence">',
-                "B2",
-                'First.<br class="sentence"><br class="paragraph">\n[[[G]]]\n',
-            ),
-            (
-                'First.<br class="paragraph">',
                 "B1",
-                'First.<br class="sentence">\n[[[G]]]\n<br class="paragraph">',
+                'First.<br class="sentence">\n[[[G]]]\n',
             ),
             (
                 'First.<br class="sentence"><br class="paragraph" data-x="1">',
-                "B2",
-                'First.<br class="sentence"><br class="paragraph" data-x="1">\n[[[G]]]\n',
+                "B1",
+                'First.<br class="sentence">\n[[[G]]]\n<br class="paragraph" data-x="1">',
             ),
             (
                 'First.<br>',
-                "B2",
-                'First.<br class="sentence"><br>\n[[[G]]]\n',
+                "B1",
+                'First.<br class="sentence">\n[[[G]]]\n<br>',
             ),
         ]
         for html, preferred, expected in cases:
@@ -579,7 +561,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             "image_id": "figure-1",
             "section_id": "Results",
             "placement_recommended": True,
-            "preferred_boundary": "B2",
+            "preferred_boundary": "B1",
             "candidates": [],
         }
         client = Mock()
@@ -597,8 +579,8 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            '<ul><li>One.<br class="sentence"></li><br class="paragraph">'
-            '<br class="list-item">\n[[[G]]]\n</ul><br class="list-item"><br class="list">',
+            '<ul><li>One.<br class="sentence">\n[[[G]]]\n</li>'
+            '<br class="paragraph"></ul><br class="list-item">',
         )
 
     async def test_nested_paragraph_and_list_item_have_separate_boundaries(self):
@@ -607,7 +589,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             "image_id": "figure-1",
             "section_id": "Results",
             "placement_recommended": True,
-            "preferred_boundary": "B3",
+            "preferred_boundary": "B1",
             "candidates": [],
         }
         client = Mock()
@@ -625,7 +607,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            '<ol><li><p><strong>A &amp; B.</strong><br class="sentence"></p>'
-            '<br class="paragraph"></li><br class="list-item">\n[[[G]]]\n'
-            '</ol><br class="list">',
+            '<ol><li><p><strong>A &amp; B.</strong><br class="sentence">'
+            '\n[[[G]]]\n</p>'
+            '</li></ol>',
         )
