@@ -171,13 +171,16 @@ resource "google_cloud_run_v2_service" "app" {
         }
       }
 
+      # A cold instance reads the large image (Chromium, OpenCV) from network
+      # storage, so the first import can take minutes. 48 x 5 s = 240 s, the
+      # most Cloud Run allows for a startup probe.
       startup_probe {
         tcp_socket {
           port = 8080
         }
         period_seconds    = 5
         timeout_seconds   = 3
-        failure_threshold = 24
+        failure_threshold = 48
       }
     }
   }

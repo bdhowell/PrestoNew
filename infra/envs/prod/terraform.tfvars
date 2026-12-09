@@ -54,4 +54,8 @@ app_env = {
   PRINT_INTERVAL_THRESHOLD = "3"
 
   DIAGRAM_LEGIBILITY_THRESHOLD = "0.7"
+
+  # Wikkit word-by-word reveal, in milliseconds per word (0/0 disables it).
+  CHAT_WORD_INTERVAL  = "60"
+  CHAT_WORD_DEVIATION = "20"
 }
