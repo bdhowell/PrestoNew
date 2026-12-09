@@ -38,13 +38,13 @@
 .graphic[data-placement="left"] {
     float: left;
     max-width: calc(100% - 2rem);
-    margin: 2rem 2rem 2rem 0;
+    margin: 0.3rem 6rem 2rem 0;
 }
 
 .graphic[data-placement="right"] {
     float: right;
     max-width: calc(100% - 2rem);
-    margin: 2rem 0 2rem 2rem;
+    margin: 0.3rem 0 2rem 6rem;;
 }
 
 .section-content > .graphic[data-placement="center"]:first-child {
