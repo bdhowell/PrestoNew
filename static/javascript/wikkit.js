@@ -84,6 +84,15 @@
                 for (const name of ["chat-hidden", "input-closed"]) {
                     chatbot.classList.toggle(name, saved[name] === true);
                 }
+                // The saved markup carries the input's own state; make it match the
+                // saved flag so a reopened input is not left inert.
+                const restoredInput = chatbot.querySelector("#chatinput");
+                restoredInput.inert = chatbot.classList.contains("input-closed");
+                if (restoredInput.inert) {
+                    restoredInput.setAttribute("aria-hidden", "true");
+                } else {
+                    restoredInput.removeAttribute("aria-hidden");
+                }
                 chatbot.inert = chatbot.classList.contains("chat-hidden");
                 if (chatbot.inert) {
                     chatbot.setAttribute("aria-hidden", "true");
@@ -149,7 +158,10 @@
                 sessionStorage.setItem(storageKey, JSON.stringify({
                     content: clone.innerHTML,
                     "chat-hidden": chatbot.classList.contains("chat-hidden"),
-                    "input-closed": chatbot.classList.contains("input-closed"),
+                    // A page without a socket closes its input only for itself (the
+                    // sign-out page); the next page has a socket and starts with it open.
+                    "input-closed": document.body.dataset.wikkitOffline !== "true"
+                        && chatbot.classList.contains("input-closed"),
                 }));
             } catch (error) {
                 console.error("Wikkit could not save its state", error);
