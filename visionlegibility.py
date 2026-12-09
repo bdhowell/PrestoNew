@@ -209,6 +209,7 @@ def evaluate_legibility(image: ImageInput, width_inches: float,
     source = _load_image(image)
     simulated = _simulate(source, target)
     vision_model = vision_model or os.environ.get("OPENAI_VISION_MODEL") or DEFAULT_VISION_MODEL
+    text_model = os.environ.get("OPENAI_TEXT_MODEL") or DEFAULT_TEXT_MODEL
     if client is None:
         from openai import OpenAI
         client = OpenAI()
@@ -229,7 +230,7 @@ def evaluate_legibility(image: ImageInput, width_inches: float,
     # No previous_response_id, reference descriptions, or original image here.
     observations = _structured_call(client, vision_model, "blind_observations",
                                     _OBSERVATION_PROMPT, _OBSERVATION_SCHEMA, simulated)
-    comparison = _structured_call(client, vision_model, "feature_comparison",
+    comparison = _structured_call(client, text_model, "feature_comparison",
                                   _COMPARISON_PROMPT, _COMPARISON_SCHEMA,
                                   data={"reference": reference,
                                         "observations": observations["observations"]})

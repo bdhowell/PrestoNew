@@ -18,8 +18,11 @@ This allows the evaluation to give greater weight to scientifically significant 
 The module separates analysis of the original image from analysis of the degraded image, so the second model call cannot use the reference to reconstruct unreadable details. 
 I’m checking raster sizing, score calculation, and error handling with a mocked API client
 
-The module uses the OPENAI_API_KEY environment variable for authentication and defaults to GPT-4.1. 
-The model is configurable.
+The module uses `OPENAI_API_KEY` for authentication. Image calls use
+`OPENAI_VISION_MODEL` (default `gpt-4.1`), while the text-only comparison uses
+`OPENAI_TEXT_MODEL` (default `gpt-6-luna`). The `vision_model` argument to
+`evaluate_legibility()` or `model` argument to `estimate_legibility()` overrides
+the image model only.
 
 # Basic functionality
 
@@ -151,6 +154,7 @@ This example reuses the perceptual simulation function, prompts and JSON schemas
 
 ```python
 import json
+import os
 from openai import OpenAI
 
 from image_legibility import (
@@ -166,7 +170,8 @@ from image_legibility import (
 )
 
 client = OpenAI()
-model = "gpt-4.1"
+model = os.environ.get("OPENAI_VISION_MODEL") or "gpt-4.1"
+text_model = os.environ.get("OPENAI_TEXT_MODEL") or "gpt-6-luna"
 
 image_path = "figure.png"
 
@@ -322,7 +327,7 @@ comparison_input = {
 }
 
 comparison_response = client.responses.create(
-    model=model,
+    model=text_model,
     store=False,
     input=[
         {
@@ -447,6 +452,5 @@ The third call depends on both responses.
 Its result can be cached and reused for every subsequent evaluation at different physical dimensions.
 Consequently, evaluating the same image at ten different sizes would require only 21 API calls instead of 30.
 
-The example deliberately uses GPT-4.1 for all three calls, consistent with the original module. 
-However, the third call could use a less expensive text-capable model. 
+The example uses the configured text model for the third call.
 The example JSON responses are illustrative; I have not executed these requests against the live API.
