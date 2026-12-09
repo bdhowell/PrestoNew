@@ -32,7 +32,10 @@ PGVECTOR_LENGTH=1536
 VDB_TIMEOUT=30000
 
 OPENAI_API_KEY=""
-OPENAI_MODEL="gpt-5.5"
+OPENAI_MODEL="gpt-5.5" # for general inference
+OPENAI_VISION="gpt-4.1" # for vision processing
+OPENAI_TEXT_MODEL="gpt-6-luna" # for text processing
+    
 OPENAI_TIKTOKEN="cl100k_base"
 OPENAI_TOKEN_LIMIT=8192
 OPENAI_EMBEDDING="text-embedding-3-small"

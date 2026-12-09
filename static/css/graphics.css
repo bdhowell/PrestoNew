@@ -38,7 +38,7 @@
 .graphic[data-placement="left"] {
     float: left;
     max-width: calc(100% - 2rem);
-    margin: 0.3rem 6rem 2rem 0;
+    margin: 1lh 6rem 2rem 0;
 }
 
 .graphic[data-placement="right"] {
