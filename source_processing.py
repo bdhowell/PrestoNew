@@ -20,7 +20,6 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from lxml.etree import XMLSyntaxError
 from PIL import Image, ImageChops, ImageSequence, UnidentifiedImageError
-from docling.service_client.exceptions import DoclingServiceClientError
 
 import docxtractor
 import posters
@@ -376,6 +375,18 @@ def spreadsheet_html(data: bytes) -> str:
         workbook.close()
 
 
+def conversion_errors() -> tuple[type[Exception], ...]:
+    """Errors a Docling conversion raises.
+
+    Imported here, not at module level: docling's exception module loads its data
+    models, which import transformers and torch and add seconds to server startup.
+    An except clause evaluates this only when an exception reaches it, by which
+    point docxtractor has already imported docling.
+    """
+    from docling.service_client.exceptions import DoclingServiceClientError
+    return (docxtractor.ExtractionError, DoclingServiceClientError, ValueError)
+
+
 def extract(filename: str, data: bytes, *, enrich_formulas: bool | None = None,
             formula_preset: str | None = None, timeout: float = 600) -> Processed:
     """Convert a document into text and assets.
@@ -406,7 +417,7 @@ def extract(filename: str, data: bytes, *, enrich_formulas: bool | None = None,
                 timeout=timeout,
                 service_options={"code_formula_preset": formula_preset} if formulas and formula_preset else None,
             )
-        except (docxtractor.ExtractionError, DoclingServiceClientError, ValueError) as error:
+        except conversion_errors() as error:
             status = getattr(error, "status_code", None)
             if status in (401, 403):
                 detail = getattr(error, "detail", None)
