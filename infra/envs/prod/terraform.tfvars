@@ -34,7 +34,8 @@ app_env = {
   # SMTP_USERNAME = "apikey"
   # SMTP_SECURITY = "starttls"
 
-  SESSION_MAX_AGE   = "600"
+  # Seconds of inactivity before sign-out (requests and user activity renew it).
+  SESSION_MAX_AGE   = "7200"
   MULTIUSER_TIMEOUT = "300"
 
   # Cloud Run caps HTTP/1 request bodies at 32 MiB.
