@@ -239,6 +239,8 @@ body:has(> #chatbot) > #controls {
     background: #0f0c24;
     color: #fff;
     font-family: system-ui, sans-serif;
+    /* Explicit: the editor's layout.css sets body to 2rem, which this would inherit. */
+    font-size: 1rem;
     white-space: pre-wrap;
     outline: none;
     transition:

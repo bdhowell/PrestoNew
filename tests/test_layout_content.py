@@ -1260,6 +1260,28 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
             self.page.viewport_size["height"] - launcher["y"] - launcher["height"], 16, delta=0.1,
         )
 
+    async def test_chat_input_text_matches_messages_on_editor_pages(self) -> None:
+        # layout.css sets body to 2rem; the input must not inherit it.
+        await self.page.goto("https://presto.test/layout")
+        await self.page.set_content('<body data-wikkit-offline="true"></body>')
+        for stylesheet in ("main.css", "layout.css", "router.css"):
+            await self.page.add_style_tag(path=str(ROOT / "static/css" / stylesheet))
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/wikkit.js"))
+        await self.page.evaluate("window.wikkit = connect(() => {})")
+        sizes = await self.page.evaluate("""() => {
+            const message = document.createElement('div');
+            message.className = 'chat';
+            document.getElementById('chatlog').appendChild(message);
+            return {
+                body: getComputedStyle(document.body).fontSize,
+                input: getComputedStyle(document.getElementById('chatinput')).fontSize,
+                message: getComputedStyle(message).fontSize,
+            };
+        }""")
+        self.assertEqual(sizes["body"], "32px")
+        self.assertEqual(sizes["input"], sizes["message"])
+        self.assertEqual(sizes["input"], "16px")
+
     async def test_chatbot_launcher_tracks_controls_height(self) -> None:
         await self.page.goto("https://presto.test/layout")
         await self.page.set_content(
