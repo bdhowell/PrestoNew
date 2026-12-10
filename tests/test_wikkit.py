@@ -1,6 +1,7 @@
 import unittest
 import asyncio
 import json
+import re
 import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -1234,6 +1235,38 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(hasattr(self, "socket"))
         await button.click()
         await self.page.wait_for_url("**/account/signin")
+        self.assertEqual(self.errors, [])
+
+    async def test_signout_does_not_close_input_on_later_pages(self) -> None:
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        signout = client.get("/account/signout")
+        await self.page.route(
+            "**/account/signout",
+            lambda route: route.fulfill(body=signout.content, content_type="text/html"),
+        )
+        self.prompt_on_connect = False
+        # Offline pages keep the default word timing; skip past the animation.
+        await self.page.clock.install()
+        await self.page.goto("http://wikkit.test/account/signout")
+        await self.page.clock.run_for(15000)
+        await expect(self.page.locator('#chatlog button[data-sends="login"]')).to_be_focused()
+        # Without a socket, the sign-out page closes its own input while it waits.
+        await expect(self.page.locator("#chatbot")).to_have_class(re.compile(r"\binput-closed\b"))
+        self.assertFalse(await self.page.evaluate(
+            "JSON.parse(sessionStorage.getItem('wikkit.chatbot'))['input-closed']"
+        ))
+        # The next page in the tab has a socket and must start with a usable input,
+        # even though nothing on it requests a response.
+        await self.page.goto("http://wikkit.test/layout/dimensions")
+        chatbot = self.page.locator("#chatbot")
+        await expect(chatbot).not_to_have_class(re.compile(r"\binput-closed\b"))
+        chatinput = self.page.locator("#chatinput")
+        await expect(chatinput).to_be_visible()
+        self.assertFalse(await chatinput.evaluate("element => element.inert"))
+        self.assertIsNone(await chatinput.get_attribute("aria-hidden"))
+        await chatinput.click()
+        await expect(chatinput).to_be_focused()
         self.assertEqual(self.errors, [])
 
     async def start_timed_output(self) -> None:
