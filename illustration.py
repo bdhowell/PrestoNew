@@ -8,10 +8,13 @@ from pathlib import Path
 from typing import Literal
 
 from openai import AsyncOpenAI
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 REASONING_MODEL = "gpt-6.2-sol"
 IMAGE_MODEL = "gpt-image-2.6-sunburst"
+IMAGE_QUALITY = "high"
+IMAGE_COMPLEXITY = "high"
+IMAGE_OUTPUT_FORMAT = "svg"
 VIEWING_DISTANCE_M = (3 * 0.3048 + 1.0) / 2
 
 ImageSize = Literal["1024x1024", "1536x1024", "1024x1536"]
@@ -20,17 +23,38 @@ ImageSize = Literal["1024x1024", "1536x1024", "1024x1536"]
 class IllustrationSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    suitable: bool
-    rationale: str
-    visual_type: str
-    subject: str
-    central_message: str
-    elements: list[str]
-    relationships: list[str]
-    composition: str
-    labels: list[str]
-    scientific_constraints: list[str]
-    excluded_elements: list[str]
+    # The existing module fields remain for compatibility with callers.
+    suitable: bool = True
+    rationale: str = ""
+    visual_type: str = "other"
+    subject: str = ""
+    central_message: str = ""
+    elements: list[str] = Field(default_factory=list)
+    relationships: list[str] = Field(default_factory=list)
+    composition: str = ""
+    labels: list[str] = Field(default_factory=list)
+    scientific_constraints: list[str] = Field(default_factory=list)
+    excluded_elements: list[str] = Field(default_factory=list)
+
+    # Structured specification fields described in specs/Illustration.md.
+    recommended: bool = True
+    graphic_type: str = "other"
+    rendering_method: str = "image_generation"
+    communication_objective: str = ""
+    scientific_context: str = ""
+    key_message: str = ""
+    source_evidence: list[str] = Field(default_factory=list)
+    required_elements: list[str] = Field(default_factory=list)
+    required_labels: list[str] = Field(default_factory=list)
+    prohibited_elements: list[str] = Field(default_factory=list)
+    scientific_qualifications: list[str] = Field(default_factory=list)
+    data_sufficiency: str = "sufficient"
+    aspect_ratio: float | None = None
+    estimated_complexity: str = "medium"
+    image_generation_prompt: str = ""
+    chart_specification: dict | None = None
+    caption: str = ""
+    warnings: list[str] = Field(default_factory=list)
 
 
 ANALYSIS_PROMPT = """
@@ -49,9 +73,17 @@ Choose a single visual concept that substantially improves understanding.
 Specify the subject, central message, essential visual elements, spatial
 or causal relationships, composition and only indispensable exact labels.
 Keep the specification concise, self-contained and actionable, ideally
-under 1500 words. Choose a conceptual illustration, schematic, process
-diagram or other appropriate visual form. Prefer deterministic plotting
-instead of an illustration when exact quantitative data must be conveyed.
+under 1500 words.
+
+Choose the most appropriate graphic type: scientific_illustration,
+conceptual_illustration, technical_illustration, schematic, flowchart,
+conceptual_model, bar_chart, line_chart, scatter_plot, dot_plot,
+histogram, box_plot, heatmap, map, infographic, other or none.
+Prefer deterministic plotting instead of illustration for exact quantitative
+data. Set rendering_method="chart" and chart_specification to a structured
+chart specification for quantitative graphics. Set
+rendering_method="image_generation" and provide image_generation_prompt for
+qualitative or conceptual graphics.
 
 Do not invent observations, data, mechanisms, causal claims, anatomical
 structures or unsupported details. Distinguish hypotheses from findings.
@@ -66,8 +98,9 @@ and minimal complexity. Do not depend on color alone for distinctions.
 Do not specify an aesthetic style; a separate image will establish it.
 
 Set suitable=false if no scientifically defensible, useful illustration
-can be produced. Explain why in rationale and use empty strings or lists
-for inapplicable fields. Otherwise set suitable=true.
+can be produced. Set recommended=false and graphic_type="none". Explain why
+in rationale and use empty strings or lists for inapplicable fields.
+Otherwise set suitable=true and recommended=true.
 """
 
 RENDER_PROMPT = """
@@ -139,7 +172,14 @@ async def create_illustration_spec(
     )
     if response.status != "completed" or response.output_parsed is None:
         raise RuntimeError(f"Illustration analysis failed: {response.status}")
-    return response.output_parsed
+    specification = response.output_parsed
+    if not specification.recommended:
+        specification.suitable = False
+    if not specification.visual_type:
+        specification.visual_type = specification.graphic_type
+    if not specification.rationale:
+        specification.rationale = specification.warnings[0] if specification.warnings else ""
+    return specification
 
 
 async def render_illustration(
@@ -153,15 +193,34 @@ async def render_illustration(
 ) -> bytes:
     if not specification.suitable:
         raise ValueError(specification.rationale)
+    if not specification.recommended or specification.graphic_type == "none":
+        raise ValueError(specification.rationale)
+    if specification.rendering_method == "chart":
+        raise ValueError("Deterministic chart graphics are not image-generatable.")
     size = choose_image_size(width_inches, height_inches)
-    prompt = (
-        RENDER_PROMPT
-        + f"\nTarget print area: {width_inches:g} x {height_inches:g} inches."
-        + f"\nViewing distance: {VIEWING_DISTANCE_M:.4f} meters."
-        + f"\nCanvas: {size} pixels."
-        + "\nIllustration specification:\n"
-        + specification.model_dump_json(indent=2, exclude={"suitable", "rationale"})
-    )
+    if specification.image_generation_prompt:
+        prompt = (
+            specification.image_generation_prompt
+            + "\n\n" + RENDER_PROMPT
+            + f"\nTarget print area: {width_inches:g} x {height_inches:g} inches."
+            + f"\nViewing distance: {VIEWING_DISTANCE_M:.4f} meters."
+            + f"\nCanvas: {size} pixels."
+        )
+    else:
+        prompt = (
+            RENDER_PROMPT
+            + f"\nTarget print area: {width_inches:g} x {height_inches:g} inches."
+            + f"\nViewing distance: {VIEWING_DISTANCE_M:.4f} meters."
+            + f"\nCanvas: {size} pixels."
+            + "\nIllustration specification:\n"
+            + specification.model_dump_json(
+                indent=2,
+                exclude={
+                    "suitable", "rationale", "recommended", "chart_specification",
+                    "image_generation_prompt",
+                },
+            )
+        )
     if len(prompt) > 32_000:
         raise ValueError("Image generation prompt exceeds 32,000 characters.")
     reference = BytesIO(await asyncio.to_thread(style_reference.read_bytes))
@@ -170,9 +229,12 @@ async def render_illustration(
         image=reference,
         prompt=prompt,
         size=size,
-        quality="high",
+        quality=IMAGE_QUALITY,
         background="opaque",
-        output_format="png",
+        extra_body={
+            "complexity": IMAGE_COMPLEXITY,
+            "output_format": IMAGE_OUTPUT_FORMAT,
+        },
         n=1,
     )
     if not response.data or not response.data[0].b64_json:

@@ -119,7 +119,8 @@ VERTICAL_ASPECT = 0.9
 #         'allowed': ['left', 'center', 'right'],}
 # }
 
-CSS_PIXELS_PER_INCH = float(os.environ.get('CSS_PIXELS_PER_INCH', '96'))
+CSS_PIXELS_PER_INCH = float(os.environ.get('CSS_PIXELS_PER_INCH', '96.0'))
+GENERATED_IMAGE_INSET = float(os.environ.get('GENERATED_IMAGE_INSET', '3.02'))
 
 @dataclass
 class SourceRow:
@@ -746,14 +747,14 @@ SELECT s.text, t.content
                     _, image = await illustration.generate_illustration(
                         client=client,
                         general_source_content=general_source_content,
-                        section_name="Materials and Methods",
+                        section_name=section,
                         section_content=section_content,
                         style_reference=posters.Path("style_reference.png"),
-                        width_inches=section_ar["width"] / CSS_PIXELS_PER_INCH,
-                        height_inches=section_ar["height"] / CSS_PIXELS_PER_INCH
+                        width_inches=(section_ar["width"] - GENERATED_IMAGE_INSET) / CSS_PIXELS_PER_INCH,
+                        height_inches=(section_ar["height"] - GENERATED_IMAGE_INSET) / CSS_PIXELS_PER_INCH
                     )
 
-                saved = await content.store().add(uid, pid, "generated-illustration.png", image)
+                saved = await content.store().add(uid, pid, "generated-illustration.svg", image)
                 cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
                 generated_source = cur.fetchone()
                 if generated_source is None:
@@ -806,7 +807,6 @@ SELECT *
                     )
 
                     # Check if the image is legible at the current scale
-
                     legible = await run_in_threadpool(
                         is_legible_at_scale, item.source, 1.0, upscaled.png
                     )
@@ -825,10 +825,6 @@ SELECT *
             filtered.append((showing, previous))
 
     return filtered
-
-
-
-
 
     
 def adjust_critical_section(layout, section: str):

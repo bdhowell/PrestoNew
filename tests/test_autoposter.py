@@ -175,7 +175,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                         result = await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
                         self.assertEqual(result, [(generated, 2)])
 
-                store.add.assert_awaited_once_with(3, 9, "generated-illustration.png", b"png bytes")
+                store.add.assert_awaited_once_with(3, 9, "generated-illustration.svg", b"png bytes")
                 cursor.execute.assert_any_call(
                     "SELECT * FROM source WHERE sid = %s AND pid = %s", (12, 9),
                 )
