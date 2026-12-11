@@ -610,20 +610,6 @@ Return JSON only.
     result["text_with_graphic"] = text_with_graphic
     return result
 
-
-def adjust_critical_section(layout, section: str):
-    pass
-
-
-def adjust_regular_section(layout, section: str):
-    pass
-
-
-
-def adjust_optional_section(layout, section: str):
-    pass
-
-
 def toggle_br_explosion(layout):
     # if layout['attributes']['explodebr'] is True then invert it.
     if 'explodebr' in layout['body'].get('class', ''):
@@ -705,9 +691,8 @@ async def find_suitable_graphic(uid: int, pid: int, page: Page, section: str, ge
     else: # is_vertical(section_ar["aspect_ratio"]):
         favor = FAVOR_VERTICAL
 
-    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-        with conn.cursor(binary=True, row_factory=class_row(SourceRow)) as cur:
-            cur.execute("""
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor(binary=True, row_factory=class_row(SourceRow)) as cur:
+        cur.execute("""
 SELECT s.*
   FROM source s JOIN poster p USING (pid)
  WHERE s.kind IN ('svg', 'image', 'chart', 'table', 'diagram')
@@ -718,34 +703,34 @@ SELECT s.*
    AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)
 """, (graphics.complexity_threshold(), graphics.legibility_threshold(), uid))
 
-            items = []
-            kind_rank = -1
-            client = None
-            for source in cur.fetchall():
-                kind_rank = SOURCE_TYPE.index(source.kind) * SOURCE_TYPE_SCALE if source.kind in SOURCE_TYPE else -1
+        items = []
+        kind_rank = -1
+        client = None
+        for source in cur.fetchall():
+            kind_rank = SOURCE_TYPE.index(source.kind) * SOURCE_TYPE_SCALE if source.kind in SOURCE_TYPE else -1
 
-                if kind_rank == -1:
-                    continue
- 
-                aspect = (source.width or 0) / (source.height or 1)
+            if kind_rank == -1:
+                continue
 
-                if favor == FAVOR_SQUARE:
-                    favor_rank = favor_square(aspect)
-                elif favor == FAVOR_HORIZONTAL:
-                    favor_rank = favor_horizontal(aspect)
-                else: # FAVOR_VERTICAL:
-                    favor_rank = favor_vertical(aspect)
+            aspect = (source.width or 0) / (source.height or 1)
 
-                items.append(RankedSource(
-                    source=source,
-                    kind=kind_rank,
-                    favor=favor_rank,
-                    score=kind_rank + favor_rank
-                ))
+            if favor == FAVOR_SQUARE:
+                favor_rank = favor_square(aspect)
+            elif favor == FAVOR_HORIZONTAL:
+                favor_rank = favor_horizontal(aspect)
+            else: # FAVOR_VERTICAL:
+                favor_rank = favor_vertical(aspect)
 
-            if not items or items[0].score <=  ACCEPTABLE_SCORE_THRESHOLD and generate:
-                with conn.cursor(binary=True) as texts:
-                    texts.execute("""
+            items.append(RankedSource(
+                source=source,
+                kind=kind_rank,
+                favor=favor_rank,
+                score=kind_rank + favor_rank
+            ))
+
+        if not items or items[0].score <=  ACCEPTABLE_SCORE_THRESHOLD and generate:
+            with conn.cursor(binary=True) as texts:
+                texts.execute("""
 SELECT s.text, t.content
   FROM source s, poster p, section t
  WHERE s.kind = 'text'
@@ -755,91 +740,89 @@ SELECT s.text, t.content
    AND p.uid = %s
    AND p.pid = %s
 """, (section, uid, pid))
-                    general_source_content, section_content = texts.fetchone()
+                general_source_content, section_content = texts.fetchone()
 
-                    async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
-                        specification, image = await illustration.generate_illustration(
-                            client=client,
-                            general_source_content=general_source_content,
-                            section_name="Materials and Methods",
-                            section_content=section_content,
-                            style_reference=posters.Path("style_reference.png"),
-                            width_inches=section_ar["width"] / CSS_PIXELS_PER_INCH,
-                            height_inches=section_ar["height"] / CSS_PIXELS_PER_INCH
-                        )
+                async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
+                    _, image = await illustration.generate_illustration(
+                        client=client,
+                        general_source_content=general_source_content,
+                        section_name="Materials and Methods",
+                        section_content=section_content,
+                        style_reference=posters.Path("style_reference.png"),
+                        width_inches=section_ar["width"] / CSS_PIXELS_PER_INCH,
+                        height_inches=section_ar["height"] / CSS_PIXELS_PER_INCH
+                    )
 
-                    saved = await content.store().add(uid, pid, "generated-illustration.png", image)
-                    cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
-                    generated_source = cur.fetchone()
-                    if generated_source is None:
-                        raise RuntimeError("Generated illustration source could not be found.")
-                    items = [RankedSource(source=generated_source, kind=0, favor=0, score=0)]
+                saved = await content.store().add(uid, pid, "generated-illustration.png", image)
+                cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
+                generated_source = cur.fetchone()
+                if generated_source is None:
+                    raise RuntimeError("Generated illustration source could not be found.")
+                items = [RankedSource(source=generated_source, kind=0, favor=0, score=0)]
 
-            items.sort(key=lambda x: x.score, reverse=True)
-            # try top-scoring candidates
+        items.sort(key=lambda x: x.score, reverse=True)
+        # try top-scoring candidates
 
-            filtered = []
-            for item in items:
-                showing = item.source
+        filtered = []
+        for item in items:
+            showing = item.source
 
-                # CAN THE SECTION'S CONTENT BE FURTHER SUMMARIZED BECAUSE OF THE IMAGE'S CONTRIBUTION TO UNDERSTANDING?
-                # IF SO, USE THE FURTHER SUMMARIZED CONTENT IN SECTION
+            # Use a binary search to find the minimum legible scale for the image
+            previous = scale = offset = section_ar["width"] / 2
+            while True:
+                scaled_height = item.source.height * scale
+                scaled_width = item.source.width * scale
 
-                # Use a binary search to find the minimum legible scale for the image
-                previous = scale = offset = section_ar["width"] / 2
-                while True:
-                    scaled_height = item.source.height * scale
-                    scaled_width = item.source.width * scale
-                    
-                    if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
-                        break
+                # scaled image too big for section contentbox dimensions?
+                if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
+                    break
 
-                    cur.execute("""
+                cur.execute("""
 SELECT *
   FROM source
  WHERE width >= %s
    AND height >= %s
    AND parent = %s""", (scaled_width, scaled_height, item.source.sid))
-                    existing = cur.fetchone()
+                existing = cur.fetchone()
 
-                    if existing:
-                        # Use the existing upscaled version
-                        showing = existing
-                        break
-                    else:
-                        # Use Scott's up-scaler
-                        data = await content.store().source_file(uid, item.source.sid)
+                if existing:
+                    # Use the existing upscaled version
+                    showing = existing
+                    break
+                else:
+                    # Use Scott's up-scaler
+                    data = await content.store().source_file(uid, item.source.sid)
 
-                        if not data:
-                            raise ValueError("Source file not found.")
-                        
-                        upscaled = await run_in_threadpool(
-                            upscaler.upscale, data=data[0],
-                            scale=scale,
-                            dpi=150,
-                            method="swin2sr",
-                            check=True,
-                            strict=False,
-                        )
+                    if not data:
+                        raise ValueError("Source file not found.")
 
-                        # Check if the image is legible at the current scale
+                    upscaled = await run_in_threadpool(
+                        upscaler.upscale, data=data[0],
+                        scale=scale,
+                        dpi=150,
+                        method="swin2sr",
+                        check=True,
+                        strict=False,
+                    )
 
-                        legible = await run_in_threadpool(
-                            is_legible_at_scale, item.source, 1.0, upscaled.png
-                        )
-                        saved = await content.store().add_upscaled(
-                            uid, item.source.sid, data[0], upscaled.png,
-                            upscaled.size, upscaled.scale,
-                        )
-                        offset /= 2
-                        if legible:
-                            showing = saved
-                            previous = scale
-                            scale -= offset
-                        else: # IF NOT LEGIBLE
-                            scale += offset
+                    # Check if the image is legible at the current scale
 
-                filtered.append((showing, previous))
+                    legible = await run_in_threadpool(
+                        is_legible_at_scale, item.source, 1.0, upscaled.png
+                    )
+                    saved = await content.store().add_upscaled(
+                        uid, item.source.sid, data[0], upscaled.png,
+                        upscaled.size, upscaled.scale,
+                    )
+                    offset /= 2
+                    if legible:
+                        showing = saved
+                        previous = scale
+                        scale -= offset
+                    else: # IF NOT LEGIBLE
+                        scale += offset
+
+            filtered.append((showing, previous))
 
     return filtered
 
@@ -848,6 +831,23 @@ SELECT *
 
 
     
+def adjust_critical_section(layout, section: str):
+    pass
+
+
+def adjust_regular_section(layout, section: str):
+    pass
+
+
+
+def adjust_optional_section(layout, section: str):
+    pass
+
+
+
+
+                # CAN THE SECTION'S CONTENT BE FURTHER SUMMARIZED BECAUSE OF THE IMAGE'S CONTRIBUTION TO UNDERSTANDING?
+                # IF SO, USE THE FURTHER SUMMARIZED CONTENT IN SECTION
 
 async def find_space(layout, section: str):
     return None
@@ -859,14 +859,14 @@ async def autofit(pid: int, page: Page | None = None, *, uid: int):
 
     from contextlib import nullcontext
 
-    async with (nullcontext(page) if page is not None else _poster_page(pid, uid=uid)) as page:
-        layout_analysis = await analyze_layout(page)
+    async with (nullcontext(page) if page is not None else _poster_page(pid, uid=uid)) as context:
+        layout_analysis = await analyze_layout(context)
         for critical_section in STANDARD_CRITICAL_SECTIONS:
-            adjust_critical_section(page, critical_section)
+            adjust_critical_section(context, critical_section)
         for regular_section in ['Introduction', 'Discussion', 'Conclusion']:
-            adjust_regular_section(layout_analysis, regular_section)
+            adjust_regular_section(context, regular_section)
         for optional_section in ['Abstract', 'Acknowledgements', 'Literature Cited', 'Further Information']:
-            adjust_optional_section(layout_analysis, optional_section)
+            adjust_optional_section(context, optional_section)
         return layout_analysis
 
 async def autoposter(pid: int, *, uid: int):

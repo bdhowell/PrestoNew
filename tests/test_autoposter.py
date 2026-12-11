@@ -130,6 +130,56 @@ class VisionLegibilityTests(unittest.TestCase):
 
 
 class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_generated_illustration_is_saved_and_replaces_candidates(self):
+        generated = autoposter.SourceRow(
+            sid=12, pid=9, kind="image", parent=None, text=None, description=None,
+            extracted=False, size=5, height=100, width=100, dpi=None,
+            complexity=None, legibility=None, fileid=None, storage_uri=None,
+            hash=None, filename="generated-illustration.png", mimetype="image/png",
+            added="", updated="", usable=True, search_vector=None, embedding=None,
+        )
+        existing = SimpleNamespace(sid=7, kind="math expression", width=100, height=200)
+        for candidates, saved_row in (([], generated), ([existing], generated), ([], None)):
+            with self.subTest(candidates=candidates, saved_row=saved_row):
+                cursor = MagicMock()
+                cursor.fetchall.return_value = candidates
+                cursor.fetchone.return_value = saved_row
+                texts = MagicMock()
+                texts.fetchone.return_value = ("source text", "section text")
+                connection = MagicMock()
+                connection.__enter__.return_value = connection
+                connection.cursor.side_effect = [
+                    MagicMock(__enter__=Mock(return_value=cursor)),
+                    MagicMock(__enter__=Mock(return_value=texts)),
+                ]
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": 2, "width": 4, "height": 2,
+                }))
+                store = Mock(add=AsyncMock(return_value=SimpleNamespace(sid=12)))
+                client = MagicMock()
+                client.__aenter__.return_value = client
+                with (
+                    patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}),
+                    patch.object(autoposter.psycopg, "connect", return_value=connection),
+                    patch.object(autoposter.content, "store", return_value=store),
+                    patch.object(autoposter.openai, "AsyncOpenAI", return_value=client),
+                    patch.object(
+                        autoposter.illustration, "generate_illustration",
+                        new_callable=AsyncMock, return_value=(object(), b"png bytes"),
+                    ),
+                ):
+                    if saved_row is None:
+                        with self.assertRaisesRegex(RuntimeError, "source could not be found"):
+                            await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
+                    else:
+                        result = await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
+                        self.assertEqual(result, [(generated, 2)])
+
+                store.add.assert_awaited_once_with(3, 9, "generated-illustration.png", b"png bytes")
+                cursor.execute.assert_any_call(
+                    "SELECT * FROM source WHERE sid = %s AND pid = %s", (12, 9),
+                )
+
     async def test_upscaled_bytes_are_checked_and_search_moves_in_correct_direction(self):
         for legible, next_scale in ((True, 1), (False, 3)):
             with self.subTest(legible=legible):
