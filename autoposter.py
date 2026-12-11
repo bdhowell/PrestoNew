@@ -687,7 +687,7 @@ async def find_suitable_graphic(uid: int, pid: int, page: Page, section: str, ge
     if (!sectionElement) return null;
     
     const style = getComputedStyle(sectionElement);
-    const contentWidth  = sectionElement.clientWidth  - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+    const contentWidth  = sectionElement.clientWidth  - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const contentHeight = sectionElement.clientHeight - parseFloat(style.paddingTop)  - parseFloat(style.paddingBottom);
 
     return {
@@ -768,8 +768,12 @@ SELECT s.text, t.content
                             height_inches=section_ar["height"] / CSS_PIXELS_PER_INCH
                         )
 
-                # Store the generated illustration as a new poster source
-                # set the image as the top-ranked source for this section
+                    saved = await content.store().add(uid, pid, "generated-illustration.png", image)
+                    cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
+                    generated_source = cur.fetchone()
+                    if generated_source is None:
+                        raise RuntimeError("Generated illustration source could not be found.")
+                    items = [RankedSource(source=generated_source, kind=0, favor=0, score=0)]
 
             items.sort(key=lambda x: x.score, reverse=True)
             # try top-scoring candidates
