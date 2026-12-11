@@ -686,11 +686,14 @@ async def find_suitable_graphic(uid: int, pid: int, page: Page, section: str, ge
     const sectionElement = document.querySelector('#' + section);
     if (!sectionElement) return null;
     
-    const rect = sectionElement.getBoundingClientRect();
+    const style = getComputedStyle(sectionElement);
+    const contentWidth  = sectionElement.clientWidth  - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+    const contentHeight = sectionElement.clientHeight - parseFloat(style.paddingTop)  - parseFloat(style.paddingBottom);
+
     return {
-        aspect_ratio: rect.width / rect.height,
-        width: rect.width,
-        height: rect.height
+        aspect_ratio: contentWidth / contentHeight,
+        width: contentWidth,
+        height: contentHeight
     }
 }
 """, section)
@@ -765,7 +768,6 @@ SELECT s.text, t.content
                             height_inches=section_ar["height"] / CSS_PIXELS_PER_INCH
                         )
 
-                # 
                 # Store the generated illustration as a new poster source
                 # set the image as the top-ranked source for this section
 
