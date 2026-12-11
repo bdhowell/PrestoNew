@@ -1,106 +1,151 @@
-import os
 import json
+import os
 import re
+import psycopg
+from psycopg.rows import class_row
+from collections import namedtuple
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
+from starlette.concurrency import run_in_threadpool
 
+import content
+import graphics
+import illustration
 import openai
-
 import posters
+import upscaler
+import visionlegibility
+from magic import CSS_PX_PER_INCH, Page, _poster_page
 
-from magic import Page, _poster_page
+FAVOR_SQUARE = 0
+FAVOR_HORIZONTAL = 1
+FAVOR_VERTICAL = 2
 
+SOURCE_TYPE_SCALE = 3 # source type index -> score (scaled value)
+MIN_LEGIBLE_SCALE = 0.1
+ACCEPTABLE_SCORE_THRESHOLD = 0.5
 
 # state constants
 
-FONT_SIZE_GROWING = 1
-FONT_SIZE_SHRINKING = 2
+# FONT_SIZE_GROWING = 1
+# FONT_SIZE_SHRINKING = 2
 
-LINE_SPACING_INCREASING = 3
-LINE_SPACING_DECREASING = 4
+# LINE_SPACING_INCREASING = 3
+# LINE_SPACING_DECREASING = 4
 
-SENTENCE_SEPARATION_INCREASING = 5
-SENTENCE_SEPARATION_DECREASING = 6
+# SENTENCE_SEPARATION_INCREASING = 5
+# SENTENCE_SEPARATION_DECREASING = 6
 
-BR_DISPLAY_BLOCK = 7
-BR_SPACING_INCREASING = 8
-BR_SPACING_DECREASING = 9
+# BR_DISPLAY_BLOCK = 7
+# BR_SPACING_INCREASING = 8
+# BR_SPACING_DECREASING = 9
 
-RESULTS_GRAPHIC_GROWING = 10
-RESULTS_GRAPHIC_SHRINKING = 11
+# RESULTS_GRAPHIC_GROWING = 10
+# RESULTS_GRAPHIC_SHRINKING = 11
 
-METHODS_GRAPHIC_GROWING = 12
-METHODS_GRAPHIC_SHRINKING = 13
+# METHODS_GRAPHIC_GROWING = 12
+# METHODS_GRAPHIC_SHRINKING = 13
 
 STANDARD_CRITICAL_SECTIONS = ['results','methods']
 
-CRITICAL_SECTIONS = {
-    'alternate' : ['results'],
-    'arena' : STANDARD_CRITICAL_SECTIONS,
-    'center' : STANDARD_CRITICAL_SECTIONS,
-    'vertical' : STANDARD_CRITICAL_SECTIONS
-}
+HORIZONTAL_ASPECT = 1.1
+VERTICAL_ASPECT = 0.9
 
-SECTION_PRIORITIES = {
-    'Results' : 1,
-    'Methods' : 2,
-    'Introduction' : 3,
-    'Conclusion' : 4,
-    'Literature Cited' : 5,
-    'Acknowledgements' : 6,
-    'Further Information' : 7,
-    'Abstract' : 8,
-}
+# CRITICAL_SECTIONS = {
+#     'alternate' : ['results'],
+#     'arena' : STANDARD_CRITICAL_SECTIONS,
+#     'center' : STANDARD_CRITICAL_SECTIONS,
+#     'vertical' : STANDARD_CRITICAL_SECTIONS
+# }
 
-MARGINS_DOF = {
-    'priority': 2,
-    'min': 75,
-    'max': 125,
-    'step': 1,
-    'scale' : 0.01,
-    'default': 100,
-    'unit': 'em',
-}
+# SECTION_PRIORITIES = {
+#     'Results' : 1,
+#     'Methods' : 2,
+#     'Introduction' : 3,
+#     'Conclusion' : 4,
+#     'Literature Cited' : 5,
+#     'Acknowledgements' : 6,
+#     'Further Information' : 7,
+#     'Abstract' : 8,
+# }
 
-LINE_TYPE_SPACING = {
-        'min': 75,
-        'max': 125,
-        'step': 1,
-        'scale' : 0.01,
-        'default': 100,
-        'unit': 'em',
-}
+# MARGINS_DOF = {
+#     'priority': 2,
+#     'min': 75,
+#     'max': 125,
+#     'step': 1,
+#     'scale' : 0.01,
+#     'default': 100,
+#     'unit': 'em',
+# }
 
-DEGREES_OF_FREEDOM = {
-    'resizing': 0,                                                  # try resizing gutters
-    'font-size': {
-        'priority': 1,
-        'min': 75,
-        'max': 125,
-        'step': 1,
-        'scale' : 0.01,
-        'default': 100,
-        'unit': 'em',
-    },
-    'side-margins': {
-        'priority': 2,
-        'min': 75,
-        'max': 125,
-        'step': 1,
-        'scale' : 0.01,
-        'default': 100,
-        'unit': 'em',
-    },
-    'line-spacing': LINE_TYPE_SPACING | {"priority": 1},            # new vertical-spacing control  
-    'sentence-spacing': LINE_TYPE_SPACING | {"priority": 4},        # new vertical-spacingcontrol
-    'paragraph-spacing': LINE_TYPE_SPACING | {"priority": 3},       # new vertical-spacing control  (shows thick paragraph boundaries)
-    'list-spacing': LINE_TYPE_SPACING | {"priority": 2},
-    'list-item-spacing': LINE_TYPE_SPACING | {"priority": 3},
-    'graphic-size': 1,
-    'graphic-alignment': {
-        'allowed': ['left', 'center', 'right'],}
-}
+# LINE_TYPE_SPACING = {
+#         'min': 75,
+#         'max': 125,
+#         'step': 1,
+#         'scale' : 0.01,
+#         'default': 100,
+#         'unit': 'em',
+# }
+
+# DEGREES_OF_FREEDOM = {
+#     'resizing': 0,                                                  # try resizing gutters
+#     'font-size': {
+#         'priority': 1,
+#         'min': 75,
+#         'max': 125,
+#         'step': 1,
+#         'scale' : 0.01,
+#         'default': 100,
+#         'unit': 'em',
+#     },
+#     'side-margins': {
+#         'priority': 2,
+#         'min': 75,
+#         'max': 125,
+#         'step': 1,
+#         'scale' : 0.01,
+#         'default': 100,
+#         'unit': 'em',
+#     },
+#     'line-spacing': LINE_TYPE_SPACING | {"priority": 1},            # new vertical-spacing control  
+#     'sentence-spacing': LINE_TYPE_SPACING | {"priority": 4},        # new vertical-spacingcontrol
+#     'paragraph-spacing': LINE_TYPE_SPACING | {"priority": 3},       # new vertical-spacing control  (shows thick paragraph boundaries)
+#     'list-spacing': LINE_TYPE_SPACING | {"priority": 2},
+#     'list-item-spacing': LINE_TYPE_SPACING | {"priority": 3},
+#     'graphic-size': 1,
+#     'graphic-alignment': {
+#         'allowed': ['left', 'center', 'right'],}
+# }
+
+CSS_PIXELS_PER_INCH = float(os.environ.get('CSS_PIXELS_PER_INCH', '96'))
+
+@dataclass
+class SourceRow:
+    sid: int
+    pid: int
+    kind: str
+    parent: int | None
+    text: str | None
+    description: str | None
+    extracted: bool
+    size: int
+    height: int | None
+    width: int | None
+    dpi: float | None
+    complexity: float | None
+    legibility: float | None
+    fileid: str | None
+    storage_uri: str | None
+    hash: str | None
+    filename: str | None
+    mimetype: str
+    added: str
+    updated: str
+    usable: bool
+    search_vector: str | None
+    embedding: list[float] | None
 
 async def compute_space(page: Page, section: str):
     # Use playwright to compute the available space for the section
@@ -588,8 +633,209 @@ def toggle_br_explosion(layout):
     layout['body'].setdefault('class', []).append('explodebr')
     return True
 
-def find_suitable_graphic(layout, section: str):
-    return None
+
+def is_square(aspect_ratio: float):
+    return VERTICAL_ASPECT <= aspect_ratio <= HORIZONTAL_ASPECT
+    
+def is_horizontal(aspect_ratio: float):
+    return aspect_ratio > HORIZONTAL_ASPECT
+
+def is_vertical(aspect_ratio: float):
+    return aspect_ratio < VERTICAL_ASPECT
+
+def favor_horizontal(aspect_ratio: float):
+    if is_horizontal(aspect_ratio):
+        return 2
+
+    if is_square(aspect_ratio):
+        return 1
+
+    return 0
+
+def favor_vertical(aspect_ratio: float):
+    if is_vertical(aspect_ratio):
+        return 2
+
+    if is_square(aspect_ratio):
+        return 1
+
+    return 0
+
+def favor_square(aspect_ratio: float):
+    if is_square(aspect_ratio):
+        return 2
+    
+    return 1
+
+RankedSource = namedtuple("RankedSource", ["source", "kind", "favor", "score"])
+SOURCE_TYPE = [ 'svg', 'diagram', 'image', 'chart', 'table', 'math', 'math expression' ][::-1] # in best-to-least; reverse order so SVG scores the highest
+
+
+def is_legible_at_scale(source: SourceRow, scale: float, image: bytes) -> bool:
+    if source.width is None or source.height is None:
+        raise ValueError("Source dimensions are required for legibility testing.")
+    width_inches = source.width * scale / CSS_PX_PER_INCH
+    height_inches = source.height * scale / CSS_PX_PER_INCH
+    threshold = graphics.legibility_threshold() * 100
+    score = visionlegibility.estimate_legibility(image, width_inches, height_inches)
+    return score >= threshold
+
+async def find_suitable_graphic(uid: int, pid: int, page: Page, section: str, generate: str|None = None):
+    section_ar = await page.evaluate("""
+(section) => { 
+    const sectionElement = document.querySelector('#' + section);
+    if (!sectionElement) return null;
+    
+    const rect = sectionElement.getBoundingClientRect();
+    return {
+        aspect_ratio: rect.width / rect.height,
+        width: rect.width,
+        height: rect.height
+    }
+}
+""", section)
+
+    if is_square(section_ar["aspect_ratio"]):
+        favor = FAVOR_SQUARE
+    elif is_horizontal(section_ar["aspect_ratio"]):
+        favor = FAVOR_HORIZONTAL
+    else: # is_vertical(section_ar["aspect_ratio"]):
+        favor = FAVOR_VERTICAL
+
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        with conn.cursor(binary=True, row_factory=class_row(SourceRow)) as cur:
+            cur.execute("""
+SELECT s.*
+  FROM source s JOIN poster p USING (pid)
+ WHERE s.kind IN ('svg', 'image', 'chart', 'table', 'diagram')
+   AND s.usable
+   AND s.complexity <= %s
+   AND s.legibility >= %s
+   AND poster_access(p.uid, p.pid, %s, TRUE)
+   AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)
+""", (graphics.complexity_threshold(), graphics.legibility_threshold(), uid))
+
+            items = []
+            kind_rank = -1
+            client = None
+            for source in cur.fetchall():
+                kind_rank = SOURCE_TYPE.index(source.kind) * SOURCE_TYPE_SCALE if source.kind in SOURCE_TYPE else -1
+
+                if kind_rank == -1:
+                    continue
+ 
+                aspect = (source.width or 0) / (source.height or 1)
+
+                if favor == FAVOR_SQUARE:
+                    favor_rank = favor_square(aspect)
+                elif favor == FAVOR_HORIZONTAL:
+                    favor_rank = favor_horizontal(aspect)
+                else: # FAVOR_VERTICAL:
+                    favor_rank = favor_vertical(aspect)
+
+                items.append(RankedSource(
+                    source=source,
+                    kind=kind_rank,
+                    favor=favor_rank,
+                    score=kind_rank + favor_rank
+                ))
+
+            if not items or items[0].score <=  ACCEPTABLE_SCORE_THRESHOLD and generate:
+                with conn.cursor(binary=True) as texts:
+                    texts.execute("""
+SELECT s.text, t.content
+  FROM source s, poster p, section t
+ WHERE s.kind = 'text'
+   AND t.which = %s
+   AND s.pid = p.pid
+   AND t.pid = p.pid
+   AND p.uid = %s
+   AND p.pid = %s
+""", (section, uid, pid))
+                    general_source_content, section_content = texts.fetchone()
+
+                    async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
+                        specification, image = await illustration.generate_illustration(
+                            client=client,
+                            general_source_content=general_source_content,
+                            section_name="Materials and Methods",
+                            section_content=section_content,
+                            style_reference=posters.Path("style_reference.png"),
+                            width_inches=section_ar["width"] / CSS_PIXELS_PER_INCH,
+                            height_inches=section_ar["height"] / CSS_PIXELS_PER_INCH
+                        )
+
+                # 
+                # Store the generated illustration as a new poster source
+                # set the image as the top-ranked source for this section
+
+            items.sort(key=lambda x: x.score, reverse=True)
+            # try top-scoring candidates
+
+            filtered = []
+            for item in items:
+                showing = item.source
+
+                # CAN THE SECTION'S CONTENT BE FURTHER SUMMARIZED BECAUSE OF THE IMAGE'S CONTRIBUTION TO UNDERSTANDING?
+                # IF SO, USE THE FURTHER SUMMARIZED CONTENT IN SECTION
+
+                # Use a binary search to find the minimum legible scale for the image
+                previous = scale = offset = section_ar["width"] / 2
+                while True:
+                    scaled_height = item.source.height * scale
+                    scaled_width = item.source.width * scale
+                    
+                    if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
+                        break
+
+                    cur.execute("""
+SELECT *
+  FROM source
+ WHERE width >= %s
+   AND height >= %s
+   AND parent = %s""", (scaled_width, scaled_height, item.source.sid))
+                    existing = cur.fetchone()
+
+                    if existing:
+                        # Use the existing upscaled version
+                        showing = existing
+                        break
+                    else:
+                        # Use Scott's up-scaler
+                        data = await content.store().source_file(uid, item.source.sid)
+
+                        if not data:
+                            raise ValueError("Source file not found.")
+                        
+                        upscaled = await run_in_threadpool(
+                            upscaler.upscale, data=data[0],
+                            scale=scale,
+                            dpi=150,
+                            method="swin2sr",
+                            check=True,
+                            strict=False,
+                        )
+
+                        # Check if the image is legible at the current scale
+
+                        legible = await run_in_threadpool(
+                            is_legible_at_scale, item.source, 1.0, upscaled.png
+                        )
+                        saved = await content.store().add_upscaled(
+                            uid, item.source.sid, data[0], upscaled.png,
+                            upscaled.size, upscaled.scale,
+                        )
+                        offset /= 2
+                        if legible:
+                            showing = saved
+                            previous = scale
+                            scale -= offset
+                        else: # IF NOT LEGIBLE
+                            scale += offset
+
+                filtered.append((showing, previous))
+
+    return filtered
 
 
 
@@ -617,7 +863,6 @@ async def autofit(pid: int, page: Page | None = None, *, uid: int):
             adjust_optional_section(layout_analysis, optional_section)
         return layout_analysis
 
-
 async def autoposter(pid: int, *, uid: int):
     poster = await posters.store().get(uid, pid)
     if not poster:
@@ -627,7 +872,7 @@ async def autoposter(pid: int, *, uid: int):
         layout_analysis = await analyze_layout(page)
 
         if wants_graphic(layout_analysis, 'results'):
-            suitable_graphic = find_suitable_graphic(layout_analysis, 'Results')
+            suitable_graphic = await find_suitable_graphic(uid, pid,page, 'Results')
             if suitable_graphic:
                 if ip := await find_insertion_point(page, 'Results', suitable_graphic):
                     if ip["placement_recommended"]:
@@ -646,7 +891,7 @@ async def autoposter(pid: int, *, uid: int):
                 pass
 
         if wants_graphic(layout_analysis, 'methods'):
-            suitable_graphic = find_suitable_graphic(layout_analysis, 'Methods')
+            suitable_graphic = await find_suitable_graphic(uid, pid, page, 'Methods')
             if suitable_graphic:
                 await find_insertion_point(page, 'Methods', suitable_graphic)
     await autofit(pid, uid=uid)

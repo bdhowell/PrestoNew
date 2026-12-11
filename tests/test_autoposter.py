@@ -102,6 +102,60 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
                     find_insertion.assert_not_awaited()
 
 
+class VisionLegibilityTests(unittest.TestCase):
+    def test_legibility_is_checked_at_scaled_physical_dimensions_and_threshold(self):
+        source = SimpleNamespace(width=960, height=480)
+        with (
+            patch.object(autoposter.visionlegibility, "estimate_legibility",
+                         side_effect=[95, 94.9]) as estimate,
+            patch.object(autoposter.graphics, "legibility_threshold", return_value=0.95),
+        ):
+            self.assertTrue(autoposter.is_legible_at_scale(source, 0.5, b"image"))
+            self.assertFalse(autoposter.is_legible_at_scale(source, 0.5, b"image"))
+
+        self.assertEqual(
+            [call.args for call in estimate.call_args_list],
+            [(b"image", 5.0, 2.5), (b"image", 5.0, 2.5)],
+        )
+
+    def test_legibility_requires_source_dimensions(self):
+        source = SimpleNamespace(width=None, height=480)
+        with (
+            patch.object(autoposter.visionlegibility, "estimate_legibility") as estimate,
+            self.assertRaisesRegex(ValueError, "Source dimensions are required"),
+        ):
+            autoposter.is_legible_at_scale(source, 0.5, b"image")
+
+        estimate.assert_not_called()
+
+
+class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_upscaled_bytes_are_checked_and_search_moves_in_correct_direction(self):
+        for legible, next_scale in ((True, 1), (False, 3)):
+            with self.subTest(legible=legible):
+                source = SimpleNamespace(sid=7, kind="chart", width=1, height=1)
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [source]
+                cursor.fetchone.side_effect = [None, SimpleNamespace(sid=8)]
+                connection = MagicMock()
+                connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+                page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 4, "height": 4}))
+                store = Mock(
+                    source_file=AsyncMock(return_value=(b"original", "image/jpeg")),
+                    add_upscaled=AsyncMock(),
+                )
+                upscaled = SimpleNamespace(png=b"new png", size=(2, 2), scale=2)
+                with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                        patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                        patch.object(autoposter.content, "store", return_value=store), \
+                        patch.object(autoposter.upscaler, "upscale", return_value=upscaled), \
+                        patch.object(autoposter, "is_legible_at_scale", return_value=legible) as check:
+                    await autoposter.find_suitable_graphic(3, page, "Results")
+                store.add_upscaled.assert_awaited_once_with(3, 7, b"original", b"new png", (2, 2), 2)
+                check.assert_called_once_with(source, 2, b"new png")
+                self.assertEqual(cursor.execute.call_args_list[2].args[1], (next_scale, next_scale, 7))
+
+
 class BreakTaggingTests(unittest.TestCase):
     def test_graphic_and_math_subtrees_are_atomic(self):
         graphics = [

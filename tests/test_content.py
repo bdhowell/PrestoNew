@@ -1304,6 +1304,70 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
                 await store.add(7, 11, "file.md", b"text")
         files.delete.assert_called_once_with("/sources/1/test")
 
+    async def test_upscaled_source_stores_new_bytes_and_parent_metadata(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        parent, inserted, updated = AsyncMock(), AsyncMock(), AsyncMock()
+        parent.fetchone.return_value = (
+            11, "chart", "figure.jpg", "text", "description", True, 100,
+            content.source_hash(b"original"),
+        )
+        inserted.fetchone.return_value = (
+            22, "figure-upscaled.png", "image/png", 8, "now", 7,
+            "description", 20, 40, "chart", True, 0.8,
+        )
+        connection.execute.side_effect = [parent, inserted, updated]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SOURCES_DIR": directory}, clear=False), \
+                patch.dict(os.environ, {"GCS_BUCKET": ""}), \
+                patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                patch.object(content.processing, "image_complexity_score", return_value=0.25), \
+                patch.object(content.processing, "image_legibility_score", return_value=0.8):
+            result = await store.add_upscaled(3, 7, b"original", b"new data", (20, 40), 2)
+            params = connection.execute.await_args_list[1].args[1]
+            self.assertEqual(Path(params[8]).read_bytes(), b"new data")
+
+        self.assertEqual(result.sid, 22)
+        self.assertEqual(params[:6], (11, "chart", 7, "figure-upscaled.png", "image/png", 8))
+        self.assertIsInstance(params[6], uuid.UUID)
+        self.assertEqual(params[7], content.source_hash(b"new data"))
+        self.assertEqual(params[9:17], ("text", "description", 20, 40, True, 200, 0.25, 0.8))
+        statement, values = connection.execute.await_args_list[2].args
+        self.assertIn("embedding = parent.embedding", statement)
+        self.assertEqual(values, (22, 7))
+
+    async def test_upscaled_source_cleans_file_after_database_failure(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        parent = AsyncMock()
+        parent.fetchone.return_value = (
+            11, "image", "figure.png", None, None, True, None,
+            content.source_hash(b"original"),
+        )
+        connection.execute.side_effect = [parent, psycopg.OperationalError("down")]
+        files = Mock()
+        files.put.return_value = "/sources/new"
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                patch.object(content, "SourceFiles", return_value=files), \
+                patch.object(content.processing, "image_complexity_score", return_value=0.25), \
+                patch.object(content.processing, "image_legibility_score", return_value=0.8):
+            with self.assertRaises(psycopg.OperationalError):
+                await store.add_upscaled(3, 7, b"original", b"new", (20, 40), 2)
+        files.delete.assert_called_once_with("/sources/new")
+
+    async def test_upscaled_source_rejects_changed_parent_before_writing(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        connection.execute.return_value.fetchone.return_value = (
+            11, "image", "figure.png", None, None, True, None, content.source_hash(b"changed"),
+        )
+        files = Mock()
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                patch.object(content, "SourceFiles", return_value=files):
+            with self.assertRaises(content.SourceConflictError):
+                await store.add_upscaled(3, 7, b"original", b"new", (20, 40), 2)
+        files.put.assert_not_called()
+
     async def test_successful_insert_preserves_file_and_records_source_metadata(self) -> None:
         store = content.SourceStore()
         connection = AsyncMock()
@@ -2010,6 +2074,32 @@ class ContentDatabaseTests(unittest.TestCase):
 
     def setUp(self) -> None:
         test_posters.PosterDatabaseTests.setUp(self)
+
+    def test_upscaled_source_persists_file_and_search_metadata(self) -> None:
+        pid = test_posters.PosterDatabaseTests.create(self, "Upscaled source")
+        vector = "[" + ",".join(["0.1"] * 1536) + "]"
+        sid = self.connection.execute(
+            "INSERT INTO source (pid, kind, filename, mimetype, size, hash, text, description, "
+            "embedding, dpi) VALUES (%s, 'chart', 'figure.jpg', 'image/jpeg', 8, %s, "
+            "'original text', 'chart description', %s::vector, 100) RETURNING sid",
+            (pid, content.source_hash(b"original"), vector),
+        ).fetchone()[0]
+        data = sample_png()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SOURCES_DIR": directory, "GCS_BUCKET": ""}), \
+                patch.object(content.processing, "image_complexity_score", return_value=0.25), \
+                patch.object(content.processing, "image_legibility_score", return_value=0.8):
+            result = asyncio.run(self.store.add_upscaled(7, sid, b"original", data, (32, 32), 2))
+            row = self.connection.execute(
+                "SELECT s.parent, s.fileid, s.storage_uri, s.hash, s.size, s.width, s.height, "
+                "s.mimetype, s.dpi, s.search_vector = p.search_vector, s.embedding = p.embedding "
+                "FROM source s JOIN source p ON p.sid = s.parent WHERE s.sid = %s",
+                (result.sid,),
+            ).fetchone()
+            self.assertEqual(Path(row[2]).read_bytes(), data)
+        self.assertEqual(row[0], sid)
+        self.assertIsInstance(row[1], uuid.UUID)
+        self.assertEqual(row[3:], (content.source_hash(data), len(data), 32, 32, "image/png", 200, True, True))
 
     def test_delete_cascades_auto_fit_history_for_both_poster_stores(self) -> None:
         # Upgraded databases can have the sizings cascade before the fitting_runs cascade.

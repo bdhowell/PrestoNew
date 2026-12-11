@@ -636,6 +636,51 @@ class SourceStore(PosterStore):
             raise
         return result
 
+    async def add_upscaled(
+        self, uid: int, sid: int, original: bytes, data: bytes,
+        size: tuple[int, int], scale: float,
+    ) -> Source:
+        files = SourceFiles()
+        connection = await self._connect()
+        written: list[str] = []
+        try:
+            async with connection:
+                cursor = await connection.execute(
+                    "SELECT s.pid, s.kind, s.filename, s.text, s.description, s.extracted, "
+                    "s.dpi, s.hash FROM source s JOIN poster p USING (pid) "
+                    "WHERE s.sid = %s AND poster_access(p.uid, p.pid, %s, TRUE) "
+                    "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
+                    "FOR UPDATE OF s, p", (sid, uid),
+                )
+                row = await cursor.fetchone()
+                if row is None:
+                    raise SourceConflictError("Source is no longer available for editing.")
+                pid, kind, filename, text, description, extracted, dpi, digest = row
+                if digest != source_hash(original):
+                    raise SourceConflictError("Source image changed while it was being upscaled.")
+                asset = processing.Asset(
+                    f"{Path(filename or 'image').stem}-upscaled.png", data, "image/png", kind,
+                    text=text or "", description=description or "",
+                    width=size[0], height=size[1], dpi=dpi * scale if dpi is not None else None,
+                )
+                result = await self._insert_source(
+                    connection, files, written, pid, asset, sid, extracted=extracted,
+                    deduplicate=False, classify=False,
+                )
+                await connection.execute(
+                    "UPDATE source SET embedding = parent.embedding, usable = parent.usable "
+                    "FROM source parent WHERE source.sid = %s AND parent.sid = %s",
+                    (result.sid, sid),
+                )
+        except BaseException:
+            for uri in written:
+                try:
+                    await run_in_threadpool(files.delete, uri)
+                except (OSError, GoogleAPIError, GoogleAuthError):
+                    logger.exception("Could not remove failed upscaled source %s", uri)
+            raise
+        return result
+
     async def extract(self, uid: int, pid: int, sid: int) -> None:
         files = SourceFiles()
         connection = await self._connect()
@@ -735,7 +780,7 @@ class SourceStore(PosterStore):
     async def _insert_source(
         self, connection: psycopg.AsyncConnection, files: SourceFiles, written: list[str], pid: int,
         asset: processing.Asset, parent: int | None, extracted: bool = True,
-        deduplicate: bool = True,
+        deduplicate: bool = True, classify: bool = True,
     ) -> Source:
         digest = source_hash(asset.data)
         if deduplicate and asset.kind != "thumbnail" and (asset.width is not None or parent is not None):
@@ -748,7 +793,7 @@ class SourceStore(PosterStore):
             row = await cursor.fetchone()
             if row is not None:
                 return Source(*row[:11], legibility=row[11] if len(row) > 11 else None)
-        kind = await self._asset_kind(connection, pid, asset) if extracted else asset.kind
+        kind = await self._asset_kind(connection, pid, asset) if extracted and classify else asset.kind
         complexity = (
             await run_in_threadpool(
                 processing.image_complexity_score, asset.data,
@@ -1105,7 +1150,7 @@ class SourceStore(PosterStore):
                     return False
                 evaluations = result.get("evaluations")
                 if not isinstance(evaluations, dict):
-                    raise ValueError("Graphic evaluation must contain section evaluations.")
+                    raise TypeError("Graphic evaluation must contain section evaluations.")
                 image_analysis = result.get("image_analysis")
                 classification = (
                     image_analysis.get("classification")
@@ -1136,7 +1181,7 @@ class SourceStore(PosterStore):
                 ):
                     evaluation = evaluations.get(key)
                     if not isinstance(evaluation, dict):
-                        raise ValueError(f"Graphic evaluation is missing {section}.")
+                        raise TypeError(f"Graphic evaluation is missing {section}.")
                     rating = evaluation.get("rating")
                     explanation = evaluation.get("explanation")
                     criteria = evaluation.get("criteria")

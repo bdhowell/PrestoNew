@@ -24,6 +24,8 @@ text regions as manual FeatureSpec objects (OCR-free analysis is deliberately
 not represented as accurate text detection).
 """
 from __future__ import annotations
+from typing import Any, Literal
+from collections.abc import Mapping
 
 import argparse
 from dataclasses import asdict, dataclass, field
@@ -31,7 +33,6 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import Any, Literal, Mapping
 
 import cv2
 import numpy as np
@@ -237,7 +238,7 @@ class DiagramAnalyzer:
         features: list[FeatureSpec] = []
         for index, (x, y, width, height, area) in enumerate(components):
             aspect = max(width, height) / min(width, height)
-            category: Category = (
+            category = (
                 'line' if aspect >= 5 else
                 'symbol' if area >= max(total_area * 0.0002, 20) else 'detail'
             )
@@ -473,7 +474,7 @@ def main() -> None:
                 raise ValueError('features must be a JSON array')
             for feature in features:
                 if not isinstance(feature, dict):
-                    raise ValueError('each feature must be a JSON object')
+                    raise TypeError('each feature must be a JSON object')
                 bbox = feature.get('bbox')
                 if (not isinstance(feature.get('name'), str) or not isinstance(bbox, list)
                     or len(bbox) != 4 or any(type(value) is not int for value in bbox)):
