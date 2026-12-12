@@ -6,12 +6,12 @@ import json
 import math
 from pathlib import Path
 from typing import Literal
-
+import os
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
-REASONING_MODEL = "gpt-6.2-sol"
-IMAGE_MODEL = "gpt-image-2.6-sunburst"
+REASONING_MODEL = os.getenv("OPENAI_REASONING_MODEL")
+IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL")
 IMAGE_QUALITY = "high"
 IMAGE_COMPLEXITY = "high"
 IMAGE_OUTPUT_FORMAT = "svg"
