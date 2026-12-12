@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import psycopg
@@ -759,25 +760,69 @@ SELECT s.text, t.content
                 generated_source = cur.fetchone()
                 if generated_source is None:
                     raise RuntimeError("Generated illustration source could not be found.")
-                items = [RankedSource(source=generated_source, kind=0, favor=0, score=0)]
+                items = [RankedSource(source=generated_source, kind=0, favor=0, score=ACCEPTABLE_SCORE_THRESHOLD)]
 
         items.sort(key=lambda x: x.score, reverse=True)
         # try top-scoring candidates
 
-        filtered = []
+
+        is_new = False
+        iterations = int(math.log2(min(section_ar["width"], section_ar["height"])))
+
+        IF THE IMAGE IS LARGER THAN THE SECTION (DPI SCALE)?
+            USE THIS IMAGE
+        ELIF THERE IS AN EXISTING COPY OF THE IMAGE LARGER THAN THE SECTION (DPI SCALE)?
+            USE THIS IMAGE
+        else:
+            is_new = True
+        
+            UPSCALE THE IMAGE TO FIT THE SECTION
+
+        # find the minimum legible scale for the image
+        scale = 0.5
+        for i in range(iterations):
+            
+            CHECK WHETHER THE IMAGE WILL BE LEGIBLE AT THE REQUIRED SCALE
+
+            IF NOT LEGIBLE:
+                continue:
+
+        if is_new:
+            # STORE AS NEW CHILD IMAGE
+
+        BINARY SEARCH FOR MINIMUM LEGIBLE SCALE
+
+        scale = 0.5
+        while True:
+            previous = scale
+
+            SCALE THE IMAGE
+            CHECK WHETHER THE IMAGE IS LEGIBLE AT THE CURRENT SCALE
+            IF LEGIBLE:
+                scale /= 2
+            else:
+                scale *= 1.5
+                scale = previous
+                break
+    
+
+        # filtered = []
         for item in items:
             showing = item.source
 
             # Use a binary search to find the minimum legible scale for the image
             previous = scale = offset = section_ar["width"] / 2
             while True:
+                # Calculate the scaled dimensions of the image at the current scale
                 scaled_height = item.source.height * scale
-                scaled_width = item.source.width * scale
+                scaled_width  = item.source.width  * scale
 
-                # scaled image too big for section contentbox dimensions?
+                # Is the scaled image too big for section contentbox dimensions?
                 if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
-                    break
+                    # Can't make it any larger and legible, try the next graphic.
+                    continue
 
+                # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
                 cur.execute("""
 SELECT *
   FROM source
@@ -810,21 +855,23 @@ SELECT *
                     legible = await run_in_threadpool(
                         is_legible_at_scale, item.source, 1.0, upscaled.png
                     )
-                    saved = await content.store().add_upscaled(
-                        uid, item.source.sid, data[0], upscaled.png,
-                        upscaled.size, upscaled.scale,
-                    )
+
                     offset /= 2
                     if legible:
-                        showing = saved
+                        showing = await content.store().add_upscaled(
+                            uid, item.source.sid, data[0], upscaled.png,
+                            upscaled.size, upscaled.scale,
+                        )
                         previous = scale
                         scale -= offset
                     else: # IF NOT LEGIBLE
                         scale += offset
 
-            filtered.append((showing, previous))
+#            filtered.append((showing, previous))
+            return showing, previous
 
-    return filtered
+#    return filtered
+    return None
 
     
 def adjust_critical_section(layout, section: str):

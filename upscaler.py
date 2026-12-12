@@ -154,7 +154,7 @@ def _run_model(model: Any, image: Image.Image) -> Image.Image:
             y0, x0 = max(top - TILE_PAD, 0), max(left - TILE_PAD, 0)
             y1, x1 = min(top + TILE + TILE_PAD, height), min(left + TILE + TILE_PAD, width)
             tile = array[y0:y1, x0:x1]
-            padded_height, padded_width = _padded(*tile.shape[:2], model)
+            padded_height, padded_width = _padded(tile.shape[0], tile.shape[1], model)
             tile = np.pad(tile, ((0, padded_height - tile.shape[0]), (0, padded_width - tile.shape[1]), (0, 0)),
                           mode="edge")
             tensor = torch.from_numpy(np.ascontiguousarray(tile)).permute(2, 0, 1)[None].to(model.device)
