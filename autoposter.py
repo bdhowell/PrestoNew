@@ -1,9 +1,8 @@
 import json
-import math
 import os
 import re
 import psycopg
-from psycopg.rows import class_row
+from psycopg.rows import class_row, sql.SQL
 from collections import namedtuple
 from dataclasses import dataclass
 from html import unescape
@@ -19,109 +18,6 @@ import upscaler
 import visionlegibility
 from magic import CSS_PX_PER_INCH, Page, _poster_page
 
-FAVOR_SQUARE = 0
-FAVOR_HORIZONTAL = 1
-FAVOR_VERTICAL = 2
-
-SOURCE_TYPE_SCALE = 3 # source type index -> score (scaled value)
-MIN_LEGIBLE_SCALE = 0.1
-ACCEPTABLE_SCORE_THRESHOLD = 0.5
-
-# state constants
-
-# FONT_SIZE_GROWING = 1
-# FONT_SIZE_SHRINKING = 2
-
-# LINE_SPACING_INCREASING = 3
-# LINE_SPACING_DECREASING = 4
-
-# SENTENCE_SEPARATION_INCREASING = 5
-# SENTENCE_SEPARATION_DECREASING = 6
-
-# BR_DISPLAY_BLOCK = 7
-# BR_SPACING_INCREASING = 8
-# BR_SPACING_DECREASING = 9
-
-# RESULTS_GRAPHIC_GROWING = 10
-# RESULTS_GRAPHIC_SHRINKING = 11
-
-# METHODS_GRAPHIC_GROWING = 12
-# METHODS_GRAPHIC_SHRINKING = 13
-
-STANDARD_CRITICAL_SECTIONS = ['results','methods']
-
-HORIZONTAL_ASPECT = 1.1
-VERTICAL_ASPECT = 0.9
-
-# CRITICAL_SECTIONS = {
-#     'alternate' : ['results'],
-#     'arena' : STANDARD_CRITICAL_SECTIONS,
-#     'center' : STANDARD_CRITICAL_SECTIONS,
-#     'vertical' : STANDARD_CRITICAL_SECTIONS
-# }
-
-# SECTION_PRIORITIES = {
-#     'Results' : 1,
-#     'Methods' : 2,
-#     'Introduction' : 3,
-#     'Conclusion' : 4,
-#     'Literature Cited' : 5,
-#     'Acknowledgements' : 6,
-#     'Further Information' : 7,
-#     'Abstract' : 8,
-# }
-
-# MARGINS_DOF = {
-#     'priority': 2,
-#     'min': 75,
-#     'max': 125,
-#     'step': 1,
-#     'scale' : 0.01,
-#     'default': 100,
-#     'unit': 'em',
-# }
-
-# LINE_TYPE_SPACING = {
-#         'min': 75,
-#         'max': 125,
-#         'step': 1,
-#         'scale' : 0.01,
-#         'default': 100,
-#         'unit': 'em',
-# }
-
-# DEGREES_OF_FREEDOM = {
-#     'resizing': 0,                                                  # try resizing gutters
-#     'font-size': {
-#         'priority': 1,
-#         'min': 75,
-#         'max': 125,
-#         'step': 1,
-#         'scale' : 0.01,
-#         'default': 100,
-#         'unit': 'em',
-#     },
-#     'side-margins': {
-#         'priority': 2,
-#         'min': 75,
-#         'max': 125,
-#         'step': 1,
-#         'scale' : 0.01,
-#         'default': 100,
-#         'unit': 'em',
-#     },
-#     'line-spacing': LINE_TYPE_SPACING | {"priority": 1},            # new vertical-spacing control  
-#     'sentence-spacing': LINE_TYPE_SPACING | {"priority": 4},        # new vertical-spacingcontrol
-#     'paragraph-spacing': LINE_TYPE_SPACING | {"priority": 3},       # new vertical-spacing control  (shows thick paragraph boundaries)
-#     'list-spacing': LINE_TYPE_SPACING | {"priority": 2},
-#     'list-item-spacing': LINE_TYPE_SPACING | {"priority": 3},
-#     'graphic-size': 1,
-#     'graphic-alignment': {
-#         'allowed': ['left', 'center', 'right'],}
-# }
-
-CSS_PIXELS_PER_INCH = float(os.environ.get('CSS_PIXELS_PER_INCH', '96.0'))
-GENERATED_IMAGE_INSET = float(os.environ.get('GENERATED_IMAGE_INSET', '3.02'))
 
 @dataclass
 class SourceRow:
@@ -148,6 +44,35 @@ class SourceRow:
     usable: bool
     search_vector: str | None
     embedding: list[float] | None
+
+
+FAVOR_SQUARE = 0
+FAVOR_HORIZONTAL = 1
+FAVOR_VERTICAL = 2
+
+MIN_LEGIBLE_SCALE = 0.1
+ACCEPTABLE_SCORE_THRESHOLD = 0.5
+
+STANDARD_CRITICAL_SECTIONS = ['results','methods']
+
+HORIZONTAL_ASPECT = 1.1
+VERTICAL_ASPECT = 0.9
+
+CSS_PIXELS_PER_INCH = float(os.environ.get('CSS_PIXELS_PER_INCH', '96.0'))
+GENERATED_IMAGE_INSET = float(os.environ.get('GENERATED_IMAGE_INSET', '32.0')) # pixels to inset from generated image dimensions
+UPSCALE_MAX_HEIGHT_RATIO = float(os.environ.get('UPSCALE_MAX_HEIGHT_RATIO', '2.0')) # maximum allowed height ratio for upscaling images
+SOURCE_TYPE = [ 'math_expression', 'math', 'table', 'chart', 'image', 'diagram', 'svg' ] # worst-to-best order
+SOURCE_TYPE_SCALE = FAVOR_VERTICAL + 1 # radix arithmetic for kind ranking based on source
+
+_INLINE_CLOSING_TAG = re.compile(
+    r"</(?:a|abbr|b|cite|code|em|i|mark|s|small|span|strong|sub|sup|u)\s*>",
+    re.IGNORECASE,
+)
+_BREAK_TAG = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
+
+
+RankedSource = namedtuple("RankedSource", ["source", "kind", "favor", "score"])
+
 
 async def compute_space(page: Page, section: str):
     # Use playwright to compute the available space for the section
@@ -306,13 +231,6 @@ class _SectionTextParser(HTMLParser):
             return
         if tag in ("p", "div", "li"):
             self._boundary(end, "paragraph")
-
-
-_INLINE_CLOSING_TAG = re.compile(
-    r"</(?:a|abbr|b|cite|code|em|i|mark|s|small|span|strong|sub|sup|u)\s*>",
-    re.IGNORECASE,
-)
-_BREAK_TAG = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
 
 
 class _BreakParser(HTMLParser):
@@ -655,9 +573,6 @@ def favor_square(aspect_ratio: float):
     
     return 1
 
-RankedSource = namedtuple("RankedSource", ["source", "kind", "favor", "score"])
-SOURCE_TYPE = [ 'svg', 'diagram', 'image', 'chart', 'table', 'math', 'math expression' ][::-1] # in best-to-least; reverse order so SVG scores the highest
-
 
 def is_legible_at_scale(source: SourceRow, scale: float, image: bytes) -> bool:
     if source.width is None or source.height is None:
@@ -693,6 +608,7 @@ async def find_suitable_graphic(uid: int, pid: int, page: Page, section: str, ge
     else: # is_vertical(section_ar["aspect_ratio"]):
         favor = FAVOR_VERTICAL
 
+    # Connect to the database and fetch suitable sources for the given poster, section, and user.
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor(binary=True, row_factory=class_row(SourceRow)) as cur:
         cur.execute("""
 SELECT s.*
@@ -707,15 +623,20 @@ SELECT s.*
 
         items = []
         kind_rank = -1
-        client = None
+        # client = None
+
+        # rank each graphic, favoring by kind and those that generally match the section's aspect ratio
         for source in cur.fetchall():
+            # Determine the kind rank for the current graphic source based on its type.
             kind_rank = SOURCE_TYPE.index(source.kind) * SOURCE_TYPE_SCALE if source.kind in SOURCE_TYPE else -1
 
             if kind_rank == -1:
                 continue
 
+            # Calculate the aspect ratio of the current source.
             aspect = (source.width or 0) / (source.height or 1)
 
+            # Determine the favor rank based on the section's aspect ratio and the graphic source's aspect ratio.
             if favor == FAVOR_SQUARE:
                 favor_rank = favor_square(aspect)
             elif favor == FAVOR_HORIZONTAL:
@@ -723,14 +644,17 @@ SELECT s.*
             else: # FAVOR_VERTICAL:
                 favor_rank = favor_vertical(aspect)
 
+            # Accumulate the ranked graphic source into the items list.
             items.append(RankedSource(
                 source=source,
                 kind=kind_rank,
                 favor=favor_rank,
-                score=kind_rank + favor_rank
+                score=kind_rank * SOURCE_TYPE_SCALE + favor_rank
             ))
 
-        if not items or items[0].score <=  ACCEPTABLE_SCORE_THRESHOLD and generate:
+        # if no suitable items were found or the top-scoring item is below the acceptable score threshold, generate a new illustration(?)
+        if not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD and generate:
+            # Retrieve the general source content and section content for prompting the generation of a new illustration.
             with conn.cursor(binary=True) as texts:
                 texts.execute("""
 SELECT s.text, t.content
@@ -742,8 +666,12 @@ SELECT s.text, t.content
    AND p.uid = %s
    AND p.pid = %s
 """, (section, uid, pid))
-                general_source_content, section_content = texts.fetchone()
+                found = texts.fetchone()
+                if not found:
+                    raise RuntimeError("Required source content not found.")
+                general_source_content, section_content = found
 
+                # Generate a new illustration using the retrieved content and section aspect ratio.
                 async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
                     _, image = await illustration.generate_illustration(
                         client=client,
@@ -751,8 +679,8 @@ SELECT s.text, t.content
                         section_name=section,
                         section_content=section_content,
                         style_reference=posters.Path("style_reference.png"),
-                        width_inches=(section_ar["width"] - GENERATED_IMAGE_INSET) / CSS_PIXELS_PER_INCH,
-                        height_inches=(section_ar["height"] - GENERATED_IMAGE_INSET) / CSS_PIXELS_PER_INCH
+                        width_inches=(section_ar["width"])   / CSS_PIXELS_PER_INCH - GENERATED_IMAGE_INSET, # Convert content width from pixels to inches for generation.
+                        height_inches=(section_ar["height"]) / CSS_PIXELS_PER_INCH - GENERATED_IMAGE_INSET, # Convert content height from pixels to inches for generation.
                     )
 
                 saved = await content.store().add(uid, pid, "generated-illustration.svg", image)
@@ -765,46 +693,72 @@ SELECT s.text, t.content
         items.sort(key=lambda x: x.score, reverse=True)
         # try top-scoring candidates
 
+        item_filter = sql.SQL("""
+SELECT *
+  FROM source
+ WHERE usable
+   AND width >= %s
+   AND height >= %s / %s
+   AND parent = %s
+ ORDER BY {expression}
+ """
 
-        is_new = False
-        iterations = int(math.log2(min(section_ar["width"], section_ar["height"])))
+        for item in items:  
+            is_new = False
 
-        IF THE IMAGE IS LARGER THAN THE SECTION (DPI SCALE)?
-            USE THIS IMAGE
-        ELIF THERE IS AN EXISTING COPY OF THE IMAGE LARGER THAN THE SECTION (DPI SCALE)?
-            USE THIS IMAGE
-        else:
-            is_new = True
+            # If the image is outside of the acceptable size range
+            if item.source.width < section_ar["width"] or section_ar["height"] / item.source.height > UPSCALE_MAX_HEIGHT_RATIO:
+                # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
+                cur.execute(item_filter, (section_ar["width"], section_ar["height"], UPSCALE_MAX_HEIGHT_RATIO,  item.source.sid))
+                existing = cur.fetchall()
+
+                if existing:
+                    # Use the existing upscaled version
+                    showing = existing
+                    break            
+                else:
+                            
+
+
+
+
+
+
+
+                    is_new = True
+
+
+                # find the minimum legible scale for the image
+                factor = scale = 0.5
+
+            while True:
+                legible = CHECK WHETHER THE IMAGE WILL BE LEGIBLE AT THE REQUIRED SCALE
+
+                previous = scale
+                factor = scale / 2
+                scale += factor if not legible else -factor
+
+                scaled_width  = item.source.width  * scale
+                scaled_height = item.source.height * scale
+
+                if abs(scaled_width  - previous * item.source.width)  < 1e-2 and \
+                   abs(scaled_height - previous * item.source.height) < 1e-2:
+                    break
+
+                if scaled_width  > section_ar["width"] or \
+                   scaled_height > section_ar["height"]:
+                    break
+                previous = scale
+
+                SCALE THE IMAGE
+                CHECK WHETHER THE IMAGE IS LEGIBLE AT THE CURRENT SCALE
+                IF LEGIBLE:
+                    scale /= 2
+                else:
+                    scale *= 1.5
+                    scale = previous
+                    break
         
-            UPSCALE THE IMAGE TO FIT THE SECTION
-
-        # find the minimum legible scale for the image
-        scale = 0.5
-        for i in range(iterations):
-            
-            CHECK WHETHER THE IMAGE WILL BE LEGIBLE AT THE REQUIRED SCALE
-
-            IF NOT LEGIBLE:
-                continue:
-
-        if is_new:
-            # STORE AS NEW CHILD IMAGE
-
-        BINARY SEARCH FOR MINIMUM LEGIBLE SCALE
-
-        scale = 0.5
-        while True:
-            previous = scale
-
-            SCALE THE IMAGE
-            CHECK WHETHER THE IMAGE IS LEGIBLE AT THE CURRENT SCALE
-            IF LEGIBLE:
-                scale /= 2
-            else:
-                scale *= 1.5
-                scale = previous
-                break
-    
 
         # filtered = []
         for item in items:

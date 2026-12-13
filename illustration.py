@@ -1,17 +1,20 @@
 """Two-stage scientific poster illustration generation."""
 import asyncio
 import base64
-from io import BytesIO
 import json
 import math
+import os
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
-import os
+
+from matplotlib.backends.backend_svg import FigureCanvasSVG
+from matplotlib.figure import Figure
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
-REASONING_MODEL = os.getenv("OPENAI_REASONING_MODEL")
-IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL")
+REASONING_MODEL = os.getenv("OPENAI_REASONING_MODEL", "gpt-6.2-sol")
+IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst")
 IMAGE_QUALITY = "high"
 IMAGE_COMPLEXITY = "high"
 IMAGE_OUTPUT_FORMAT = "svg"
@@ -52,7 +55,7 @@ class IllustrationSpec(BaseModel):
     aspect_ratio: float | None = None
     estimated_complexity: str = "medium"
     image_generation_prompt: str = ""
-    chart_specification: dict | None = None
+    chart_specification: dict[str, object] | None = None
     caption: str = ""
     warnings: list[str] = Field(default_factory=list)
 
@@ -81,7 +84,15 @@ conceptual_model, bar_chart, line_chart, scatter_plot, dot_plot,
 histogram, box_plot, heatmap, map, infographic, other or none.
 Prefer deterministic plotting instead of illustration for exact quantitative
 data. Set rendering_method="chart" and chart_specification to a structured
-chart specification for quantitative graphics. Set
+chart specification for quantitative graphics. Use chart_type, title,
+x_label and y_label. For bar charts, supply categories and series containing
+label, values and optional uncertainty arrays. For line and dot plots, supply
+x_values and series containing label, values and optional uncertainty arrays.
+For scatter plots, each series contains label, x_values, y_values and optional
+x_uncertainty and y_uncertainty arrays. For histograms and box plots, each
+series contains label and raw values. For heatmaps, supply x_labels, y_labels
+and a rectangular values matrix. Preserve source values and units exactly.
+Set
 rendering_method="image_generation" and provide image_generation_prompt for
 qualitative or conceptual graphics.
 
@@ -182,6 +193,255 @@ async def create_illustration_spec(
     return specification
 
 
+def _chart_list(chart: dict[str, object], key: str) -> list[object]:
+    value = chart.get(key)
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"Chart specification requires a non-empty '{key}' list.")
+    return value
+
+
+def _chart_numbers(values: object, field: str) -> list[float]:
+    if (
+        not isinstance(values, list)
+        or not values
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            for value in values
+        )
+    ):
+        raise ValueError(f"Chart field '{field}' must be a non-empty list of finite numbers.")
+    return [float(value) for value in values]
+
+
+def _chart_labels(values: object, field: str) -> list[str]:
+    if (
+        not isinstance(values, list)
+        or not values
+        or any(not isinstance(value, str) for value in values)
+    ):
+        raise ValueError(f"Chart field '{field}' must be a non-empty list of strings.")
+    return [value for value in values if isinstance(value, str)]
+
+
+def _chart_uncertainty(values: object, field: str) -> list[float]:
+    numbers = _chart_numbers(values, field)
+    if any(value < 0 for value in numbers):
+        raise ValueError(f"Chart field '{field}' cannot contain negative values.")
+    return numbers
+
+
+def _chart_series(chart: dict[str, object]) -> list[dict[str, object]]:
+    raw_series = _chart_list(chart, "series")
+    if any(not isinstance(item, dict) for item in raw_series):
+        raise ValueError("Each chart series must be an object.")
+    return [item for item in raw_series if isinstance(item, dict)]
+
+
+def _series_label(series: dict[str, object]) -> str:
+    label = series.get("label")
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError("Each chart series requires a non-empty label.")
+    return label
+
+
+def _render_chart(
+    specification: IllustrationSpec,
+    width_inches: float,
+    height_inches: float,
+) -> bytes:
+    chart = specification.chart_specification
+    if chart is None:
+        raise ValueError("Chart rendering requires chart_specification.")
+    if not all(
+        math.isfinite(dimension) and dimension > 0
+        for dimension in (width_inches, height_inches)
+    ):
+        raise ValueError("Physical dimensions must be finite and positive.")
+
+    raw_type = chart.get("chart_type", specification.graphic_type)
+    if not isinstance(raw_type, str):
+        raise ValueError("Chart field 'chart_type' must be a string.")
+    aliases = {
+        "bar_chart": "bar",
+        "line_chart": "line",
+        "scatter_plot": "scatter",
+        "dot_plot": "dot",
+        "histogram": "histogram",
+        "box_plot": "box",
+        "heatmap": "heatmap",
+    }
+    chart_type = aliases.get(raw_type, raw_type)
+    supported_types = {"bar", "line", "scatter", "dot", "histogram", "box", "heatmap"}
+    if chart_type not in supported_types:
+        raise ValueError(f"Unsupported chart type: {raw_type}")
+
+    figure = Figure(figsize=(width_inches, height_inches), dpi=96, facecolor="white")
+    FigureCanvasSVG(figure)
+    axis = figure.subplots()
+    series = _chart_series(chart) if chart_type != "heatmap" else []
+
+    title = chart.get("title", "")
+    x_label = chart.get("x_label", "")
+    y_label = chart.get("y_label", "")
+    if not isinstance(title, str) or not isinstance(x_label, str) or not isinstance(y_label, str):
+        raise ValueError("Chart title and axis labels must be strings.")
+    if title:
+        axis.set_title(title, fontsize=max(10, min(18, min(width_inches, height_inches) * 2.5)))
+    axis.set_xlabel(x_label)
+    axis.set_ylabel(y_label)
+    axis.tick_params(axis="both", labelsize=max(7, min(12, min(width_inches, height_inches) * 1.8)))
+    axis.spines[["top", "right"]].set_visible(False)
+
+    if chart_type in {"bar", "line", "dot"}:
+        if chart_type == "bar":
+            categories = _chart_labels(chart.get("categories"), "categories")
+            positions = list(range(len(categories)))
+            bar_width = 0.8 / len(series)
+            for index, item in enumerate(series):
+                label = _series_label(item)
+                values = _chart_numbers(item.get("values"), "series.values")
+                if len(values) != len(categories):
+                    raise ValueError("Each bar series must match the categories length.")
+                uncertainty = item.get("uncertainty")
+                errors = (
+                    _chart_uncertainty(uncertainty, "series.uncertainty")
+                    if uncertainty is not None else None
+                )
+                if errors is not None and len(errors) != len(values):
+                    raise ValueError("Bar uncertainty must match the values length.")
+                offsets = [
+                    position + (index - (len(series) - 1) / 2) * bar_width
+                    for position in positions
+                ]
+                axis.bar(
+                    offsets, values, width=bar_width, yerr=errors,
+                    capsize=3, label=label,
+                )
+            axis.set_xticks(positions, categories)
+            axis.grid(axis="y", alpha=0.25)
+        else:
+            raw_x_values = _chart_list(chart, "x_values")
+            x_labels: list[str] | None = None
+            if isinstance(raw_x_values[0], str):
+                x_labels = _chart_labels(raw_x_values, "x_values")
+                positions = list(range(len(raw_x_values)))
+            else:
+                positions = _chart_numbers(raw_x_values, "x_values")
+            for index, item in enumerate(series):
+                label = _series_label(item)
+                values = _chart_numbers(item.get("values"), "series.values")
+                if len(values) != len(raw_x_values):
+                    raise ValueError("Each series must match the x_values length.")
+                uncertainty = item.get("uncertainty")
+                errors = (
+                    _chart_uncertainty(uncertainty, "series.uncertainty")
+                    if uncertainty is not None else None
+                )
+                if errors is not None and len(errors) != len(values):
+                    raise ValueError("Series uncertainty must match the values length.")
+                if chart_type == "line":
+                    axis.errorbar(
+                        positions, values, yerr=errors, marker="o",
+                        capsize=3, label=label,
+                    )
+                else:
+                    offset = (
+                        (index - (len(series) - 1) / 2) * 0.12
+                        if x_labels is not None else 0
+                    )
+                    offsets = [
+                        float(position) + offset for position in positions
+                    ]
+                    axis.errorbar(
+                        offsets, values, yerr=errors, fmt="o",
+                        capsize=3, label=label,
+                    )
+            if x_labels is not None:
+                axis.set_xticks(range(len(x_labels)), x_labels)
+            axis.grid(axis="y", alpha=0.25)
+
+    elif chart_type == "scatter":
+        for item in series:
+            label = _series_label(item)
+            x_values = _chart_numbers(item.get("x_values"), "series.x_values")
+            y_values = _chart_numbers(item.get("y_values"), "series.y_values")
+            if len(x_values) != len(y_values):
+                raise ValueError("Each scatter series must have matching x_values and y_values.")
+            x_uncertainty = item.get("x_uncertainty")
+            y_uncertainty = item.get("y_uncertainty")
+            x_errors = (
+                _chart_uncertainty(x_uncertainty, "series.x_uncertainty")
+                if x_uncertainty is not None else None
+            )
+            y_errors = (
+                _chart_uncertainty(y_uncertainty, "series.y_uncertainty")
+                if y_uncertainty is not None else None
+            )
+            if x_errors is not None and len(x_errors) != len(x_values):
+                raise ValueError("Scatter x uncertainty must match the x_values length.")
+            if y_errors is not None and len(y_errors) != len(y_values):
+                raise ValueError("Scatter y uncertainty must match the y_values length.")
+            if x_errors is None and y_errors is None:
+                axis.scatter(x_values, y_values, label=label)
+            else:
+                axis.errorbar(
+                    x_values, y_values, xerr=x_errors, yerr=y_errors,
+                    fmt="o", capsize=3, label=label,
+                )
+        axis.grid(alpha=0.25)
+
+    elif chart_type == "histogram":
+        bins = chart.get("bins", "auto")
+        if isinstance(bins, str):
+            if bins != "auto":
+                raise ValueError("Histogram bins must be a positive integer or 'auto'.")
+        elif not isinstance(bins, int) or isinstance(bins, bool) or bins < 1:
+            raise ValueError("Histogram bins must be a positive integer or 'auto'.")
+        histogram_bins = bins
+        for item in series:
+            axis.hist(
+                _chart_numbers(item.get("values"), "series.values"),
+                bins=histogram_bins,
+                alpha=0.65,
+                label=_series_label(item),
+            )
+        axis.grid(axis="y", alpha=0.25)
+
+    elif chart_type == "box":
+        labels = [_series_label(item) for item in series]
+        values = [_chart_numbers(item.get("values"), "series.values") for item in series]
+        axis.boxplot(values, tick_labels=labels)
+        axis.grid(axis="y", alpha=0.25)
+
+    else:
+        x_labels = _chart_labels(chart.get("x_labels"), "x_labels")
+        y_labels = _chart_labels(chart.get("y_labels"), "y_labels")
+        raw_matrix = _chart_list(chart, "values")
+        matrix = [_chart_numbers(row, "values") for row in raw_matrix]
+        if len(matrix) != len(y_labels) or any(
+            len(row) != len(x_labels) for row in matrix
+        ):
+            raise ValueError("Heatmap values must match the x_labels and y_labels dimensions.")
+        image = axis.imshow(matrix, aspect="auto", cmap="viridis")
+        axis.set_xticks(range(len(x_labels)), x_labels)
+        axis.set_yticks(range(len(y_labels)), y_labels)
+        colorbar = figure.colorbar(image, ax=axis)
+        colorbar_label = chart.get("colorbar_label", "")
+        if not isinstance(colorbar_label, str):
+            raise ValueError("Chart field 'colorbar_label' must be a string.")
+        colorbar.set_label(colorbar_label)
+
+    if chart_type in {"bar", "line", "dot", "scatter", "histogram"}:
+        axis.legend(frameon=False)
+    figure.tight_layout()
+    output = BytesIO()
+    figure.savefig(output, format="svg", dpi=96, metadata={"Date": None})
+    figure.clear()
+    return output.getvalue()
+
+
 async def render_illustration(
     client: AsyncOpenAI,
     specification: IllustrationSpec,
@@ -196,7 +456,9 @@ async def render_illustration(
     if not specification.recommended or specification.graphic_type == "none":
         raise ValueError(specification.rationale)
     if specification.rendering_method == "chart":
-        raise ValueError("Deterministic chart graphics are not image-generatable.")
+        return await asyncio.to_thread(
+            _render_chart, specification, width_inches, height_inches,
+        )
     size = choose_image_size(width_inches, height_inches)
     if specification.image_generation_prompt:
         prompt = (

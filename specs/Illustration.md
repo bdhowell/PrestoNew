@@ -263,7 +263,14 @@ Have the reasoning model return an object with the following structure:
 }
 ```
 
-The image_generation_prompt is passed directly to the image-generation model, whereas chart_specification would be passed to a deterministic chart-rendering module.
+The image_generation_prompt is passed directly to the image-generation model, whereas chart_specification is passed to the deterministic Matplotlib renderer. A chart specification contains `chart_type`, optional `title`, `x_label` and `y_label`, and data in one of these forms:
+- Bar charts: `categories` and `series`, each with a `label`, `values` and optional `uncertainty`.
+- Line charts and dot plots: `x_values` and `series`, each with a `label`, `values` and optional `uncertainty`.
+- Scatter plots: `series`, each with a `label`, `x_values`, `y_values` and optional `x_uncertainty` and `y_uncertainty`.
+- Histograms and box plots: `series`, each with a `label` and raw `values`; histograms may also set `bins`.
+- Heatmaps: `x_labels`, `y_labels` and a rectangular `values` matrix; an optional `colorbar_label` describes the values.
+
+All numeric data and uncertainty values must come from the source text. Series arrays must match their corresponding category or coordinate arrays.
 
 The original source text does not ordinarily need to be passed to the image-generation model, because the generated prompt already contains the relevant scientific information.
 
