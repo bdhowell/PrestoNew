@@ -7,7 +7,10 @@ import os
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
+from xml.etree import ElementTree as ET
 
+from defusedxml import ElementTree as DefusedET
+from defusedxml.common import DefusedXmlException
 from matplotlib.backends.backend_svg import FigureCanvasSVG
 from matplotlib.figure import Figure
 from openai import AsyncOpenAI
@@ -141,9 +144,8 @@ unnecessary decoration. Use a plain white background.
 def choose_image_size(width: float, height: float) -> str:
     if not all(math.isfinite(x) and x > 0 for x in (width, height)):
         raise ValueError("Physical dimensions must be finite and positive.")
+    width, height = max(width, height / 3), max(height, width / 3)
     longest = max(width, height)
-    if min(width, height) / longest < 1 / 3:
-        raise ValueError("Image aspect ratio must be between 1:3 and 3:1.")
 
     def valid(w: int, h: int) -> bool:
         return (
@@ -174,6 +176,52 @@ def choose_image_size(width: float, height: float) -> str:
         candidates, key=lambda candidate: abs(candidate[0] - requested_steps)
     )
     return f"{pixel_width}x{pixel_height}"
+
+
+def _extend_illustration_background(
+    image: bytes, size: str, width_inches: float, height_inches: float,
+) -> bytes:
+    pixel_width, pixel_height = map(int, size.split("x"))
+    try:
+        original = DefusedET.fromstring(image)
+        if original.tag != "{http://www.w3.org/2000/svg}svg":
+            raise ValueError("Image is not an SVG.")
+        viewbox = [float(value) for value in original.attrib["viewBox"].replace(",", " ").split()]
+        if (
+            len(viewbox) != 4
+            or not all(math.isfinite(value) for value in viewbox)
+            or viewbox[2] <= 0
+            or viewbox[3] <= 0
+        ):
+            raise ValueError("Image SVG has an invalid viewBox.")
+    except (ET.ParseError, DefusedXmlException, KeyError, ValueError) as error:
+        raise ValueError("Cannot extend the background of an invalid SVG image.") from error
+
+    canvas_width, canvas_height = pixel_width * 0.75, pixel_height * 0.75
+    if width_inches > height_inches:
+        content_width = canvas_width
+        content_height = canvas_width * (height_inches / width_inches)
+    else:
+        content_width = canvas_height * (width_inches / height_inches)
+        content_height = canvas_height
+    if content_width <= 0 or content_height <= 0:
+        raise ValueError("Physical aspect ratio is too extreme to render.")
+    original.set("x", str((canvas_width - content_width) / 2))
+    original.set("y", str((canvas_height - content_height) / 2))
+    original.set("width", str(content_width))
+    original.set("height", str(content_height))
+    original.set("preserveAspectRatio", "xMidYMid meet")
+    svg_namespace = "http://www.w3.org/2000/svg"
+    canvas = ET.Element(f"{{{svg_namespace}}}svg", {
+        "width": f"{canvas_width:g}pt",
+        "height": f"{canvas_height:g}pt",
+        "viewBox": f"0 0 {canvas_width:g} {canvas_height:g}",
+    })
+    ET.SubElement(canvas, f"{{{svg_namespace}}}rect", {
+        "width": "100%", "height": "100%", "fill": "white",
+    })
+    canvas.append(original)
+    return ET.tostring(canvas, encoding="utf-8", xml_declaration=True)
 
 
 async def create_illustration_spec(
@@ -531,7 +579,10 @@ async def render_illustration(
     )
     if not response.data or not response.data[0].b64_json:
         raise RuntimeError("Image API returned no image data.")
-    return base64.b64decode(response.data[0].b64_json, validate=True)
+    image = base64.b64decode(response.data[0].b64_json, validate=True)
+    if min(width_inches, height_inches) / max(width_inches, height_inches) < 1 / 3:
+        return _extend_illustration_background(image, size, width_inches, height_inches)
+    return image
 
 
 async def generate_illustration(

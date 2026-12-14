@@ -67,11 +67,23 @@ class IllustrationTests(IsolatedAsyncioTestCase):
     def test_choose_image_size_rejects_invalid_dimensions(self):
         for width, height in (
             (0, 1), (1, float("inf")), (-1, 1),
-            (float("nan"), 1), (3.01, 1), (1, 3.01),
+            (float("nan"), 1),
         ):
             with self.subTest(width=width, height=height):
                 with self.assertRaises(ValueError):
                     choose_image_size(width, height)
+
+    def test_choose_image_size_extends_short_edge_for_extreme_aspect_ratios(self):
+        for width, height, expected in (
+            (30, 5, "2880x960"),
+            (5, 30, "960x2880"),
+            (300, 5, "3840x1280"),
+            (5, 300, "1280x3840"),
+            (3.01, 1, "1408x480"),
+            (1, 3.01, "480x1408"),
+        ):
+            with self.subTest(width=width, height=height):
+                self.assertEqual(choose_image_size(width, height), expected)
 
     async def test_render_uses_gpt_image_2_6_parameters(self):
         svg = b"<svg></svg>"
@@ -136,6 +148,58 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                 10, 8, quality="invalid",
             )
         client.responses.parse.assert_not_called()
+
+    async def test_generate_extends_extreme_aspect_ratios_with_white_background(self):
+        svg = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">'
+            b'<rect width="300" height="100" fill="red"/></svg>'
+        )
+        client = Mock()
+        client.responses.parse = AsyncMock(return_value=Mock(
+            status="completed", output_parsed=make_spec(),
+        ))
+        client.images.edit = AsyncMock(return_value=Mock(
+            data=[Mock(b64_json=base64.b64encode(svg).decode("ascii"))],
+        ))
+        namespace = "{http://www.w3.org/2000/svg}"
+        with tempfile.TemporaryDirectory() as directory:
+            style_reference = Path(directory) / "style.png"
+            style_reference.write_bytes(b"style")
+            for width, height, size in ((30, 5, "2880x960"), (5, 30, "960x2880")):
+                with self.subTest(width=width, height=height):
+                    _, result = await generate_illustration(
+                        client, "source", "Results", "section", style_reference, width, height,
+                    )
+                    self.assertEqual(client.images.edit.await_args.kwargs["size"], size)
+                    payload = json.loads(
+                        client.responses.parse.await_args.kwargs["input"][1]["content"]
+                    )
+                    self.assertEqual(payload["generation_size"], size)
+                    root = ElementTree.fromstring(result)
+                    background, original = list(root)
+                    self.assertEqual(background.tag, namespace + "rect")
+                    self.assertEqual(background.attrib["fill"], "white")
+                    self.assertEqual(original.tag, namespace + "svg")
+                    self.assertEqual(original.attrib["viewBox"], "0 0 300 100")
+                    self.assertEqual(original.attrib["preserveAspectRatio"], "xMidYMid meet")
+                    content_width = float(original.attrib["width"])
+                    content_height = float(original.attrib["height"])
+                    self.assertAlmostEqual(content_width / content_height, width / height)
+                    if width > height:
+                        self.assertGreater(float(original.attrib["y"]), 0)
+                    else:
+                        self.assertGreater(float(original.attrib["x"]), 0)
+
+    async def test_invalid_svg_cannot_be_extended(self):
+        client = Mock()
+        client.images.edit = AsyncMock(return_value=Mock(
+            data=[Mock(b64_json=base64.b64encode(b"not svg").decode("ascii"))],
+        ))
+        with tempfile.TemporaryDirectory() as directory:
+            style_reference = Path(directory) / "style.png"
+            style_reference.write_bytes(b"style")
+            with self.assertRaisesRegex(ValueError, "invalid SVG"):
+                await render_illustration(client, make_spec(), style_reference, 30, 5)
 
     async def test_render_matplotlib_charts_as_sized_svg(self):
         charts = (
