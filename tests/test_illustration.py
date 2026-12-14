@@ -1,4 +1,5 @@
 import base64
+import json
 import tempfile
 from xml.etree import ElementTree
 from pathlib import Path
@@ -10,6 +11,7 @@ from illustration import (
     IMAGE_COMPLEXITY,
     IMAGE_OUTPUT_FORMAT,
     choose_image_size,
+    generate_illustration,
     render_illustration,
 )
 
@@ -34,12 +36,39 @@ def make_spec(**overrides):
 
 class IllustrationTests(IsolatedAsyncioTestCase):
     def test_choose_image_size(self):
-        self.assertEqual(choose_image_size(6, 4), "1536x1024")
-        self.assertEqual(choose_image_size(4, 6), "1024x1536")
-        self.assertEqual(choose_image_size(5, 5), "1024x1024")
+        for width, height, expected in (
+            (10, 8, "960x768"),
+            (10.01, 8.01, "976x784"),
+            (1024 / 96, 640 / 96, "1024x640"),
+            (40, 22.5, "3840x2160"),
+            (30, 10, "2880x960"),
+            (10, 30, "960x2880"),
+        ):
+            with self.subTest(width=width, height=height):
+                self.assertEqual(choose_image_size(width, height), expected)
+
+    def test_choose_image_size_scales_to_api_limits(self):
+        for width, height in (
+            (6, 4), (4, 6), (0.01, 0.01),
+            (100, 60), (60, 100), (1e200, 1e200),
+            (10, 10 / 3), (10 / 3, 10),
+        ):
+            with self.subTest(width=width, height=height):
+                pixel_width, pixel_height = map(int, choose_image_size(width, height).split("x"))
+                self.assertEqual(pixel_width % 16, 0)
+                self.assertEqual(pixel_height % 16, 0)
+                self.assertLessEqual(max(pixel_width, pixel_height), 3840)
+                self.assertLessEqual(max(pixel_width, pixel_height), 3 * min(pixel_width, pixel_height))
+                self.assertGreaterEqual(pixel_width * pixel_height, 655_360)
+                self.assertLessEqual(pixel_width * pixel_height, 8_294_400)
+                expected_short_edge = max(pixel_width, pixel_height) * min(width, height) / max(width, height)
+                self.assertLessEqual(abs(min(pixel_width, pixel_height) - expected_short_edge), 16.000001)
 
     def test_choose_image_size_rejects_invalid_dimensions(self):
-        for width, height in ((0, 1), (1, float("inf")), (-1, 1)):
+        for width, height in (
+            (0, 1), (1, float("inf")), (-1, 1),
+            (float("nan"), 1), (3.01, 1), (1, 3.01),
+        ):
             with self.subTest(width=width, height=height):
                 with self.assertRaises(ValueError):
                     choose_image_size(width, height)
@@ -69,10 +98,44 @@ class IllustrationTests(IsolatedAsyncioTestCase):
         self.assertEqual(result, svg)
         kwargs = client.images.edit.await_args.kwargs
         self.assertEqual(kwargs["model"], "gpt-image-2.6-sunburst")
-        self.assertEqual(kwargs["size"], "1536x1024")
+        self.assertEqual(kwargs["size"], "992x672")
         self.assertEqual(kwargs["quality"], "high")
         self.assertEqual(kwargs["extra_body"]["complexity"], IMAGE_COMPLEXITY)
         self.assertEqual(kwargs["extra_body"]["output_format"], IMAGE_OUTPUT_FORMAT)
+
+    async def test_generate_passes_quality_and_size_to_api(self):
+        client = Mock()
+        client.responses.parse = AsyncMock(return_value=Mock(
+            status="completed", output_parsed=make_spec(),
+        ))
+        client.images.edit = AsyncMock(return_value=Mock(
+            data=[Mock(b64_json=base64.b64encode(b"<svg/>").decode("ascii"))],
+        ))
+        with tempfile.TemporaryDirectory() as directory:
+            style_reference = Path(directory) / "style.png"
+            style_reference.write_bytes(b"style")
+            for quality in ("low", "medium", "high", "xhigh", "max", "auto"):
+                with self.subTest(quality=quality):
+                    _, result = await generate_illustration(
+                        client, "source", "Results", "section", style_reference,
+                        10.01, 8.01, quality=quality,
+                    )
+                    self.assertEqual(result, b"<svg/>")
+                    self.assertEqual(client.images.edit.await_args.kwargs["quality"], quality)
+                    self.assertEqual(client.images.edit.await_args.kwargs["size"], "976x784")
+                    payload = json.loads(
+                        client.responses.parse.await_args.kwargs["input"][1]["content"]
+                    )
+                    self.assertEqual(payload["generation_size"], "976x784")
+
+    async def test_generate_rejects_invalid_quality_before_api_call(self):
+        client = Mock()
+        with self.assertRaisesRegex(ValueError, "Unsupported image quality"):
+            await generate_illustration(
+                client, "source", "Results", "section", Path("unused.png"),
+                10, 8, quality="invalid",
+            )
+        client.responses.parse.assert_not_called()
 
     async def test_render_matplotlib_charts_as_sized_svg(self):
         charts = (

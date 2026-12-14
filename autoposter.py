@@ -583,6 +583,8 @@ def is_legible_at_scale(source: SourceRow, scale: float, image: bytes) -> bool:
     score = visionlegibility.estimate_legibility(image, width_inches, height_inches)
     return score >= threshold
 
+# Find a suitable graphic for a given poster section based on aspect ratio and other criteria.
+
 async def find_suitable_graphic(uid: int, pid: int, page: Page, section: str, generate: str|None = None):
     section_ar = await page.evaluate("""
 (section) => { 
@@ -652,7 +654,7 @@ SELECT s.*
                 score=kind_rank * SOURCE_TYPE_SCALE + favor_rank
             ))
 
-        # if no suitable items were found or the top-scoring item is below the acceptable score threshold, generate a new illustration(?)
+        # if no suitable items were found or the top-scoring item is below the acceptable score threshold: generate a new illustration(?)
         if not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD and generate:
             # Retrieve the general source content and section content for prompting the generation of a new illustration.
             with conn.cursor(binary=True) as texts:

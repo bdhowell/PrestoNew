@@ -15,12 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 REASONING_MODEL = os.getenv("OPENAI_REASONING_MODEL", "gpt-6.2-sol")
 IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst")
-IMAGE_QUALITY = "high"
+ImageQuality = Literal["low", "medium", "high", "xhigh", "max", "auto"]
+IMAGE_QUALITY: ImageQuality = "high"
 IMAGE_COMPLEXITY = "high"
 IMAGE_OUTPUT_FORMAT = "svg"
 VIEWING_DISTANCE_M = (3 * 0.3048 + 1.0) / 2
-
-ImageSize = Literal["1024x1024", "1536x1024", "1024x1536"]
+PIXELS_PER_INCH = 96
+IMAGE_SIZE_STEP = 16
+MIN_IMAGE_PIXELS = 655_360
+MAX_IMAGE_PIXELS = 8_294_400
+MAX_IMAGE_EDGE = 3_840
 
 
 class IllustrationSpec(BaseModel):
@@ -134,19 +138,42 @@ unnecessary decoration. Use a plain white background.
 """
 
 
-def choose_image_size(width: float, height: float) -> ImageSize:
+def choose_image_size(width: float, height: float) -> str:
     if not all(math.isfinite(x) and x > 0 for x in (width, height)):
         raise ValueError("Physical dimensions must be finite and positive.")
-    sizes: tuple[ImageSize, ...] = (
-        "1024x1024", "1536x1024", "1024x1536"
+    longest = max(width, height)
+    if min(width, height) / longest < 1 / 3:
+        raise ValueError("Image aspect ratio must be between 1:3 and 3:1.")
+
+    def valid(w: int, h: int) -> bool:
+        return (
+            MIN_IMAGE_PIXELS <= w * h <= MAX_IMAGE_PIXELS
+            and max(w, h) <= MAX_IMAGE_EDGE
+            and max(w, h) <= 3 * min(w, h)
+        )
+
+    if longest <= MAX_IMAGE_EDGE / PIXELS_PER_INCH:
+        rounded_width = math.ceil(width * PIXELS_PER_INCH / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
+        rounded_height = math.ceil(height * PIXELS_PER_INCH / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
+        if valid(rounded_width, rounded_height):
+            return f"{rounded_width}x{rounded_height}"
+
+    width_ratio, height_ratio = width / longest, height / longest
+    requested_steps = math.ceil(
+        min(longest, MAX_IMAGE_EDGE / PIXELS_PER_INCH)
+        * PIXELS_PER_INCH / IMAGE_SIZE_STEP
     )
-    target = math.log(width) - math.log(height)
+    candidates = []
+    for steps in range(1, MAX_IMAGE_EDGE // IMAGE_SIZE_STEP + 1):
+        rounded_width = math.ceil(steps * width_ratio) * IMAGE_SIZE_STEP
+        rounded_height = math.ceil(steps * height_ratio) * IMAGE_SIZE_STEP
+        if valid(rounded_width, rounded_height):
+            candidates.append((steps, rounded_width, rounded_height))
 
-    def distance(size: str) -> float:
-        w, h = map(int, size.split("x"))
-        return abs(math.log(w / h) - target)
-
-    return min(sizes, key=distance)
+    _, pixel_width, pixel_height = min(
+        candidates, key=lambda candidate: abs(candidate[0] - requested_steps)
+    )
+    return f"{pixel_width}x{pixel_height}"
 
 
 async def create_illustration_spec(
@@ -262,7 +289,7 @@ def _render_chart(
 
     raw_type = chart.get("chart_type", specification.graphic_type)
     if not isinstance(raw_type, str):
-        raise ValueError("Chart field 'chart_type' must be a string.")
+        raise TypeError("Chart field 'chart_type' must be a string.")
     aliases = {
         "bar_chart": "bar",
         "line_chart": "line",
@@ -286,7 +313,7 @@ def _render_chart(
     x_label = chart.get("x_label", "")
     y_label = chart.get("y_label", "")
     if not isinstance(title, str) or not isinstance(x_label, str) or not isinstance(y_label, str):
-        raise ValueError("Chart title and axis labels must be strings.")
+        raise TypeError("Chart title and axis labels must be strings.")
     if title:
         axis.set_title(title, fontsize=max(10, min(18, min(width_inches, height_inches) * 2.5)))
     axis.set_xlabel(x_label)
@@ -450,7 +477,10 @@ async def render_illustration(
     height_inches: float,
     *,
     model: str = IMAGE_MODEL,
+    quality: ImageQuality = IMAGE_QUALITY,
 ) -> bytes:
+    if quality not in ("low", "medium", "high", "xhigh", "max", "auto"):
+        raise ValueError(f"Unsupported image quality: {quality!r}")
     if not specification.suitable:
         raise ValueError(specification.rationale)
     if not specification.recommended or specification.graphic_type == "none":
@@ -491,7 +521,7 @@ async def render_illustration(
         image=reference,
         prompt=prompt,
         size=size,
-        quality=IMAGE_QUALITY,
+        quality=quality,
         background="opaque",
         extra_body={
             "complexity": IMAGE_COMPLEXITY,
@@ -515,13 +545,16 @@ async def generate_illustration(
     *,
     reasoning_model: str = REASONING_MODEL,
     image_model: str = IMAGE_MODEL,
+    quality: ImageQuality = IMAGE_QUALITY,
 ) -> tuple[IllustrationSpec, bytes]:
+    if quality not in ("low", "medium", "high", "xhigh", "max", "auto"):
+        raise ValueError(f"Unsupported image quality: {quality!r}")
     specification = await create_illustration_spec(
         client, general_source_content, section_name, section_content,
         width_inches, height_inches, model=reasoning_model,
     )
     image = await render_illustration(
         client, specification, style_reference, width_inches, height_inches,
-        model=image_model,
+        model=image_model, quality=quality,
     )
     return specification, image

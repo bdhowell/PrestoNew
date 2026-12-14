@@ -63,6 +63,8 @@ Background	| Transparent, opaque, automatic
 
 Reasoning complexity and rendering quality are independent parameters. Complexity governs how extensively the model plans the image; quality governs the level of rendered detail. OpenAI API+1
 
+`generate_illustration` accepts `quality` (default `high`) and dimensions in inches. For image generation, dimensions are converted at 96 pixels per inch and rounded up to multiples of 16. Sizes outside the 655,360–8,294,400 pixel range or the 3,840-pixel edge limit are scaled proportionally before rounding; physical aspect ratios outside 1:3–3:1 are rejected. Chart rendering uses the original physical dimensions.
+
 # Suitability for scientific posters
 Distinguish between images that require visual plausibility and those that require scientific or mathematical precision.
 | Scientific graphic | Recommended generation method |
