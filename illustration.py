@@ -144,6 +144,7 @@ unnecessary decoration. Use a plain white background.
 def choose_image_size(width: float, height: float) -> str:
     if not all(math.isfinite(x) and x > 0 for x in (width, height)):
         raise ValueError("Physical dimensions must be finite and positive.")
+    extend_short_edge = min(width, height) / max(width, height) < 1 / 3
     width, height = max(width, height / 3), max(height, width / 3)
     longest = max(width, height)
 
@@ -154,9 +155,17 @@ def choose_image_size(width: float, height: float) -> str:
             and max(w, h) <= 3 * min(w, h)
         )
 
+    def extended_edge(long_edge: int) -> int:
+        return ((long_edge + 3 * IMAGE_SIZE_STEP - 1) // (3 * IMAGE_SIZE_STEP)) * IMAGE_SIZE_STEP
+
     if longest <= MAX_IMAGE_EDGE / PIXELS_PER_INCH:
         rounded_width = math.ceil(width * PIXELS_PER_INCH / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
         rounded_height = math.ceil(height * PIXELS_PER_INCH / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
+        if extend_short_edge:
+            if width > height:
+                rounded_height = extended_edge(rounded_width)
+            else:
+                rounded_width = extended_edge(rounded_height)
         if valid(rounded_width, rounded_height):
             return f"{rounded_width}x{rounded_height}"
 
@@ -167,8 +176,15 @@ def choose_image_size(width: float, height: float) -> str:
     )
     candidates = []
     for steps in range(1, MAX_IMAGE_EDGE // IMAGE_SIZE_STEP + 1):
-        rounded_width = math.ceil(steps * width_ratio) * IMAGE_SIZE_STEP
-        rounded_height = math.ceil(steps * height_ratio) * IMAGE_SIZE_STEP
+        if extend_short_edge:
+            long_edge = steps * IMAGE_SIZE_STEP
+            short_edge = extended_edge(long_edge)
+            rounded_width, rounded_height = (
+                (long_edge, short_edge) if width > height else (short_edge, long_edge)
+            )
+        else:
+            rounded_width = math.ceil(steps * width_ratio) * IMAGE_SIZE_STEP
+            rounded_height = math.ceil(steps * height_ratio) * IMAGE_SIZE_STEP
         if valid(rounded_width, rounded_height):
             candidates.append((steps, rounded_width, rounded_height))
 

@@ -79,11 +79,25 @@ class IllustrationTests(IsolatedAsyncioTestCase):
             (5, 30, "960x2880"),
             (300, 5, "3840x1280"),
             (5, 300, "1280x3840"),
+            (100, 10, "3840x1280"),
+            (10, 100, "1280x3840"),
+            (3.5, 0.35, "1408x480"),
+            (0.35, 3.5, "480x1408"),
+            (24.5, 1, "2352x784"),
+            (1, 24.5, "784x2352"),
+            (24.50001, 1, "2368x800"),
+            (1, 24.50001, "800x2368"),
+            (30.01, 5, "2896x976"),
+            (5, 30.01, "976x2896"),
             (3.01, 1, "1408x480"),
             (1, 3.01, "480x1408"),
         ):
             with self.subTest(width=width, height=height):
                 self.assertEqual(choose_image_size(width, height), expected)
+                pixel_width, pixel_height = map(int, expected.split("x"))
+                long_edge = max(pixel_width, pixel_height)
+                short_edge = min(pixel_width, pixel_height)
+                self.assertEqual(short_edge, ((long_edge + 47) // 48) * 16)
 
     async def test_render_uses_gpt_image_2_6_parameters(self):
         svg = b"<svg></svg>"
@@ -165,7 +179,12 @@ class IllustrationTests(IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             style_reference = Path(directory) / "style.png"
             style_reference.write_bytes(b"style")
-            for width, height, size in ((30, 5, "2880x960"), (5, 30, "960x2880")):
+            for width, height, size in (
+                (30, 5, "2880x960"),
+                (5, 30, "960x2880"),
+                (3.5, 0.35, "1408x480"),
+                (10, 100, "1280x3840"),
+            ):
                 with self.subTest(width=width, height=height):
                     _, result = await generate_illustration(
                         client, "source", "Results", "section", style_reference, width, height,
@@ -176,6 +195,11 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                     )
                     self.assertEqual(payload["generation_size"], size)
                     root = ElementTree.fromstring(result)
+                    pixel_width, pixel_height = map(int, size.split("x"))
+                    self.assertEqual(
+                        list(map(float, root.attrib["viewBox"].split())),
+                        [0, 0, pixel_width * 0.75, pixel_height * 0.75],
+                    )
                     background, original = list(root)
                     self.assertEqual(background.tag, namespace + "rect")
                     self.assertEqual(background.attrib["fill"], "white")
