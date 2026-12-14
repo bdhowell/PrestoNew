@@ -163,7 +163,7 @@ class IllustrationTests(IsolatedAsyncioTestCase):
             )
         client.responses.parse.assert_not_called()
 
-    async def test_generate_extends_extreme_aspect_ratios_with_white_background(self):
+    async def test_generate_crops_extended_background_to_original_bounds(self):
         svg = (
             b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">'
             b'<rect width="300" height="100" fill="red"/></svg>'
@@ -196,10 +196,21 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                     self.assertEqual(payload["generation_size"], size)
                     root = ElementTree.fromstring(result)
                     pixel_width, pixel_height = map(int, size.split("x"))
-                    self.assertEqual(
-                        list(map(float, root.attrib["viewBox"].split())),
-                        [0, 0, pixel_width * 0.75, pixel_height * 0.75],
-                    )
+                    canvas_width, canvas_height = pixel_width * 0.75, pixel_height * 0.75
+                    if width > height:
+                        expected_width = canvas_width
+                        expected_height = canvas_width * height / width
+                    else:
+                        expected_width = canvas_height * width / height
+                        expected_height = canvas_height
+                    x, y, crop_width, crop_height = map(float, root.attrib["viewBox"].split())
+                    self.assertAlmostEqual(x, (canvas_width - expected_width) / 2)
+                    self.assertAlmostEqual(y, (canvas_height - expected_height) / 2)
+                    self.assertAlmostEqual(crop_width, expected_width)
+                    self.assertAlmostEqual(crop_height, expected_height)
+                    self.assertAlmostEqual(float(root.attrib["width"].removesuffix("pt")), expected_width)
+                    self.assertAlmostEqual(float(root.attrib["height"].removesuffix("pt")), expected_height)
+                    self.assertAlmostEqual(crop_width / crop_height, width / height)
                     background, original = list(root)
                     self.assertEqual(background.tag, namespace + "rect")
                     self.assertEqual(background.attrib["fill"], "white")
@@ -214,7 +225,7 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                     else:
                         self.assertGreater(float(original.attrib["x"]), 0)
 
-    async def test_invalid_svg_cannot_be_extended(self):
+    async def test_invalid_svg_cannot_be_cropped(self):
         client = Mock()
         client.images.edit = AsyncMock(return_value=Mock(
             data=[Mock(b64_json=base64.b64encode(b"not svg").decode("ascii"))],

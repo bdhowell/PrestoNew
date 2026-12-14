@@ -194,7 +194,7 @@ def choose_image_size(width: float, height: float) -> str:
     return f"{pixel_width}x{pixel_height}"
 
 
-def _extend_illustration_background(
+def _crop_illustration_to_original_bounds(
     image: bytes, size: str, width_inches: float, height_inches: float,
 ) -> bytes:
     pixel_width, pixel_height = map(int, size.split("x"))
@@ -211,7 +211,7 @@ def _extend_illustration_background(
         ):
             raise ValueError("Image SVG has an invalid viewBox.")
     except (ET.ParseError, DefusedXmlException, KeyError, ValueError) as error:
-        raise ValueError("Cannot extend the background of an invalid SVG image.") from error
+        raise ValueError("Cannot crop an invalid SVG image.") from error
 
     canvas_width, canvas_height = pixel_width * 0.75, pixel_height * 0.75
     if width_inches > height_inches:
@@ -222,19 +222,22 @@ def _extend_illustration_background(
         content_height = canvas_height
     if content_width <= 0 or content_height <= 0:
         raise ValueError("Physical aspect ratio is too extreme to render.")
-    original.set("x", str((canvas_width - content_width) / 2))
-    original.set("y", str((canvas_height - content_height) / 2))
+    x = (canvas_width - content_width) / 2
+    y = (canvas_height - content_height) / 2
+    original.set("x", str(x))
+    original.set("y", str(y))
     original.set("width", str(content_width))
     original.set("height", str(content_height))
     original.set("preserveAspectRatio", "xMidYMid meet")
     svg_namespace = "http://www.w3.org/2000/svg"
     canvas = ET.Element(f"{{{svg_namespace}}}svg", {
-        "width": f"{canvas_width:g}pt",
-        "height": f"{canvas_height:g}pt",
-        "viewBox": f"0 0 {canvas_width:g} {canvas_height:g}",
+        "width": f"{content_width}pt",
+        "height": f"{content_height}pt",
+        "viewBox": f"{x} {y} {content_width} {content_height}",
     })
     ET.SubElement(canvas, f"{{{svg_namespace}}}rect", {
-        "width": "100%", "height": "100%", "fill": "white",
+        "x": str(x), "y": str(y),
+        "width": str(content_width), "height": str(content_height), "fill": "white",
     })
     canvas.append(original)
     return ET.tostring(canvas, encoding="utf-8", xml_declaration=True)
@@ -597,7 +600,7 @@ async def render_illustration(
         raise RuntimeError("Image API returned no image data.")
     image = base64.b64decode(response.data[0].b64_json, validate=True)
     if min(width_inches, height_inches) / max(width_inches, height_inches) < 1 / 3:
-        return _extend_illustration_background(image, size, width_inches, height_inches)
+        return _crop_illustration_to_original_bounds(image, size, width_inches, height_inches)
     return image
 
 
