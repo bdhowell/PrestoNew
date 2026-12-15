@@ -33,7 +33,7 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 import graphics  # (loaded after .env so thresholds see its settings)
 import source_processing as processing
 
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".svg"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
 
 
 def score(name: str, data: bytes, mimetype: str, raster: bytes | None = None,

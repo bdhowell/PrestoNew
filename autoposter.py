@@ -609,24 +609,15 @@ async def find_suitable_graphic(
         layout = uid
         section = pid if isinstance(pid, str) else section
         uid_value = layout["_uid"]
-        pid_value = layout["_pid"]
+        pid_value = layout.get("_pid")
         page_value = layout["_page"]
         if not isinstance(uid_value, int) or not isinstance(pid_value, int):
             raise TypeError("uid and pid must be integers.")
         uid = uid_value
         pid = pid_value
         page = cast(Page | str, page_value)
-    # Handle the case where pid is a section string and page is not provided.
-    elif isinstance(pid, (str,)) and page is None:
-        section = pid
-        pid = None
-    # Handle the case where pid is a Page object and page is a section string.
-    elif (isinstance(pid, Page) or hasattr(pid, "evaluate")) and isinstance(page, str):
-        section = page
-        page = cast(Page, pid)
-        pid = None
-
-    # At this point, uid should be an integer, pid should be an integer or None, and page should be a Page object.
+    if not isinstance(pid, int):
+        raise TypeError("pid must be an integer.")
     if page is None or section is None:
         raise TypeError("page and section are required.")
     if not hasattr(page, "evaluate"):
@@ -675,12 +666,13 @@ async def find_suitable_graphic(
 SELECT s.*
   FROM source s JOIN poster p USING (pid)
  WHERE s.kind IN ('svg', 'image', 'chart', 'table', 'diagram')
+   AND s.pid = %s
    AND s.usable
    AND s.complexity <= %s
    AND s.legibility >= %s
    AND poster_access(p.uid, p.pid, %s, TRUE)
    AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)
-""", (graphics.complexity_threshold(), graphics.legibility_threshold(), uid))
+""", (pid, graphics.complexity_threshold(), graphics.legibility_threshold(), uid))
 
         items = []
         kind_rank = -1
@@ -720,22 +712,23 @@ SELECT s.*
 
         # If no suitable items were found or the top-scoring item is below the acceptable score threshold: generate a new illustration(?)
         if (not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD) and generate:
-            # Retrieve the general source content and section content for prompting the generation of a new illustration.
+            if not isinstance(pid, int):
+                raise TypeError("pid is required to save a generated illustration.")
+            general_source_content = (await content.store().source_text(uid, pid)).text
+            # Retrieve the section content for prompting the generation of a new illustration.
             with conn.cursor(binary=True) as texts:
                 texts.execute("""
-SELECT s.text, t.content
-  FROM source s, poster p, section t
- WHERE s.kind = 'text'
-   AND t.which = %s
-   AND s.pid = p.pid
+SELECT t.content
+  FROM poster p, section t
+ WHERE t.which = %s
    AND t.pid = p.pid
    AND p.uid = %s
    AND p.pid = %s
 """, ({"methods": "materials and methods"}.get(section.casefold(), section.casefold()), uid, pid))
                 found = texts.fetchone()
-                if not found:
+                if not found or not general_source_content:
                     raise RuntimeError("Required source content not found.")
-                general_source_content, section_content = found
+                section_content, = found
 
                 # Generate a new illustration using the retrieved content and section aspect ratio.
                 async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
@@ -750,8 +743,6 @@ SELECT s.text, t.content
                     )
 
                 # Save the generated illustration to the content store and retrieve its source record.
-                if not isinstance(pid, int):
-                    raise TypeError("pid is required to save a generated illustration.")
                 saved = await content.store().add(uid, pid, "generated-illustration.svg", image)
                 cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
                 generated_source = cur.fetchone()
