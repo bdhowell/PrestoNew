@@ -137,6 +137,37 @@ class VisionLegibilityTests(unittest.TestCase):
 
 
 class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_candidates_are_scoped_to_the_requested_poster(self):
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+        connection = MagicMock()
+        connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+        page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
+        with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                patch.object(autoposter.graphics, "complexity_threshold", return_value=0.4), \
+                patch.object(autoposter.graphics, "legibility_threshold", return_value=0.8):
+            self.assertIsNone(await autoposter.find_suitable_graphic(3, 9, page, "Results"))
+            self.assertIsNone(await autoposter.find_suitable_graphic(
+                {"_uid": 3, "_pid": 10, "_page": page}, "Results",
+            ))
+
+        for call, pid in zip(cursor.execute.call_args_list, (9, 10), strict=True):
+            query, params = call.args
+            self.assertIn("AND s.pid = %s", query)
+            self.assertIn("poster_access(p.uid, p.pid, %s, TRUE)", query)
+            self.assertEqual(params, (pid, 0.4, 0.8, 3))
+
+    async def test_missing_poster_id_is_rejected_before_querying(self):
+        page = Mock(evaluate=AsyncMock())
+        with patch.object(autoposter.psycopg, "connect") as connect:
+            for args in ((3, page, "Results"), (3, None, page, "Results"),
+                         ({"_uid": 3, "_page": page}, "Results")):
+                with self.subTest(args=args), self.assertRaisesRegex(TypeError, "pid"):
+                    await autoposter.find_suitable_graphic(*args)
+        page.evaluate.assert_not_awaited()
+        connect.assert_not_called()
+
     async def test_generated_illustration_is_saved_and_replaces_candidates(self):
         generated = autoposter.SourceRow(
             sid=12, pid=9, kind="image", parent=None, text=None, description=None,
@@ -214,7 +245,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                         patch.object(autoposter.content, "store", return_value=store), \
                         patch.object(autoposter.upscaler, "upscale", return_value=upscaled), \
                         patch.object(autoposter, "is_legible_at_scale", side_effect=[True, False]) as check:
-                    await autoposter.find_suitable_graphic(3, page, "Results")
+                    await autoposter.find_suitable_graphic(3, 9, page, "Results")
                 self.assertEqual(store.add_upscaled.await_count, 2)
                 self.assertEqual([call.args[1] for call in check.call_args_list], [max_scale, max_scale / 2])
                 scaled_width, scaled_height, parent = cursor.execute.call_args_list[3].args[1]
@@ -243,7 +274,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                         patch.object(autoposter.content, "store", return_value=store), \
                         patch.object(autoposter.upscaler, "upscale", return_value=upscaled) as upscale, \
                         patch.object(autoposter, "is_legible_at_scale", return_value=legible) as check:
-                    result = await autoposter.find_suitable_graphic(3, page, "Results")
+                    result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
                 self.assertEqual(check.call_count, 12 if legible else 1)
                 self.assertEqual(upscale.call_args_list[0].kwargs["scale"], 8)
                 if legible:
@@ -262,7 +293,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
         page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
         with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
                 patch.object(autoposter.psycopg, "connect", return_value=connection):
-            self.assertIsNone(await autoposter.find_suitable_graphic(3, page, "Results"))
+            self.assertIsNone(await autoposter.find_suitable_graphic(3, 9, page, "Results"))
 
 
 class BreakTaggingTests(unittest.TestCase):
