@@ -658,7 +658,7 @@ async def find_suitable_graphic(
         raise RuntimeError(f"Section '{section}' could not be found.")
 
     # Ensure that the section element has non-zero content dimensions.
-    if not section_ar["width"] or not section_ar["height"]:
+    if section_ar["width"] <= 0 or section_ar["height"] <= 0:
         raise RuntimeError(f"Section '{section}' has no rendered content dimensions.")
 
     # Determine the ratio favoring type based on the section's aspect ratio.
@@ -693,7 +693,7 @@ SELECT s.*
 
             if kind_rank == -1:
                 continue
-            if source.width is None or source.height is None:
+            if source.width is None or source.height is None or source.width <= 0 or source.height <= 0:
                 continue
 
             # Calculate the aspect ratio of the current source.
@@ -765,21 +765,18 @@ SELECT s.text, t.content
         # try top-scoring candidates
         filtered = []
         for item in items:
-            showing = item.source
-            fits_section = True
+            if not item.source.width or not item.source.height or item.source.width < 0 or item.source.height < 0:
+                continue
 
             # Use a binary search to find the minimum legible scale for the image
-            previous = scale = offset = section_ar["width"] / 2
-            while True:
+            max_scale = min(section_ar["width"] / item.source.width, section_ar["height"] / item.source.height)
+            lower, upper = 0.0, max_scale
+            scale = max_scale
+            best = None
+            for _ in range(12):
                 # Calculate the scaled dimensions of the image at the current scale
                 scaled_height = item.source.height * scale
                 scaled_width  = item.source.width  * scale
-
-                # Is the scaled image too big for section contentbox dimensions?
-                if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
-                    # Can't make it any larger and legible, try the next graphic.
-                    fits_section = False
-                    break
 
                 # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
                 cur.execute("""
@@ -792,8 +789,7 @@ SELECT *
 
                 if existing:
                     # Use the existing upscaled version
-                    showing = existing
-                    previous = scale
+                    best = (existing, scale)
                     break
 
                 # Use Scott's up-scaler
@@ -804,7 +800,7 @@ SELECT *
 
                 upscaled = await run_in_threadpool(
                     upscaler.upscale, data=data[0],
-                    scale=scale,
+                    scale=min(scale, upscaler.MAX_SCALE),
                     dpi=150,
                     method="swin2sr",
                     check=True,
@@ -816,19 +812,21 @@ SELECT *
                     is_legible_at_scale, item.source, scale, upscaled.png
                 )
 
-                offset /= 2
                 showing = await content.store().add_upscaled(
                     uid, item.source.sid, data[0], upscaled.png,
                     upscaled.size, upscaled.scale,
                 )
                 if legible:
-                    previous = scale
-                    scale -= offset
+                    best = (showing, scale)
+                    upper = scale
                 else: # IF NOT LEGIBLE
-                    scale += offset
+                    if scale == max_scale:
+                        break
+                    lower = scale
+                scale = (lower + upper) / 2
 
-            if fits_section:
-                filtered.append((showing, previous))
+            if best is not None:
+                filtered.append(best)
 
     return filtered or None
 
