@@ -731,7 +731,7 @@ SELECT s.text, t.content
    AND t.pid = p.pid
    AND p.uid = %s
    AND p.pid = %s
-""", (section, uid, pid))
+""", ({"methods": "materials and methods"}.get(section.casefold(), section.casefold()), uid, pid))
                 found = texts.fetchone()
                 if not found:
                     raise RuntimeError("Required source content not found.")
