@@ -14,7 +14,7 @@ from defusedxml.common import DefusedXmlException
 from matplotlib.backends.backend_svg import FigureCanvasSVG
 from matplotlib.figure import Figure
 from openai import AsyncOpenAI
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 REASONING_MODEL = os.getenv("OPENAI_REASONING_MODEL", "gpt-6.2-sol")
 IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst")
@@ -30,6 +30,35 @@ IMAGE_SIZE_STEP = 16
 MIN_IMAGE_PIXELS = 655_360
 MAX_IMAGE_PIXELS = 8_294_400
 MAX_IMAGE_EDGE = 3_840
+
+
+class ChartSeries(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = None
+    values: list[StrictFloat] | None = None
+    uncertainty: list[StrictFloat] | None = None
+    x_values: list[StrictFloat] | None = None
+    y_values: list[StrictFloat] | None = None
+    x_uncertainty: list[StrictFloat] | None = None
+    y_uncertainty: list[StrictFloat] | None = None
+
+
+class ChartSpecification(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chart_type: str | None = None
+    title: str | None = None
+    x_label: str | None = None
+    y_label: str | None = None
+    categories: list[str] | None = None
+    x_values: list[StrictFloat | str] | None = None
+    series: list[ChartSeries] | None = None
+    bins: StrictInt | Literal["auto"] | None = None
+    x_labels: list[str] | None = None
+    y_labels: list[str] | None = None
+    values: list[list[StrictFloat]] | None = None
+    colorbar_label: str | None = None
 
 
 class IllustrationSpec(BaseModel):
@@ -64,7 +93,7 @@ class IllustrationSpec(BaseModel):
     aspect_ratio: float | None = None
     estimated_complexity: str = "medium"
     image_generation_prompt: str = ""
-    chart_specification: dict[str, object] | None = None
+    chart_specification: ChartSpecification | None = None
     caption: str = ""
     warnings: list[str] = Field(default_factory=list)
 
@@ -101,6 +130,7 @@ For scatter plots, each series contains label, x_values, y_values and optional
 x_uncertainty and y_uncertainty arrays. For histograms and box plots, each
 series contains label and raw values. For heatmaps, supply x_labels, y_labels
 and a rectangular values matrix. Preserve source values and units exactly.
+Use null for chart fields that do not apply.
 Set
 rendering_method="image_generation" and provide image_generation_prompt for
 qualitative or conceptual graphics.
@@ -331,9 +361,9 @@ def _render_chart(
     width_inches: float,
     height_inches: float,
 ) -> bytes:
-    chart = specification.chart_specification
-    if chart is None:
+    if specification.chart_specification is None:
         raise ValueError("Chart rendering requires chart_specification.")
+    chart = specification.chart_specification.model_dump(exclude_none=True)
     if not all(
         math.isfinite(dimension) and dimension > 0
         for dimension in (width_inches, height_inches)
