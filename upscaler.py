@@ -30,7 +30,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from PIL import Image
@@ -78,8 +78,11 @@ class Upscaled:
 
 def target_scale(width: int, print_width_in: float, dpi: int = 300) -> float:
     """Scale that makes an image `width` pixels wide print `print_width_in` at `dpi`."""
-    if width <= 0 or print_width_in <= 0 or dpi <= 0:
-        raise ValueError("Width, print width and dpi must be positive.")
+    if (isinstance(width, bool) or not math.isfinite(width) or width <= 0
+            or isinstance(print_width_in, bool) or not math.isfinite(print_width_in) or print_width_in <= 0
+            or isinstance(dpi, bool)
+            or not math.isfinite(dpi) or dpi <= 0):
+        raise ValueError("Width, print width and dpi must be positive and finite.")
     return print_width_in * dpi / width
 
 
@@ -154,7 +157,7 @@ def _run_model(model: Any, image: Image.Image) -> Image.Image:
             y0, x0 = max(top - TILE_PAD, 0), max(left - TILE_PAD, 0)
             y1, x1 = min(top + TILE + TILE_PAD, height), min(left + TILE + TILE_PAD, width)
             tile = array[y0:y1, x0:x1]
-            padded_height, padded_width = _padded(*tile.shape[:2], model)
+            padded_height, padded_width = _padded(tile.shape[0], tile.shape[1], model)
             tile = np.pad(tile, ((0, padded_height - tile.shape[0]), (0, padded_width - tile.shape[1]), (0, 0)),
                           mode="edge")
             tensor = torch.from_numpy(np.ascontiguousarray(tile)).permute(2, 0, 1)[None].to(model.device)
@@ -266,11 +269,11 @@ def fidelity(source: Image.Image, result: Image.Image) -> tuple[float, list[str]
     from skimage.metrics import structural_similarity
 
     reduced = _lanczos(_flatten(result), source.size)
-    score = structural_similarity(
+    score = cast(float, structural_similarity(
         np.asarray(_flatten(source).convert("L")), np.asarray(reduced.convert("L")), data_range=255,
-    )
-    missing = ocr_words(source, OCR_MIN_SCORE) - ocr_words(result)
-    return float(score), sorted(missing.elements())
+    ))
+    missing = ocr_words(source, OCR_MIN_SCORE) - ocr_words(result, OCR_MIN_SCORE)
+    return float(score), sorted(missing)
 
 
 def _encode(image: Image.Image) -> bytes:
@@ -300,8 +303,9 @@ def upscale(
         raise ValueError("Give exactly one of scale or print width.")
     image = _load(data)
     if scale is None:
+        assert print_width_in is not None
         scale = target_scale(image.width, print_width_in, dpi)
-    if not math.isfinite(scale) or scale <= 0:
+    if isinstance(scale, bool) or not math.isfinite(scale) or scale <= 0:
         raise ValueError("Scale must be positive.")
     if scale <= 1:
         return Upscaled(_encode(image), "none", 1.0, image.size,
@@ -336,13 +340,27 @@ def upscale(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    def positive_float(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number) or number <= 0:
+            raise argparse.ArgumentTypeError("must be positive and finite")
+        return number
+
+    def positive_int(value: str) -> int:
+        number = int(value)
+        if number <= 0:
+            raise argparse.ArgumentTypeError("must be positive")
+        return number
+
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n")[0] if __doc__ else "Up-scale an image",
+    )
     parser.add_argument("source", type=Path)
     parser.add_argument("-o", "--output", type=Path)
     size = parser.add_mutually_exclusive_group(required=True)
-    size.add_argument("--scale", type=float)
-    size.add_argument("--print-width", type=float, help="final printed width in inches")
-    parser.add_argument("--dpi", type=int, default=300)
+    size.add_argument("--scale", type=positive_float)
+    size.add_argument("--print-width", type=positive_float, help="final printed width in inches")
+    parser.add_argument("--dpi", type=positive_int, default=300)
     parser.add_argument("--method", choices=METHODS)
     parser.add_argument("--no-check", action="store_true", help="skip the SSIM and OCR fidelity check")
     parser.add_argument("--strict", action="store_true", help="keep the method's result even if the check fails")

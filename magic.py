@@ -2,21 +2,22 @@
 
 import asyncio
 import copy
-import logging
 import hashlib
 import html
 import json
+import logging
 import math
 import os
 import re
 import uuid
-from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit
 
-import psycopg
 import openai
+import psycopg
 from fastapi import APIRouter, HTTPException, Request, Response
 from lxml import etree
 from lxml import html as dom
@@ -24,11 +25,11 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page, Route, async_playwright
 from rich.console import Console
 
-import layout
-import graphics
-import posters
 import elucidation
+import graphics
 import identity
+import layout
+import posters
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/magic", tags=["magic"])
@@ -62,7 +63,7 @@ def _setting(name: str, default: float, maximum: float) -> float:
 
 GRAPHICS_EXTREMELY_TALL = _setting("EXTREMELY_TALL", 0.50, 1)
 GRAPHICS_TOO_TALL = _setting("TOO_TALL", 0.33, 1)
-GRAPHICS_TOO_WIDE = _setting("TOO_WIDE", 0.67, 1)
+GRAPHICS_TOO_WIDE = _setting("TOO_WIDE", 0.33, 1)
 
 
 def _thresholds() -> dict[str, float]:
@@ -666,7 +667,7 @@ def _graphic_count(value: str) -> int:
     return len(dom.fragment_fromstring(value, create_parent=True).xpath(GRAPHIC_XPATH))
 
 
-def _split_graphic(value: str) -> tuple[str, etree._Element, float]:
+def _split_graphic(value: str) -> tuple[str, dom.HtmlElement, float]:
     """Separate a section's single graphic from its text and record where it sits."""
     root = dom.fragment_fromstring(graphics.clean_section(value), create_parent=True)
     nodes = root.xpath(GRAPHIC_XPATH)
@@ -680,7 +681,7 @@ def _split_graphic(value: str) -> tuple[str, etree._Element, float]:
     index = blocks.index(block)
     count = len(blocks) - (block is node)
     anchor = index / count if count else 0.0
-    graphic = copy.deepcopy(node)
+    graphic = cast(dom.HtmlElement, copy.deepcopy(node))
     graphic.tail = None
     node.drop_tree()
     if block is not node and not block.text_content().strip() and not len(block):
@@ -695,7 +696,7 @@ def _strip_graphics(value: str) -> str:
     return _serialize(root)
 
 
-def _compose(text: str, graphic: etree._Element, anchor: float, width: int | None) -> str:
+def _compose(text: str, graphic: dom.HtmlElement, anchor: float, width: int | None) -> str:
     """Insert the graphic between the rewritten text's blocks at its proportional position."""
     root = dom.fragment_fromstring(text, create_parent=True)
     node = copy.deepcopy(graphic)
@@ -815,7 +816,7 @@ async def _fit_graphic_section(
     for text in variants:
         if _words(text):
             state, width, quality = await trial(text)
-            if state == JUST_RIGHT:
+            if state == JUST_RIGHT and width is not None and quality is not None:
                 fitting[text] = (quality, width)
 
     attempts = 0
@@ -837,7 +838,7 @@ async def _fit_graphic_section(
                 high = words - 1
             elif state == TOO_SHORT:
                 low = words + 1
-            else:
+            elif width is not None and quality is not None:
                 fitting.setdefault(text, (quality, width))
                 retry_target = words
                 low = words + 1
@@ -871,7 +872,8 @@ async def _fit_graphic_section(
         return None
 
     for text, (_, width) in sorted(fitting.items(), key=lambda item: item[1][0], reverse=True):
-        if revision := await accept(text, width):
+        revision = await accept(text, width)
+        if revision:
             return revision, blurry(width)
     while clarity_rejected and attempts < MAX_FIT_ATTEMPTS and source_words >= 2:
         attempts += 1
@@ -879,8 +881,10 @@ async def _fit_graphic_section(
         if _words(text) >= source_words:
             continue
         state, width, _ = await trial(text)
-        if state == JUST_RIGHT and (revision := await accept(text, width)):
-            return revision, blurry(width)
+        if state == JUST_RIGHT and width is not None:
+            revision = await accept(text, width)
+            if revision:
+                return revision, blurry(width)
     return None, (
         f"I&rsquo;m sorry {{{{user.username}}}}, I can&rsquo;t fit your {label} text and graphic "
         "without losing too much clarity, leaving more than "
@@ -891,9 +895,9 @@ async def _fit_graphic_section(
 
 async def _fit_snapshot(
     connection: psycopg.AsyncConnection, uid: int, pid: int, *, lock: bool = False,
-) -> tuple[str, dict[str, str]]:
+) -> tuple[str, str | None, dict[str, str]]:
     cursor = await connection.execute(
-        "SELECT to_jsonb(p)::text FROM poster p "
+        "SELECT to_jsonb(p)::text, attributes::text FROM poster p "
         "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
         "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)"
         + (" FOR UPDATE" if lock else ""), (uid, pid),
@@ -901,12 +905,16 @@ async def _fit_snapshot(
     row = await cursor.fetchone()
     if row is None:
         raise HTTPException(409, "This poster can no longer be edited.")
-    poster_state = row[0]
+    poster_state, settings = row
     cursor = await connection.execute(
         "SELECT which::text, content FROM section WHERE pid = %s ORDER BY which"
         + (" FOR UPDATE" if lock else ""), (pid,),
     )
-    return poster_state, dict(await cursor.fetchall())
+    return poster_state, settings, dict(await cursor.fetchall())
+
+
+def _snapshot_sections(snapshot: tuple) -> dict[str, str]:
+    return snapshot[2] if len(snapshot) == 3 else snapshot[1]
 
 
 async def _active_fit_run(
@@ -949,7 +957,7 @@ async def auto_fit(
             "WHERE pid = %s ORDER BY version DESC", (pid,),
         )
         history = await cursor.fetchall()
-    saved = snapshot[1]
+    saved = _snapshot_sections(snapshot)
     revisions: dict[str, str] = {}
     originals: dict[str, str] = {}
     sizings: dict[str, dict] = {}
@@ -1081,6 +1089,8 @@ async def auto_fit(
                         (*values, run_id, saved[name]),
                     )
                 row = await cursor.fetchone()
+                if row is None:
+                    raise HTTPException(503, "The auto-fit sizing could not be saved.")
                 sizings[name] = {
                     "sizing_id": row[0],
                     "source_hash": hashlib.sha256(source.encode("utf-8")).hexdigest(),
@@ -1217,7 +1227,9 @@ async def apply_fit_suggestion(request: Request, response: Response, pid: int) -
             if row is None:
                 raise HTTPException(404, "Auto-fit suggestion not found.")
             name, text, original = row
-            current = snapshot[1].get(name)
+            current = _snapshot_sections(snapshot).get(name)
+            if current is None:
+                raise HTTPException(409, "The section changed. Please review it and try again.")
             if current != expected:
                 raise HTTPException(409, {
                     "message": "The section changed. Please review it and try again.",
@@ -1302,7 +1314,7 @@ async def cancel_fit_run(request: Request, response: Response, pid: int) -> dict
                 (run_id, sizing_id) if sizing_id is not None else (run_id,),
             )
             applications = await cursor.fetchall()
-            current = snapshot[1]
+            current = _snapshot_sections(snapshot)
             simulated = dict(current)
             conflicts = {}
             for _, name, prior, text in applications:

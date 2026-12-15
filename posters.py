@@ -319,10 +319,13 @@ class PosterStore:
         sort: Sort = "name", direction: Direction = "asc",
     ) -> list[Poster]:
         order = {
-            "name": "lower(name)", "conference_date": "conference_date", "relevance": "score",
+            "name": sql.SQL("lower(name)"),
+            "conference_date": sql.SQL("conference_date"),
+            "relevance": sql.SQL("score"),
         }[sort]
         if direction not in ("asc", "desc"):
             raise ValueError("Invalid poster sort direction")
+        direction_sql = {"asc": sql.SQL("ASC"), "desc": sql.SQL("DESC")}[direction]
         params: list[object] = [uid]
         scoped = self._ROWS
         if query:
@@ -373,11 +376,12 @@ class PosterStore:
         else:
             statement = "WITH scoped AS (" + scoped + ") SELECT * FROM scoped"
             if sort == "relevance":
-                order = "lower(name)"
-        statement += f" ORDER BY {order} {direction} NULLS LAST, lower(name), pid"
+                order = sql.SQL("lower(name)")
+        statement += " ORDER BY {} {} NULLS LAST, lower(name), pid"
+        query_statement = sql.SQL(statement).format(order, direction_sql)
         connection = await self._connect()
         async with connection:
-            cursor = await connection.execute(statement, params)
+            cursor = await connection.execute(query_statement, params)
             rows = await cursor.fetchall()
         return [Poster(*row) for row in rows]
 

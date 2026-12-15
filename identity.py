@@ -37,7 +37,13 @@ def clean_name(name: object) -> str | None:
 def cookie_name(connection: HTTPConnection) -> str | None:
     """The returning visitor's name, or None for a first-time visitor."""
     value = connection.cookies.get(NAME_COOKIE)
-    return clean_name(unquote(value)) if value else None
+    if not value:
+        return None
+    try:
+        name = unquote(value, errors="strict")
+    except UnicodeDecodeError:
+        return None
+    return clean_name(name)
 
 
 def set_name_cookie(response: Response, name: str) -> None:
@@ -92,4 +98,6 @@ async def identity_context(connection: HTTPConnection) -> None:
         user = await users.store().get(uid)
         if user is None:  # account deleted elsewhere
             data.pop(SESSION_USER_ID, None)
+    elif uid is not None:
+        data.pop(SESSION_USER_ID, None)
     _install(connection, user)

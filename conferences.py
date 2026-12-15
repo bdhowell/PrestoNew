@@ -11,7 +11,7 @@ from num2words import num2words
 from psycopg.types.json import Jsonb
 
 from common import pluralize
-from llm import interact_with_openai, SYSTEM_PROMPT
+from llm import SYSTEM_PROMPT, interact_with_openai
 from posters import PosterStore
 
 logger = logging.getLogger(__name__)

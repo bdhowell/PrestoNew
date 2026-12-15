@@ -3,14 +3,13 @@ import hashlib
 import json
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
-import common
 import openai
 
+import common
 
 Result = TypeVar("Result")
 

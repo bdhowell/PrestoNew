@@ -30,20 +30,31 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
-import graphics  # noqa: E402  (loaded after .env so thresholds see its settings)
-import source_processing as processing  # noqa: E402
+import graphics  # (loaded after .env so thresholds see its settings)
+import source_processing as processing
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
 
 
 def score(name: str, data: bytes, mimetype: str, raster: bytes | None = None,
           physical_width_mm: float | None = None, dpi: float | None = None) -> dict:
-    complexity = graphics.complexity_threshold()
-    legibility = graphics.legibility_threshold()
     result: dict = {"file": name, "mimetype": mimetype, "complexity": None, "legibility": None}
+    try:
+        complexity = graphics.complexity_threshold()
+        legibility = graphics.legibility_threshold()
+    except ValueError as error:
+        result["error"] = str(error)
+        result["suitable"] = False
+        result["reasons"] = []
+        return result
     # As in content.py: complexity is skipped for SVG; SVG legibility uses its raster crop.
     if mimetype != "image/svg+xml":
-        result["complexity"] = processing.image_complexity_score(data, physical_width_mm=physical_width_mm, dpi=dpi)
+        try:
+            result["complexity"] = processing.image_complexity_score(
+                data, physical_width_mm=physical_width_mm, dpi=dpi,
+            )
+        except ValueError as error:
+            result["error"] = str(error)
     try:
         result["legibility"] = processing.image_legibility_score(data, mimetype, raster_data=raster,
                                                              physical_width_mm=physical_width_mm, dpi=dpi)
@@ -97,7 +108,9 @@ def percent(value: float | None) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n")[0] if __doc__ else "Extract and score document images",
+    )
     parser.add_argument("files", nargs="+", type=Path, help="documents (PDF, DOCX, ...) or images")
     parser.add_argument("-o", "--output", type=Path, help="directory to save extracted images")
     parser.add_argument("--json", action="store_true", help="print JSON instead of a table")
@@ -113,7 +126,10 @@ def main() -> None:
     results = []
     for path in args.files:
         if path.suffix.lower() in IMAGE_SUFFIXES:
-            data = path.read_bytes()
+            try:
+                data = path.read_bytes()
+            except OSError as error:
+                parser.exit(1, f"{path}: {error}\n")
             mimetype = mimetypes.guess_type(path.name)[0] or "image/png"
             results.append(score(path.name, data, mimetype))
         else:

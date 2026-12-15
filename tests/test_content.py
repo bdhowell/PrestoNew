@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 import uuid
@@ -1304,6 +1305,70 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
                 await store.add(7, 11, "file.md", b"text")
         files.delete.assert_called_once_with("/sources/1/test")
 
+    async def test_upscaled_source_stores_new_bytes_and_parent_metadata(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        parent, inserted, updated = AsyncMock(), AsyncMock(), AsyncMock()
+        parent.fetchone.return_value = (
+            11, "chart", "figure.jpg", "text", "description", True, 100,
+            content.source_hash(b"original"),
+        )
+        inserted.fetchone.return_value = (
+            22, "figure-upscaled.png", "image/png", 8, "now", 7,
+            "description", 20, 40, "chart", True, 0.8,
+        )
+        connection.execute.side_effect = [parent, inserted, updated]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SOURCES_DIR": directory}, clear=False), \
+                patch.dict(os.environ, {"GCS_BUCKET": ""}), \
+                patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                patch.object(content.processing, "image_complexity_score", return_value=0.25), \
+                patch.object(content.processing, "image_legibility_score", return_value=0.8):
+            result = await store.add_upscaled(3, 7, b"original", b"new data", (20, 40), 2)
+            params = connection.execute.await_args_list[1].args[1]
+            self.assertEqual(Path(params[8]).read_bytes(), b"new data")
+
+        self.assertEqual(result.sid, 22)
+        self.assertEqual(params[:6], (11, "chart", 7, "figure-upscaled.png", "image/png", 8))
+        self.assertIsInstance(params[6], uuid.UUID)
+        self.assertEqual(params[7], content.source_hash(b"new data"))
+        self.assertEqual(params[9:17], ("text", "description", 20, 40, True, 200, 0.25, 0.8))
+        statement, values = connection.execute.await_args_list[2].args
+        self.assertIn("embedding = parent.embedding", statement)
+        self.assertEqual(values, (22, 7))
+
+    async def test_upscaled_source_cleans_file_after_database_failure(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        parent = AsyncMock()
+        parent.fetchone.return_value = (
+            11, "image", "figure.png", None, None, True, None,
+            content.source_hash(b"original"),
+        )
+        connection.execute.side_effect = [parent, psycopg.OperationalError("down")]
+        files = Mock()
+        files.put.return_value = "/sources/new"
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                patch.object(content, "SourceFiles", return_value=files), \
+                patch.object(content.processing, "image_complexity_score", return_value=0.25), \
+                patch.object(content.processing, "image_legibility_score", return_value=0.8):
+            with self.assertRaises(psycopg.OperationalError):
+                await store.add_upscaled(3, 7, b"original", b"new", (20, 40), 2)
+        files.delete.assert_called_once_with("/sources/new")
+
+    async def test_upscaled_source_rejects_changed_parent_before_writing(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        connection.execute.return_value.fetchone.return_value = (
+            11, "image", "figure.png", None, None, True, None, content.source_hash(b"changed"),
+        )
+        files = Mock()
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                patch.object(content, "SourceFiles", return_value=files):
+            with self.assertRaises(content.SourceConflictError):
+                await store.add_upscaled(3, 7, b"original", b"new", (20, 40), 2)
+        files.put.assert_not_called()
+
     async def test_successful_insert_preserves_file_and_records_source_metadata(self) -> None:
         store = content.SourceStore()
         connection = AsyncMock()
@@ -1339,6 +1404,112 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await store.add(7, 99, "file.md", b"text")
         files.put.assert_not_called()
+
+    async def test_generated_svg_is_scored_and_saved_as_an_extracted_vector(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        owner, poster, duplicate, inserted = (AsyncMock() for _ in range(4))
+        owner.fetchone.return_value = (7,)
+        poster.fetchone.return_value = (11,)
+        duplicate.fetchone.return_value = None
+        inserted.fetchone.return_value = (
+            1, "generated-illustration.svg", "image/svg+xml", 5, "now",
+            None, None, 96, 48, "svg", True, 0.8,
+        )
+        connection.execute.side_effect = [owner, poster, duplicate, inserted]
+        files = Mock()
+        files.put.return_value = "/sources/1/test"
+        with (
+            patch.object(store, "_connect", AsyncMock(return_value=connection)),
+            patch.object(content, "SourceFiles", return_value=files),
+            patch.object(content.processing, "image_legibility_score", return_value=0.8) as score,
+        ):
+            result = await store.add_generated_svg(7, 11, b"<svg>", 96, 48, b"preview")
+        self.assertEqual((result.kind, result.width, result.height, result.extracted), ("svg", 96, 48, True))
+        score.assert_called_once_with(
+            b"<svg>", "image/svg+xml", raster_data=b"preview", physical_width_mm=None, dpi=None,
+        )
+        files.put.assert_called_once()
+        self.assertEqual(files.put.call_args.args[1:], (b"<svg>", "image/svg+xml"))
+        self.assertEqual(connection.execute.await_args_list[3].args[1][11:14], (96, 48, True))
+
+    async def test_generated_svg_rejects_unavailable_poster_before_writing(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        owner, poster = AsyncMock(), AsyncMock()
+        owner.fetchone.return_value = (7,)
+        poster.fetchone.return_value = None
+        connection.execute.side_effect = [owner, poster]
+        files = Mock()
+        with (
+            patch.object(store, "_connect", AsyncMock(return_value=connection)),
+            patch.object(content, "SourceFiles", return_value=files),
+            self.assertRaises(ValueError),
+        ):
+            await store.add_generated_svg(7, 99, b"<svg>", 96, 48, b"preview")
+        files.put.assert_not_called()
+
+    def test_generated_svg_preview_validates_and_bounds_raster(self) -> None:
+        svg = (b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+               b'"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+               b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3000 1500"/>')
+        with patch.object(source_processing.subprocess, "run", return_value=Mock(stdout=sample_png())) as render:
+            width, height, preview = source_processing.generated_svg_preview(svg)
+        self.assertEqual((width, height), (4000, 2000))
+        self.assertEqual(preview, sample_png())
+        self.assertEqual(render.call_args.args[0][-4:], ["--width", "2048", "--height", "1024"])
+
+    def test_generated_svg_preview_rejects_external_resources_and_entities(self) -> None:
+        for body in (
+            b'<image href="file:///etc/passwd"/>',
+            b'<rect style="fill:url(https://example.com/a)"/>',
+            b'<rect style="fill:u\\72l(file:///etc/passwd)"/>',
+            b'<style>@\\69mport "file:///etc/passwd";</style>',
+            b'<use xml:base="file:///etc/passwd" href="#fragment"/>',
+            b'<script/>',
+        ):
+            svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 36">' + body + b'</svg>'
+            with self.subTest(body=body), patch.object(source_processing.subprocess, "run") as render:
+                with self.assertRaises(ValueError):
+                    source_processing.generated_svg_preview(svg)
+                render.assert_not_called()
+        with self.assertRaises(ValueError):
+            source_processing.generated_svg_preview(b'<?xml-stylesheet href="file:///etc/passwd"?>')
+        with self.assertRaises(source_processing.ProcessingError):
+            source_processing.generated_svg_preview(
+                b'<!DOCTYPE svg [<!ENTITY x "x">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>'
+            )
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is required")
+    def test_generated_svg_preview_renders_pixels(self) -> None:
+        svg = (b'<svg xmlns="http://www.w3.org/2000/svg" width="72pt" height="36pt" '
+               b'viewBox="0 0 72 36"><rect width="72" height="36" fill="red"/></svg>')
+        width, height, preview = source_processing.generated_svg_preview(svg)
+        self.assertEqual((width, height), (96, 48))
+        with Image.open(io.BytesIO(preview)) as image:
+            self.assertEqual(image.size, (96, 48))
+            self.assertEqual(image.convert("RGB").getpixel((48, 24)), (255, 0, 0))
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is required")
+    def test_generated_svg_preview_accepts_both_illustration_formats(self) -> None:
+        import illustration
+
+        spec = illustration.IllustrationSpec(
+            suitable=True, recommended=True, graphic_type="bar_chart", rendering_method="chart",
+            chart_specification={
+                "categories": ["A", "B"],
+                "series": [{"label": "Values", "values": [1, 2]}],
+            },
+        )
+        chart = illustration._render_chart(spec, 6, 4)
+        vector = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200">'
+                  b'<rect width="300" height="200" fill="red"/></svg>')
+        generated = illustration._extend_illustration_background(vector, "600x400", 6, 4)
+        for svg in (chart, generated):
+            with self.subTest(format="chart" if svg == chart else "generated"):
+                width, height, preview = source_processing.generated_svg_preview(svg)
+                self.assertEqual((width, height), (576, 384) if svg == chart else (600, 400))
+                self.assertEqual(source_processing.image_dimensions(preview), (width, height))
 
     async def test_identical_graphics_reuse_existing_poster_scoped_record(self) -> None:
         store = content.SourceStore()
@@ -1625,6 +1796,64 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProcessingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_image_description_rejects_invalid_images_and_output(self) -> None:
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}):
+            with self.assertRaisesRegex(ValueError, "decoded safely"):
+                await source_processing.describe_image(b"not an image")
+
+            client = AsyncMock()
+            client.responses.create.return_value = Mock(output_text=None)
+            context = AsyncMock()
+            context.__aenter__.return_value = client
+            image = io.BytesIO()
+            Image.new("RGB", (20, 20), "blue").save(image, format="PNG")
+            with patch.object(source_processing.openai, "AsyncOpenAI", return_value=context):
+                with self.assertRaisesRegex(source_processing.ProcessingError, "no description"):
+                    await source_processing.describe_image(image.getvalue())
+            image_input = client.responses.create.await_args.kwargs["input"][0]["content"][0]
+            self.assertEqual(image_input["type"], "input_image")
+            self.assertEqual(image_input["detail"], "auto")
+            self.assertTrue(image_input["image_url"].startswith("data:image/png;base64,"))
+
+    async def test_crop_background_rejects_invalid_tolerance(self) -> None:
+        for tolerance in (-1, 256, 20.5, True):
+            with self.subTest(tolerance=tolerance), self.assertRaisesRegex(
+                ValueError, "crop tolerance",
+            ):
+                source_processing.crop_image_background(b"not an image", tolerance)
+
+    async def test_document_asset_rejects_invalid_source_width(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            image = Image.new("RGB", (100, 50), "white")
+            image.save(Path(directory) / "figure.png")
+            for width_pt in (0, "bad", float("inf"), float("nan"), -1):
+                manifest = {
+                    "output_directory": directory, "warnings": [], "source_texts": [],
+                    "elements": [{"kind": "picture", "caption_refs": [], "annotations": [],
+                                  "text": None, "assets": ["figure.png"],
+                                  "asset_widths_pt": [width_pt], "asset_dpis": [144]}],
+                }
+                with self.subTest(width_pt=width_pt), \
+                        patch.dict(os.environ, {"DOCLING_SERVICE_URL": "https://converter.invalid"}), \
+                        patch.object(source_processing.docxtractor, "extract_document", return_value=manifest):
+                    with self.assertRaisesRegex(source_processing.ProcessingError, "invalid asset width"):
+                        source_processing.extract("research.pdf", b"%PDF-1.7")
+
+    async def test_document_asset_rejects_invalid_dpi(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            image = Image.new("RGB", (100, 50), "white")
+            image.save(Path(directory) / "figure.png")
+            manifest = {
+                "output_directory": directory, "warnings": [], "source_texts": [],
+                "elements": [{"kind": "picture", "caption_refs": [], "annotations": [],
+                              "text": None, "assets": ["figure.png"],
+                              "asset_widths_pt": [50], "asset_dpis": [0]}],
+            }
+            with patch.dict(os.environ, {"DOCLING_SERVICE_URL": "https://converter.invalid"}), \
+                    patch.object(source_processing.docxtractor, "extract_document", return_value=manifest):
+                with self.assertRaisesRegex(source_processing.ProcessingError, "invalid asset DPI"):
+                    source_processing.extract("research.pdf", b"%PDF-1.7")
+
     async def test_crop_background_and_transparency_without_losing_image_data(self) -> None:
         def encoded(image, format="PNG", **options):
             output = io.BytesIO()
@@ -2010,6 +2239,32 @@ class ContentDatabaseTests(unittest.TestCase):
 
     def setUp(self) -> None:
         test_posters.PosterDatabaseTests.setUp(self)
+
+    def test_upscaled_source_persists_file_and_search_metadata(self) -> None:
+        pid = test_posters.PosterDatabaseTests.create(self, "Upscaled source")
+        vector = "[" + ",".join(["0.1"] * 1536) + "]"
+        sid = self.connection.execute(
+            "INSERT INTO source (pid, kind, filename, mimetype, size, hash, text, description, "
+            "embedding, dpi) VALUES (%s, 'chart', 'figure.jpg', 'image/jpeg', 8, %s, "
+            "'original text', 'chart description', %s::vector, 100) RETURNING sid",
+            (pid, content.source_hash(b"original"), vector),
+        ).fetchone()[0]
+        data = sample_png()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SOURCES_DIR": directory, "GCS_BUCKET": ""}), \
+                patch.object(content.processing, "image_complexity_score", return_value=0.25), \
+                patch.object(content.processing, "image_legibility_score", return_value=0.8):
+            result = asyncio.run(self.store.add_upscaled(7, sid, b"original", data, (32, 32), 2))
+            row = self.connection.execute(
+                "SELECT s.parent, s.fileid, s.storage_uri, s.hash, s.size, s.width, s.height, "
+                "s.mimetype, s.dpi, s.search_vector = p.search_vector, s.embedding = p.embedding "
+                "FROM source s JOIN source p ON p.sid = s.parent WHERE s.sid = %s",
+                (result.sid,),
+            ).fetchone()
+            self.assertEqual(Path(row[2]).read_bytes(), data)
+        self.assertEqual(row[0], sid)
+        self.assertIsInstance(row[1], uuid.UUID)
+        self.assertEqual(row[3:], (content.source_hash(data), len(data), 32, 32, "image/png", 200, True, True))
 
     def test_delete_cascades_auto_fit_history_for_both_poster_stores(self) -> None:
         # Upgraded databases can have the sizings cascade before the fitting_runs cascade.

@@ -43,6 +43,7 @@ CLI: python docling_watsonx_extractor.py input.pdf --output extracted
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
 import math
@@ -51,12 +52,10 @@ import re
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
-from collections.abc import Callable
 from uuid import uuid4
-
-import ctypes
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
@@ -338,7 +337,7 @@ def _build_manifest_for_pdf(document: Any, directory: Path, pdf: Any) -> dict[st
                         image.save(path, format='PNG',
                                    **({'dpi': (crop_dpi, crop_dpi)} if crop_dpi else {}))
                         raster_path = path.relative_to(directory).as_posix()
-                except Exception as exc:
+                except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
                     warnings.append(f'Image unavailable for {item.self_ref} '
                                     f'region {prov_index}: {type(exc).__name__}')
                 if kind == 'picture' and in_pdf:
@@ -534,7 +533,12 @@ def extract_document(
         temp = Path(temporary)
         if original is None:
             original = temp / ('input' + suffix)
-            content = source if isinstance(source, bytes) else source.read()
+            if isinstance(source, bytes):
+                content = source
+            elif isinstance(source, (str, Path)):
+                content = Path(source).read_bytes()
+            else:
+                content = source.read()
             if not isinstance(content, bytes):
                 raise TypeError('source must be bytes or a binary stream')
             original.write_bytes(content)
@@ -566,6 +570,8 @@ def extract_document(
                 digest.update(chunk)
         owned_client = client is None
         if owned_client:
+            if not service_url:
+                raise ValueError('Supply service_url or set DOCLING_SERVICE_URL')
             client = DoclingServiceClient(url=service_url, api_key=api_key,
                                            job_timeout=timeout, status_watcher=StatusWatcherKind.POLLING)
         try:
@@ -597,7 +603,7 @@ def extract_document(
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser = argparse.ArgumentParser(description=(__doc__.split('\n')[0] if __doc__ else 'Extract document'))
     parser.add_argument('source', type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--service-url')

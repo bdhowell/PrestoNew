@@ -176,7 +176,7 @@
 }
 
 .colored-section-headers .layout .section > .content {
-    padding: 0.7rem 3rem 3rem;
+    padding: 3rem 5rem 5rem;
 }
 
 .colored-section-headers .layout .section-parent:not(.vertical):not(.column):not([data-direction="vertical"]):not([data-orientation="vertical"]):not([style*="column"]) {

@@ -171,6 +171,43 @@ class PosterRouteTests(unittest.TestCase):
         self.store.save_thumbnail.assert_awaited_once_with(7, 11, b"png", state.revision)
         self.store.poster_thumbnail.assert_awaited_once_with(7, 11)
 
+    def test_thumbnail_refresh_accepts_text_preview_body(self) -> None:
+        state = SimpleNamespace(stale=True, revision=("poster revision", "source revision"))
+        self.store.thumbnail_state.return_value = state
+        self.store.save_thumbnail.return_value = True
+        self.store.poster_thumbnail.return_value = b"png"
+        self.store.get.return_value = replace(DRAFT, width=None, height=None)
+        with patch.object(
+            routes, "preview", AsyncMock(return_value=SimpleNamespace(body="<html></html>")),
+        ), patch.object(
+            routes.graphics, "embed_sources", AsyncMock(return_value="<html></html>"),
+        ), patch.object(
+            routes.poster_rendering, "poster_thumbnail", AsyncMock(return_value=b"png"),
+        ) as render:
+            response = self.client.get("/posters/11/thumbnail")
+        self.assertEqual(response.status_code, 200)
+        render.assert_awaited_once_with("<html></html>", logo=None)
+
+    def test_thumbnail_refresh_replaces_invalid_preview_utf8(self) -> None:
+        state = SimpleNamespace(stale=True, revision=("poster revision", "source revision"))
+        self.store.thumbnail_state.return_value = state
+        self.store.save_thumbnail.return_value = True
+        self.store.poster_thumbnail.return_value = b"png"
+        self.store.get.return_value = replace(DRAFT, width=None, height=None)
+        with patch.object(
+            routes, "preview",
+            AsyncMock(return_value=SimpleNamespace(body=b"<html>\xff</html>")),
+        ), patch.object(
+            routes.poster_rendering, "poster_thumbnail", AsyncMock(return_value=b"png"),
+        ) as render, patch.object(
+            routes.graphics, "embed_sources",
+            AsyncMock(return_value="<html></html>"),
+        ) as embed:
+            response = self.client.get("/posters/11/thumbnail")
+        self.assertEqual(response.status_code, 200)
+        embed.assert_awaited_once_with("<html>�</html>", 7, 11)
+        render.assert_awaited_once_with("<html></html>", logo=None)
+
     def test_list_does_not_render_a_current_thumbnail(self) -> None:
         self.store.thumbnail_state.return_value = SimpleNamespace(stale=False)
         with patch.object(routes.layout, "layout", AsyncMock()) as render_layout:

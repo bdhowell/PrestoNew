@@ -32,13 +32,20 @@ PGVECTOR_LENGTH=1536
 VDB_TIMEOUT=30000
 
 OPENAI_API_KEY=""
-OPENAI_MODEL="gpt-5.5"
+OPENAI_MODEL="gpt-5.5" # for general inference
+OPENAI_VISION_MODEL="gpt-4.1" # for vision processing
+OPENAI_TEXT_MODEL="gpt-6-luna" # for text processing
+OPENAI_IMAGE_MODEL="gpt-image-2.6-sunburst" # for image generation
+OPENAI_REASONING_MODEL="gpt-6.2-sol" # for reasoning tasks
+    
 OPENAI_TIKTOKEN="cl100k_base"
 OPENAI_TOKEN_LIMIT=8192
 OPENAI_EMBEDDING="text-embedding-3-small"
 
 SUMMARIZATION_MODEL="gpt-4.1"
 SUMMARIZATION_VARIANCE_DIVISOR=22 # allow one word of variable length for ever n words summarized
+
+PROFILE_VALIDATION_INTERVAL=300 # milliseconds to wait after a section is updated before considering it stable for auto-fit
 
 # CONTENT_SWEEP_INTERVAL=600
 
@@ -73,11 +80,13 @@ CHAT_WORD_DEVIATION=100 # milliseconds
 
 SYSTEM_PURGE_ENABLED=true # allow /system/purge endpoint to be used locally only
 
+GENERATED_IMAGE_INSET=32.0 # pixels to inset generated images
+
 AUTOFIT_MINIMUM_WORD_PERCENTAGE=15
 
 IMAGE_COMPLEXITY_PENALTY_POWER=0.15
 IMAGE_COMPLEXITY_THRESHOLD=0.5
-IMAGE_COMPLEXITY_REFERENCE_DPI=144.0 # normalization density; unknown densities use image pixels unchanged
+IMAGE_COMPLEXITY_REFERENCE_DPI=150.0 # normalization density; unknown densities use image pixels unchanged
 
 # Automatic diagram legibility scoring
 DIAGRAM_LEGIBILITY_VIEWING_DISTANCE=36.0
@@ -95,6 +104,16 @@ DIAGRAM_LEGIBILITY_DISPLAY_DPI=96.0
 DIAGRAM_LEGIBILITY_SOURCE_MAGNIFICATION=1.5
 DIAGRAM_LEGIBILITY_THRESHOLD=0.7
 
+UPSCALE_MODELS_DIR="upscaling/"
+UPSCALE_METHOD="swin2sr"
+UPSCALE_DEVICE="auto"
+UPSCALE_MAX_MEGAPIXELS="120"
+UPSCALE_VECTOR_COLORS="32"
+UPSCALE_MIN_SSIM="0.93"
+UPSCALE_MAX_HEIGHT_RATIO="2.0"
+
 POSTER_PRICE=29.95
 PRINT_INTERVAL=1
 PRINT_INTERVAL_THRESHOLD=3
+
+PRINTED_IMAGE_DENSITY=150 # assuming three feet viewing distance for printed images

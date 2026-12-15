@@ -1,4 +1,8 @@
-"""Section-specific selection and safe persistence of poster source graphics."""
+"""Section-specific selection and safe persistence of poster source graphics.
+
+This module provides utilities for assessing image complexity and legibility,
+generating QR codes, and handling additional information QR sections in poster
+content."""
 
 import base64
 import html
@@ -9,14 +13,13 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import cv2
-import lxml.etree as etree
+from lxml import etree
 from lxml import html as dom
 
 import content
-from content import GraphicSource
 import elucidation
 import source_processing as processing
-
+from content import GraphicSource
 
 GRAPHIC_TYPES = ("svg", "png", "jpg", "jpeg", "gif", "tables", "math")
 GRAPHICS_SAFE_DPI = 150
@@ -74,7 +77,7 @@ def qr_png(url: str) -> bytes:
             raise ValueError
         if any(character.isspace() for character in url):
             raise ValueError
-        parts.port
+        _ = parts.port # Access the port to trigger ValueError if invalid (.port is a property getter)
     except ValueError:
         raise ValueError("Enter a valid HTTP or HTTPS URL of at most 2048 characters.") from None
     return encode_qr_png(url)
@@ -96,7 +99,11 @@ def encode_qr_png(value: str) -> bytes:
 def additional_information_qr(value: str) -> str:
     """Render a QR image for the visible content of the dedicated review section."""
     root = dom.fragment_fromstring(value, create_parent="div")
-    if len(root) and root[0].tag in ("h2", "h3"):
+    if (
+        len(root)
+        and root[0].tag in ("h2", "h3")
+        and root[0].text_content().strip() == "(Additional Information QR code)"
+    ):
         root[0].drop_tree()
     for node in root.iterdescendants():
         if node.tag in ("p", "div", "li", "h2", "h3", "ul", "ol"):
@@ -118,23 +125,48 @@ def additional_information_qr(value: str) -> str:
 def replace_qr(section_html: str, sid: int) -> str:
     """Replace only the QR graphic, retaining surrounding section content."""
     root, nodes = _graphic_nodes(clean_section(section_html))
-    for node in nodes:
-        if node.get("data-type") == "qrcode":
-            node.drop_tree()
-    value = (root.text or "") + "".join(
-        etree.tostring(child, encoding="unicode", method="html") for child in root
-    )
-    return value + (
+    replacement = (
         f'<span class="graphic" contenteditable="false" draggable="true" data-sid="{sid}" '
         f'data-type="qrcode" data-placement="center" data-width="240" style="width:240px">'
         f'<img src="/layout/source?sid={sid}" alt="QR code" draggable="false"></span>'
     )
+    qr_nodes = [node for node in nodes if node.get("data-type") == "qrcode"]
+    if qr_nodes:
+        first = qr_nodes[0]
+        parent = first.getparent()
+        if parent is None:
+            raise ValueError("A QR graphic must be inside a section.")
+        marker = dom.fragment_fromstring(replacement, create_parent=False)
+        marker.tail = first.tail
+        parent.replace(first, marker)
+        for node in qr_nodes[1:]:
+            _remove_element(node)
+    else:
+        root.append(dom.fragment_fromstring(replacement, create_parent=False))
+    value = (root.text or "") + "".join(
+        etree.tostring(child, encoding="unicode", method="html") for child in root
+    )
+    return value
 
 
 def _graphic_nodes(value: str) -> tuple[etree._Element, list[etree._Element]]:
     root = dom.fragment_fromstring(value, create_parent=True)
     nodes = root.xpath('.//span[contains(concat(" ", normalize-space(@class), " "), " graphic ")]')
     return root, nodes
+
+
+def _remove_element(node: etree._Element) -> None:
+    parent = node.getparent()
+    if parent is None:
+        return
+    previous = node.getprevious()
+    tail = node.tail
+    parent.remove(node)
+    if tail:
+        if previous is None:
+            parent.text = (parent.text or "") + tail
+        else:
+            previous.tail = (previous.tail or "") + tail
 
 
 def graphic_ids(value: str) -> set[int]:
@@ -224,7 +256,10 @@ def clean_section(
         placeholder = etree.Element("span")
         placeholder.text = marker
         placeholder.tail = node.tail
-        node.getparent().replace(node, placeholder)
+        parent = node.getparent()
+        if parent is None:
+            raise ValueError("A graphic must be inside a section.")
+        parent.replace(node, placeholder)
     serialized = (root.text or "") + "".join(
         etree.tostring(child, encoding="unicode", method="html") for child in root
     )

@@ -27,7 +27,7 @@ Here, $s$ and $d$ must use the same units.
 For a viewing distance of 3 feet (914.4 mm):
 
 | Feature size | Visual angle |
-| ------------ | ------------ |
+| -----------: | -----------: |
 | 0.1 mm       | 0.38 arcmin  |
 | 0.25 mm      | 0.94 arcmin  |
 | 0.5 mm       | 1.88 arcmin  |
@@ -115,10 +115,10 @@ $$
 
 Where:
 
-- \\(V_i\\) is the visibility margin of feature \\(i\\).
-- \\(C_i\\) is its measured contrast.
-- \\(f_i\\) is its angular spatial frequency.
-- \\(C\_{\text{threshold}}\\) is the contrast needed to detect that frequency.
+- $V_i$ is the visibility margin of feature $i$.
+- $C_i$ is its measured contrast.
+- $f_i$ is its angular spatial frequency.
+- $C_{\text{threshold}}$ is the contrast needed to detect that frequency.
 
 A visibility margin greater than 1 suggests that a feature exceeds the modeled detection threshold.
 
@@ -233,7 +233,7 @@ Where:
 - $A$: Assumed viewer visual acuity.
 - $C$: Viewing conditions, including contrast sensitivity and illumination.
 
-The result $$S_{\min}$$ is the minimum acceptable scale factor, from which you obtain the diagram's physical width and height.
+The result $S_{\min}$ is the minimum acceptable scale factor, from which you obtain the diagram's physical width and height.
 
 Since the aspect ratio is fixed, only one dimension needs to be optimized.
 
@@ -241,7 +241,7 @@ Since the aspect ratio is fixed, only one dimension needs to be optimized.
 
 Define:
 $$
-L = f(S{min}, I, d, A, C)
+L = f(S_{\min}, I, d, A, C)
 $$
 
 I would expose a few meaningful parameters rather than requiring the caller to understand the underlying visual perception calculations.
@@ -302,19 +302,19 @@ minimum_feature_angle_arcmin = 5.0
 
 This could serve as a baseline for fine graphical details, while text and symbols use their own thresholds.
 
-For a detected feature of width $$p_i$$ pixels in an image of width $$W$$, its physical width at displayed diagram width $$w$$ is:
+For a detected feature of width $p_i$ pixels in an image of width $W$, its physical width at displayed diagram width $w$ is:
 
 $$
 s_i=\frac{p_i}{W}w
 $$
 
-Therefore, the minimum diagram width satisfying a specified angular feature threshold $$\theta\_{\min}$$ is:
+Therefore, the minimum diagram width satisfying a specified angular feature threshold $\theta_{\min}$ is:
 
 $$
 \boxed{ w\_{\min}= \frac{W}{p_i} \\,2d\tan\left(\frac{\theta\_{\min}}{2}\right) }
 $$
 
-Here, $$\theta\_{\min}$$ is expressed in radians.
+Here, $theta_{\min}$ is expressed in radians.
 
 This equation provides a direct relationship between image content, viewing distance, and minimum diagram size.
 

@@ -9,10 +9,10 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-import conferences
 import common
-import identity
+import conferences
 import editing
+import identity
 import posters
 from common import clean_response
 from conferences import Conference

@@ -73,33 +73,371 @@ class LayoutAnalysisTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AutoposterTests(unittest.IsolatedAsyncioTestCase):
-    async def test_methods_graphic_analysis_reaches_autofit(self):
-        for wants_methods in (False, True):
-            with self.subTest(wants_methods=wants_methods):
+    async def test_selected_graphic_is_passed_to_placement_and_reaches_autofit(self):
+        for wants_results, wants_methods in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(wants_results=wants_results, wants_methods=wants_methods):
                 page = Mock()
                 page_context = MagicMock()
                 page_context.__aenter__.return_value = page
                 analysis = {"section_spacea": {}}
                 graphic = {"description": "A diagram"}
+                candidates = [(graphic, 0.5)]
                 store = Mock(get=AsyncMock(return_value={"id": 1}))
                 with (
                     patch.object(autoposter.posters, "store", return_value=store),
                     patch.object(autoposter, "_poster_page", return_value=page_context),
                     patch.object(autoposter, "analyze_layout", new_callable=AsyncMock, return_value=analysis),
-                    patch.object(autoposter, "wants_graphic", side_effect=[False, wants_methods]),
-                    patch.object(autoposter, "find_suitable_graphic", return_value=graphic) as find_graphic,
-                    patch.object(autoposter, "find_insertion_point", new_callable=AsyncMock) as find_insertion,
+                    patch.object(autoposter, "wants_graphic", side_effect=[wants_results, wants_methods]),
+                    patch.object(autoposter, "find_suitable_graphic", return_value=candidates) as find_graphic,
+                    patch.object(autoposter, "find_insertion_point", new_callable=AsyncMock, return_value=None) as find_insertion,
                     patch.object(autoposter, "autofit", new_callable=AsyncMock) as autofit,
                 ):
                     self.assertTrue(await autoposter.autoposter(1, uid=2))
 
                 autofit.assert_awaited_once_with(1, uid=2)
-                if wants_methods:
-                    find_graphic.assert_called_once_with(analysis, "Methods")
-                    find_insertion.assert_awaited_once_with(page, "Methods", graphic)
+                expected_sections = [
+                    section for section, wanted in (("Results", wants_results), ("Methods", wants_methods))
+                    if wanted
+                ]
+                self.assertEqual(
+                    [call.args for call in find_graphic.await_args_list],
+                    [(analysis, section) for section in expected_sections],
+                )
+                self.assertEqual(
+                    [call.args for call in find_insertion.await_args_list],
+                    [(page, section, graphic) for section in expected_sections],
+                )
+
+
+class VisionLegibilityTests(unittest.TestCase):
+    def test_legibility_is_checked_at_scaled_physical_dimensions_and_threshold(self):
+        source = SimpleNamespace(width=960, height=480)
+        with (
+            patch.object(autoposter.visionlegibility, "estimate_legibility",
+                         side_effect=[95, 94.9]) as estimate,
+            patch.object(autoposter.graphics, "legibility_threshold", return_value=0.95),
+        ):
+            self.assertTrue(autoposter.is_legible_at_scale(source, 0.5, b"image"))
+            self.assertFalse(autoposter.is_legible_at_scale(source, 0.5, b"image"))
+
+        self.assertEqual(
+            [call.args for call in estimate.call_args_list],
+            [(b"image", 5.0, 2.5), (b"image", 5.0, 2.5)],
+        )
+
+    def test_legibility_requires_source_dimensions(self):
+        source = SimpleNamespace(width=None, height=480)
+        with (
+            patch.object(autoposter.visionlegibility, "estimate_legibility") as estimate,
+            self.assertRaisesRegex(ValueError, "Source dimensions are required"),
+        ):
+            autoposter.is_legible_at_scale(source, 0.5, b"image")
+
+        estimate.assert_not_called()
+
+
+class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_candidates_are_scoped_to_the_requested_poster(self):
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+        connection = MagicMock()
+        connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+        page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
+        with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                patch.object(autoposter.graphics, "complexity_threshold", return_value=0.4), \
+                patch.object(autoposter.graphics, "legibility_threshold", return_value=0.8):
+            self.assertIsNone(await autoposter.find_suitable_graphic(3, 9, page, "Results"))
+            self.assertIsNone(await autoposter.find_suitable_graphic(
+                {"_uid": 3, "_pid": 10, "_page": page}, "Results",
+            ))
+
+        for call, pid in zip(cursor.execute.call_args_list, (9, 10), strict=True):
+            query, params = call.args
+            self.assertIn("AND s.pid = %s", query)
+            self.assertIn("poster_access(p.uid, p.pid, %s, TRUE)", query)
+            self.assertEqual(params, (pid, 0.4, 0.8, 3))
+
+    async def test_missing_poster_id_is_rejected_before_querying(self):
+        page = Mock(evaluate=AsyncMock())
+        with patch.object(autoposter.psycopg, "connect") as connect:
+            for args in ((3, page, "Results"), (3, None, page, "Results"),
+                         ({"_uid": 3, "_page": page}, "Results")):
+                with self.subTest(args=args), self.assertRaisesRegex(TypeError, "pid"):
+                    await autoposter.find_suitable_graphic(*args)
+        page.evaluate.assert_not_awaited()
+        connect.assert_not_called()
+
+    async def test_source_text_collects_pdf_and_docx_roots(self):
+        store = autoposter.content.SourceStore()
+        connection = AsyncMock()
+        connection.execute.return_value.fetchall.return_value = [
+            (1, "study.pdf", "PDF text", "application/pdf", True),
+            (2, "study.docx", "DOCX text", autoposter.content.FORMATS[".docx"][0], True),
+        ]
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)):
+            snapshot = await store.source_text(3, 9)
+
+        self.assertEqual(snapshot.text, "PDF text\n\nDOCX text")
+        query, params = connection.execute.call_args.args
+        self.assertIn("s.parent IS NULL", query)
+        self.assertEqual(params, (3, 9))
+
+    async def test_svg_candidates_are_checked_without_upscaling_or_replacing_vector(self):
+        source = SimpleNamespace(sid=7, kind="svg", width=960, height=480, complexity=None)
+        for legible in (True, False):
+            with self.subTest(legible=legible):
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [source]
+                connection = MagicMock()
+                connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": 1.25, "width": 1000, "height": 800,
+                }))
+                store = Mock(
+                    source_file=AsyncMock(return_value=(b"<svg/>", "image/svg+xml")),
+                    add_upscaled=AsyncMock(),
+                )
+                with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                        patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                        patch.object(autoposter.content, "store", return_value=store), \
+                        patch.object(autoposter.upscaler, "_tool", return_value=b"preview") as render, \
+                        patch.object(autoposter.upscaler, "upscale") as upscale, \
+                        patch.object(autoposter, "is_legible_at_scale", return_value=legible) as check:
+                    result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
+                query = cursor.execute.call_args_list[0].args[0]
+                self.assertIn("(s.kind = 'svg' OR s.complexity <= %s)", query)
+                self.assertIn("s.legibility >= %s", query)
+                self.assertEqual(cursor.execute.call_count, 1)
+                render.assert_called_once()
+                self.assertEqual(render.call_args.args[1], b"<svg/>")
+                upscale.assert_not_called()
+                store.add_upscaled.assert_not_awaited()
+                self.assertEqual(check.call_count, 12 if legible else 1)
+                self.assertEqual(check.call_args_list[0].args, (source, 1000 / 960, b"preview"))
+                if legible:
+                    self.assertEqual(result, [(source, (1000 / 960) / 2048)])
                 else:
-                    find_graphic.assert_not_called()
-                    find_insertion.assert_not_awaited()
+                    self.assertIsNone(result)
+
+    async def test_generated_illustration_is_saved_and_replaces_candidates(self):
+        generated = autoposter.SourceRow(
+            sid=12, pid=9, kind="svg", parent=None, text=None, description=None,
+            extracted=True, size=5, height=100, width=100, dpi=None,
+            complexity=None, legibility=None, fileid=None, storage_uri=None,
+            hash=None, filename="generated-illustration.svg", mimetype="image/svg+xml",
+            added="", updated="", usable=True, search_vector=None, embedding=None,
+        )
+        existing = SimpleNamespace(sid=7, kind="math expression", width=100, height=200)
+        for candidates, saved_row, passes in (
+            ([], generated, True), ([existing], generated, True),
+            ([], generated, False), ([], None, True),
+        ):
+            with self.subTest(candidates=candidates, saved_row=saved_row, passes=passes):
+                cursor = MagicMock()
+                cursor.fetchall.return_value = candidates
+                cursor.fetchone.return_value = saved_row
+                texts = MagicMock()
+                texts.fetchone.return_value = ("section text",)
+                connection = MagicMock()
+                connection.__enter__.return_value = connection
+                connection.cursor.side_effect = [
+                    MagicMock(__enter__=Mock(return_value=cursor)),
+                    MagicMock(__enter__=Mock(return_value=texts)),
+                ]
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": 2, "width": 4, "height": 2,
+                }))
+                store = Mock(
+                    add_generated_svg=AsyncMock(return_value=SimpleNamespace(sid=12)),
+                    source_file=AsyncMock(return_value=(b"cached", "image/png")),
+                    source_text=AsyncMock(return_value=SimpleNamespace(text="PDF text\n\nDOCX text")),
+                )
+                client = MagicMock()
+                client.__aenter__.return_value = client
+                with (
+                    patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}),
+                    patch.object(autoposter.psycopg, "connect", return_value=connection),
+                    patch.object(autoposter.content, "store", return_value=store),
+                    patch.object(autoposter.openai, "AsyncOpenAI", return_value=client),
+                    patch.object(
+                        autoposter.illustration, "generate_illustration",
+                        new_callable=AsyncMock, return_value=(object(), b"svg bytes"),
+                    ) as generate_illustration,
+                    patch.object(autoposter.source_processing, "generated_svg_preview",
+                                 return_value=(100, 100, b"preview")),
+                    patch.object(autoposter, "is_legible_at_scale", return_value=passes) as legible,
+                ):
+                    if saved_row is None:
+                        with self.assertRaisesRegex(RuntimeError, "source could not be found"):
+                            await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
+                    else:
+                        result = await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
+                        if passes:
+                            self.assertEqual(result[0][0], generated)
+                            self.assertGreater(result[0][1], 0)
+                        else:
+                            self.assertIsNone(result)
+                        self.assertEqual(legible.call_count, 12 if passes else 1)
+                        self.assertTrue(all(call.args[2] == b"preview" for call in legible.call_args_list))
+
+                store.add_generated_svg.assert_awaited_once_with(3, 9, b"svg bytes", 100, 100, b"preview")
+                store.source_text.assert_awaited_once_with(3, 9)
+                self.assertEqual(generate_illustration.await_args.kwargs["general_source_content"], "PDF text\n\nDOCX text")
+                self.assertEqual(generate_illustration.await_args.kwargs["section_content"], "section text")
+                self.assertEqual(texts.execute.call_args.args[1], ("materials and methods", 3, 9))
+                cursor.execute.assert_any_call(
+                    "SELECT * FROM source WHERE sid = %s AND pid = %s", (12, 9),
+                )
+
+    async def test_generation_requires_source_text_and_section(self):
+        for source_text, section_row in (("", ("section text",)), ("source text", None)):
+            with self.subTest(source_text=source_text, section_row=section_row):
+                cursor = MagicMock()
+                cursor.fetchall.return_value = []
+                texts = MagicMock()
+                texts.fetchone.return_value = section_row
+                connection = MagicMock()
+                connection.__enter__.return_value = connection
+                connection.cursor.side_effect = [
+                    MagicMock(__enter__=Mock(return_value=cursor)),
+                    MagicMock(__enter__=Mock(return_value=texts)),
+                ]
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": 2, "width": 4, "height": 2,
+                }))
+                store = Mock(source_text=AsyncMock(return_value=SimpleNamespace(text=source_text)))
+                with (
+                    patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}),
+                    patch.object(autoposter.psycopg, "connect", return_value=connection),
+                    patch.object(autoposter.content, "store", return_value=store),
+                    patch.object(autoposter.illustration, "generate_illustration", new_callable=AsyncMock) as generate,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "Required source content not found"):
+                        await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
+                    generate.assert_not_awaited()
+
+    async def test_upscaled_bytes_are_checked_and_search_moves_in_correct_direction(self):
+        for width, height, section_width, section_height in (
+            (960, 480, 1000, 800),
+            (480, 960, 1000, 800),
+        ):
+            with self.subTest(width=width, height=height):
+                source = SimpleNamespace(sid=7, kind="chart", width=width, height=height)
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [source]
+                cursor.fetchone.side_effect = [None, None] + [SimpleNamespace(sid=8)] * 10
+                connection = MagicMock()
+                connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": section_width / section_height,
+                    "width": section_width, "height": section_height,
+                }))
+                store = Mock(
+                    source_file=AsyncMock(side_effect=lambda uid, sid: (
+                        (b"original", "image/jpeg") if sid == 7 else (b"cached", "image/png")
+                    )),
+                    add_upscaled=AsyncMock(),
+                )
+                upscaled = SimpleNamespace(png=b"new png", size=(2, 2), scale=2)
+                max_scale = min(section_width / width, section_height / height)
+                with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                        patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                        patch.object(autoposter.content, "store", return_value=store), \
+                        patch.object(autoposter.upscaler, "upscale", return_value=upscaled), \
+                        patch.object(autoposter, "is_legible_at_scale", side_effect=[True, False] + [False] * 10) as check:
+                    result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
+                self.assertEqual(store.add_upscaled.await_count, 2)
+                self.assertEqual([call.args[1] for call in check.call_args_list[:3]],
+                                 [max_scale, max_scale / 2, max_scale * 0.75])
+                self.assertEqual(check.call_args_list[2].args[2], b"cached")
+                self.assertEqual(result, [(store.add_upscaled.return_value, max_scale)])
+                scaled_width, scaled_height, parent = cursor.execute.call_args_list[3].args[1]
+                self.assertAlmostEqual(scaled_width, width * max_scale * 0.75)
+                self.assertAlmostEqual(scaled_height, height * max_scale * 0.75)
+                self.assertEqual(parent, 7)
+
+    async def test_cached_derivative_must_pass_at_each_scale(self):
+        source = SimpleNamespace(sid=7, kind="chart", width=100, height=100)
+        cached = SimpleNamespace(sid=8)
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [source]
+        cursor.fetchone.return_value = cached
+        connection = MagicMock()
+        connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+        page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
+        store = Mock(source_file=AsyncMock(return_value=(b"cached png", "image/png")), add_upscaled=AsyncMock())
+        for threshold, expected in ((None, None), (0.6, 0.60009765625)):
+            with self.subTest(threshold=threshold), \
+                    patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                    patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                    patch.object(autoposter.content, "store", return_value=store), \
+                    patch.object(autoposter.upscaler, "upscale") as upscale, \
+                    patch.object(autoposter, "is_legible_at_scale",
+                                 side_effect=lambda source, scale, image: threshold is not None and scale >= threshold) as check:
+                result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
+            self.assertEqual(result, None if expected is None else [(cached, expected)])
+            self.assertEqual(check.call_count, 1 if threshold is None else 12)
+            self.assertTrue(all(call.args[2] == b"cached png" for call in check.call_args_list))
+            upscale.assert_not_called()
+        store.add_upscaled.assert_not_awaited()
+
+    async def test_missing_cached_derivative_is_not_accepted(self):
+        source = SimpleNamespace(sid=7, kind="chart", width=100, height=100)
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [source]
+        cursor.fetchone.return_value = SimpleNamespace(sid=8)
+        connection = MagicMock()
+        connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+        page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
+        store = Mock(source_file=AsyncMock(return_value=None))
+        with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                patch.object(autoposter.content, "store", return_value=store), \
+                self.assertRaisesRegex(ValueError, "Source file not found"):
+            await autoposter.find_suitable_graphic(3, 9, page, "Results")
+
+    async def test_scale_search_terminates_and_rejects_unlegible_candidates(self):
+        for legible in (True, False):
+            with self.subTest(legible=legible):
+                source = SimpleNamespace(sid=7, kind="chart", width=100, height=100)
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [source]
+                cursor.fetchone.return_value = None
+                connection = MagicMock()
+                connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+                page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 1000, "height": 1000}))
+                saved = SimpleNamespace(sid=8)
+                store = Mock(
+                    source_file=AsyncMock(return_value=(b"original", "image/jpeg")),
+                    add_upscaled=AsyncMock(return_value=saved),
+                )
+                upscaled = SimpleNamespace(png=b"new png", size=(800, 800), scale=8)
+                with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                        patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                        patch.object(autoposter.content, "store", return_value=store), \
+                        patch.object(autoposter.upscaler, "upscale", return_value=upscaled) as upscale, \
+                        patch.object(autoposter, "is_legible_at_scale", return_value=legible) as check:
+                    result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
+                self.assertEqual(check.call_count, 12 if legible else 1)
+                self.assertEqual(upscale.call_args_list[0].kwargs["scale"], 8)
+                if legible:
+                    self.assertEqual(result, [(saved, 10 / 2048)])
+                else:
+                    self.assertIsNone(result)
+
+    async def test_sources_with_invalid_dimensions_are_skipped(self):
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [
+            SimpleNamespace(sid=7, kind="chart", width=0, height=100),
+            SimpleNamespace(sid=8, kind="chart", width=100, height=-1),
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+        page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
+        with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                patch.object(autoposter.psycopg, "connect", return_value=connection):
+            self.assertIsNone(await autoposter.find_suitable_graphic(3, 9, page, "Results"))
 
 
 class BreakTaggingTests(unittest.TestCase):
@@ -122,7 +460,7 @@ class BreakTaggingTests(unittest.TestCase):
                 self.assertIn(graphic, result)
                 self.assertEqual(
                     [candidate["boundary_type"] for candidate in tagged.candidates],
-                    ["sentence", "sentence", "paragraph"],
+                    ["sentence", "sentence"],
                 )
                 self.assertEqual(autoposter.brtag(result), result)
                 for part in tagged.boundary_parts.values():
@@ -131,7 +469,7 @@ class BreakTaggingTests(unittest.TestCase):
 
     def test_standalone_math_graphic_is_not_split(self):
         graphic = r'<span class="graphic-math">\[\text{e.g.}\]</span>'
-        expected = graphic + '<br class="sentence"><br class="paragraph">'
+        expected = graphic + '<br class="sentence">'
         self.assertEqual(autoposter.brtag(graphic), expected)
         self.assertEqual(autoposter.brtag(expected), expected)
 
@@ -140,13 +478,12 @@ class BreakTaggingTests(unittest.TestCase):
             (
                 "First. Second.\n\nThird.",
                 'First.<br class="sentence"> Second.<br class="sentence">'
-                '<br class="paragraph">\n\nThird.<br class="sentence"><br class="paragraph">',
+                '\n\nThird.<br class="sentence">',
             ),
             (
                 '<p>One.</p><ol><li>Two!</li></ol>',
-                '<p>One.<br class="sentence"></p><br class="paragraph">'
-                '<ol><li>Two!<br class="sentence"></li><br class="list-item">'
-                '</ol><br class="list">',
+                '<p>One.<br class="sentence"></p>'
+                '<ol><li>Two!<br class="sentence"></li></ol>',
             ),
             (
                 '<p>First.<br class="sentence" data-existing="yes"> Second.</p>'
@@ -197,12 +534,7 @@ class BreakTaggingTests(unittest.TestCase):
                 self.assertEqual([paragraph["text"] for paragraph in tagged.paragraphs], [
                     "First line", "Second line."
                 ])
-                first = tagged.paragraphs[0]
-                candidate = next(c for c in tagged.candidates if c["boundary_id"] == first["boundary_id"])
-                self.assertEqual(candidate["boundary_type"], "paragraph")
-                parts = tagged.parts[:]
-                parts.insert(tagged.boundary_parts[first["boundary_id"]], "[[[G]]]")
-                self.assertIn(f'<br class="paragraph">[[[G]]]<{tag}>', "".join(parts))
+                self.assertTrue(all(candidate["boundary_type"] == "sentence" for candidate in tagged.candidates))
                 result = "".join(tagged.parts)
                 self.assertEqual(autoposter.brtag(result), result)
 
@@ -220,7 +552,6 @@ class BreakTaggingTests(unittest.TestCase):
                 )
                 result = "".join(tagged.parts)
                 self.assertEqual(autoposter.brtag(result), result)
-                self.assertEqual(result.count('<br class="paragraph">'), 2)
 
 
 class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
@@ -230,14 +561,13 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                 "<p>The measured rate was 0.05 mg/ml. The value was 3.14e-2.</p>",
                 ["The measured rate was 0.05 mg/ml.", "The value was 3.14e-2."],
                 '<p>The measured rate was 0.05 mg/ml.<br class="sentence">'
-                '\n[[[G]]]\n The value was 3.14e-2.<br class="sentence"></p>'
-                '<br class="paragraph">',
+                '\n[[[G]]]\n The value was 3.14e-2.<br class="sentence"></p>',
             ),
             (
                 "<p>The measured rate was 0.05</p>",
                 ["The measured rate was 0.05"],
                 '<p>The measured rate was 0.05<br class="sentence">'
-                '\n[[[G]]]\n</p><br class="paragraph">',
+                '\n[[[G]]]\n</p>',
             ),
         ]
         for html, expected_sentences, expected_html in cases:
@@ -278,7 +608,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                 source = json.loads(client.responses.create.await_args.kwargs["input"][0]["content"][0]["text"])
                 self.assertEqual(
                     [candidate["boundary_type"] for candidate in source["candidates"]],
-                    ["sentence"] * len(expected_sentences) + ["paragraph"],
+                    ["sentence"] * len(expected_sentences),
                 )
 
     async def test_returns_parsed_text_and_graphic_marker_at_selected_boundary(self):
@@ -329,7 +659,6 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                             "character_end": 30,
                         },
                     ],
-                    "boundary_id": "B3",
                     "character_end": 30,
                 },
                 {
@@ -339,13 +668,12 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
                     "sentences": [
                         {
                             "sentence_index": 1,
-                            "boundary_id": "B4",
+                            "boundary_id": "B3",
                             "text": "Second paragraph.",
                             "character_start": 32,
                             "character_end": 49,
                         }
                     ],
-                    "boundary_id": "B5",
                     "character_end": 49,
                 },
             ],
@@ -353,8 +681,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             result["text_with_graphic"],
             'Intro sentence.<br class="sentence"> Next sentence.<br class="sentence">'
-            '\n[[[G]]]\n<br class="paragraph">\n\nSecond paragraph.'
-            '<br class="sentence"><br class="paragraph">',
+            '\n[[[G]]]\n\n\nSecond paragraph.<br class="sentence">',
         )
 
     async def test_unrecommended_placement_has_no_graphic_marker(self):
@@ -388,7 +715,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             "image_id": "figure-1",
             "section_id": "Results",
             "placement_recommended": True,
-            "preferred_boundary": "B2",
+            "preferred_boundary": "B1",
             "candidates": [],
         }
         client = Mock()
@@ -409,8 +736,8 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            'First paragraph.<br class="sentence"><br class="paragraph">'
-            '\n[[[G]]]\n\n\nSecond.<br class="sentence"><br class="paragraph">',
+            'First paragraph.<br class="sentence">'
+            '\n[[[G]]]\n\n\nSecond.<br class="sentence">',
         )
 
     async def test_preserves_existing_breaks_and_marks_missing_html_boundaries(self):
@@ -442,16 +769,15 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             result["text_with_graphic"],
             '<p>First <em>result.</em><br class="sentence" data-existing="yes">'
-            '\n[[[G]]]\n Next result.<br class="sentence"></p><br class="paragraph">'
-            '<ol><li>One.<br class="sentence"></li><br class="list-item">'
-            '<li>Two!<br class="sentence"></li><br class="list-item"></ol>'
-            '<br class="list"><p>Last paragraph.<br class="sentence"></p>'
-            '<br class="paragraph">',
+            '\n[[[G]]]\n Next result.<br class="sentence"></p>'
+            '<ol><li>One.<br class="sentence"></li>'
+            '<li>Two!<br class="sentence"></li></ol>'
+            '<p>Last paragraph.<br class="sentence"></p>',
         )
         source = json.loads(client.responses.create.await_args.kwargs["input"][0]["content"][0]["text"])
         self.assertEqual(
             {candidate["boundary_type"] for candidate in source["candidates"]},
-            {"sentence", "paragraph", "list-item", "list"},
+            {"sentence"},
         )
 
     async def test_html_source_newlines_do_not_create_boundaries(self):
@@ -489,10 +815,9 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             result["text_with_graphic"],
-            '<p>The measured rate\nwas unchanged.<br class="sentence"></p>'
-            '<br class="paragraph">\n[[[G]]]\n\n'
-            '<p>Next <em>result\nremained</em> stable.<br class="sentence"></p>'
-            '<br class="paragraph">',
+            '<p>The measured rate\nwas unchanged.<br class="sentence"></p>\n'
+            '<p>Next <em>result\nremained</em> stable.<br class="sentence">'
+            '\n[[[G]]]\n</p>',
         )
 
     async def test_existing_list_breaks_are_not_duplicated(self):
@@ -504,7 +829,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             "image_id": "figure-1",
             "section_id": "Results",
             "placement_recommended": True,
-            "preferred_boundary": "B2",
+            "preferred_boundary": "B1",
             "candidates": [],
         }
         client = Mock()
@@ -522,31 +847,26 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            '<ul><li>One.<br class="sentence"></li><br class="list-item" data-x="1">'
-            '\n[[[G]]]\n</ul><br class="list" data-x="2">',
+            '<ul><li>One.<br class="sentence">\n[[[G]]]\n</li>'
+            '<br class="list-item" data-x="1"></ul><br class="list" data-x="2">',
         )
 
     async def test_breaks_are_reused_only_for_their_boundary_type(self):
         cases = [
             (
                 'First.<br class="sentence">',
-                "B2",
-                'First.<br class="sentence"><br class="paragraph">\n[[[G]]]\n',
-            ),
-            (
-                'First.<br class="paragraph">',
                 "B1",
-                'First.<br class="sentence">\n[[[G]]]\n<br class="paragraph">',
+                'First.<br class="sentence">\n[[[G]]]\n',
             ),
             (
                 'First.<br class="sentence"><br class="paragraph" data-x="1">',
-                "B2",
-                'First.<br class="sentence"><br class="paragraph" data-x="1">\n[[[G]]]\n',
+                "B1",
+                'First.<br class="sentence">\n[[[G]]]\n<br class="paragraph" data-x="1">',
             ),
             (
                 'First.<br>',
-                "B2",
-                'First.<br class="sentence"><br>\n[[[G]]]\n',
+                "B1",
+                'First.<br class="sentence">\n[[[G]]]\n<br>',
             ),
         ]
         for html, preferred, expected in cases:
@@ -579,7 +899,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             "image_id": "figure-1",
             "section_id": "Results",
             "placement_recommended": True,
-            "preferred_boundary": "B2",
+            "preferred_boundary": "B1",
             "candidates": [],
         }
         client = Mock()
@@ -597,8 +917,8 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            '<ul><li>One.<br class="sentence"></li><br class="paragraph">'
-            '<br class="list-item">\n[[[G]]]\n</ul><br class="list-item"><br class="list">',
+            '<ul><li>One.<br class="sentence">\n[[[G]]]\n</li>'
+            '<br class="paragraph"></ul><br class="list-item">',
         )
 
     async def test_nested_paragraph_and_list_item_have_separate_boundaries(self):
@@ -607,7 +927,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
             "image_id": "figure-1",
             "section_id": "Results",
             "placement_recommended": True,
-            "preferred_boundary": "B3",
+            "preferred_boundary": "B1",
             "candidates": [],
         }
         client = Mock()
@@ -625,7 +945,7 @@ class InsertionPointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             result["text_with_graphic"],
-            '<ol><li><p><strong>A &amp; B.</strong><br class="sentence"></p>'
-            '<br class="paragraph"></li><br class="list-item">\n[[[G]]]\n'
-            '</ol><br class="list">',
+            '<ol><li><p><strong>A &amp; B.</strong><br class="sentence">'
+            '\n[[[G]]]\n</p>'
+            '</li></ol>',
         )

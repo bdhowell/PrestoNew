@@ -22,6 +22,14 @@ class SizingRouteTests(unittest.TestCase):
     def payload(self, **sizing: object) -> dict:
         return {"pid": 11, "template": "arena", "sizing": sizing}
 
+    def test_rejects_non_string_templates(self) -> None:
+        for template in (None, 42, [], {}):
+            with self.subTest(template=template):
+                self.assertEqual(self.client.post(
+                    "/layout/sizing", json=self.payload() | {"template": template},
+                ).status_code, 422)
+        self.store.set_layout_sizing.assert_not_awaited()
+
     def test_saves_normalized_positions_for_the_owned_draft(self) -> None:
         self.store.set_layout_sizing.return_value = True
         response = self.client.post("/layout/sizing", json=self.payload(

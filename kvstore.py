@@ -94,6 +94,8 @@ class KVStore:
             if await cursor.fetchone() is None:
                 owner_column = sql.SQL("")
                 if parent_table is not None:
+                    if parent_key is None or parent_type is None:
+                        raise RuntimeError("parent primary key was not discovered")
                     owner_column = sql.SQL(", {} {} REFERENCES {} ({})").format(
                         sql.Identifier(parent_key),
                         sql.SQL(parent_type),

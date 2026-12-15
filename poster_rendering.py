@@ -1,14 +1,15 @@
 """Browser-measured typography for poster headers."""
 
-from io import BytesIO
 import math
-from pathlib import Path
 import re
+from io import BytesIO
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from lxml import etree, html as dom
-from playwright.async_api import Page, Route, async_playwright
 import pypdfium2
+from lxml import etree
+from lxml import html as dom
+from playwright.async_api import Page, Route, async_playwright
 
 ROOT = Path(__file__).resolve().parent
 STATIC_ROOT = ROOT / "static"
@@ -48,7 +49,10 @@ async def balance_header_widths(rendered: str, width: float) -> dict[str, float]
         raise ValueError("Poster document has no header")
     header = headers[0]
     canvases = document.xpath('//*[@id="poster-canvas"]')
-    header.getparent().remove(header)
+    header_parent = header.getparent()
+    if header_parent is None:
+        raise ValueError("Poster header has no parent")
+    header_parent.remove(header)
     for child in list(body):
         body.remove(child)
     if canvases:
@@ -126,7 +130,7 @@ async def poster_thumbnail(rendered: str, *, logo: str | None = None) -> bytes:
         ".//article[contains(concat(' ', normalize-space(@class), ' '), ' poster-document ')]"
     )
     poster = posters[0] if posters else None
-    frame = etree.Element("div", id="thumbnail-frame")
+    frame = dom.Element("div", id="thumbnail-frame")
     if poster is not None:
         poster.getparent().remove(poster)
         frame.append(poster)
@@ -140,7 +144,7 @@ async def poster_thumbnail(rendered: str, *, logo: str | None = None) -> bytes:
     body.set("style", "margin: 0; width: 640px; height: 640px; overflow: hidden;")
     head = document.find("head")
     if head is None:
-        head = etree.Element("head")
+        head = dom.Element("head")
         document.insert(document.index(body), head)
     style = etree.SubElement(head, "style")
     style.text = """
@@ -192,6 +196,9 @@ async def _render_poster(
     canvases = document.xpath('//*[@id="poster-canvas"]')
     canvas = canvases[0] if canvases else None
     print_render = canvas is not None
+    width: float | None = None
+    height: float | None = None
+    posters: list[etree._Element] = []
     if print_render:
         width, height = _editor_canvas_size(canvas)
         artwork_width = width if thumbnail else width + 2 * BLEED
@@ -206,16 +213,19 @@ async def _render_poster(
             stage = stage.getparent()
         if stage.get("id") != "poster-stage" or stage.getparent() is not container:
             raise ValueError("Poster layout has no printable stage")
-        for sibling in list(document.find("body")):
+        body = document.find("body")
+        if body is None:
+            raise ValueError("Poster document has no body")
+        for sibling in list(body):
             if sibling.get("id") != "poster-container":
-                sibling.getparent().remove(sibling)
+                body.remove(sibling)
         for sibling in list(container):
             if sibling.get("id") != "poster-stage":
                 sibling.getparent().remove(sibling)
         for sibling in list(stage):
             if sibling.get("id") != "poster-canvas":
                 sibling.getparent().remove(sibling)
-        document.find("body").set("data-print-render", "true")
+        body.set("data-print-render", "true")
         container.attrib["style"] = (
             f"display:block;width:{artwork_width}px;height:{artwork_height}px;overflow:hidden;"
             "background:var(--background-color,#fff)"
@@ -258,7 +268,7 @@ async def _render_poster(
         for name in ("layout-authors", "layout-geometry", "layout-resize"):
             script = etree.Element("script")
             script.text = (ROOT / f"static/javascript/{name}.js").read_text()
-            document.find("body").append(script)
+            document.find("body").append(script) # pyright: ignore
     else:
         posters = document.xpath(
             ".//article[contains(concat(' ', normalize-space(@class), ' '), ' poster-document ')]"
@@ -269,7 +279,9 @@ async def _render_poster(
             width, height = float(posters[0].get("data-width", "")), float(posters[0].get("data-height", ""))
         except ValueError:
             raise ValueError("Poster document has invalid print dimensions") from None
-    if not all(math.isfinite(value) and value > 0 for value in (width, height)):
+    if width is None or height is None or not all(
+        math.isfinite(value) and value > 0 for value in (width, height)
+    ):
         raise ValueError("Poster document has invalid print dimensions")
 
     if not thumbnail:
@@ -304,7 +316,10 @@ async def _render_poster(
                 etree.SubElement(marks, "line", x1=str(x1), y1=str(y), x2=str(x2), y2=str(y))
         marks.set("stroke", "black")
         marks.set("stroke-width", "1")
-        document.find("body").append(marks)
+        body = document.find("body")
+        if body is None:
+            raise ValueError("Poster document has no body")
+        body.append(marks)
     else:
         media_width, media_height = width, height
 
@@ -393,7 +408,10 @@ async def _render_poster(
                     raise ValueError("Poster PDF must contain exactly one page")
                 pdf_page = result[0]
                 try:
-                    left, bottom, right, top = pdf_page.get_mediabox()
+                    mediabox = pdf_page.get_mediabox()
+                    if mediabox is None:
+                        raise ValueError("Poster PDF page has no mediabox")
+                    left, bottom, right, top = mediabox
                     points_per_pixel = 72 / 96
                     bleed_inset = MARK_AREA * points_per_pixel
                     trim_inset = (MARK_AREA + BLEED) * points_per_pixel

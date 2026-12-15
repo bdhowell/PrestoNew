@@ -1,47 +1,86 @@
-import os
+"""
+Autoposter module for analyzing page layout and determining suitable graphics.
+"""
+
 import json
+import os
 import re
+from collections import namedtuple
+from contextlib import nullcontext
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
+from typing import cast
 
 import openai
+import psycopg
+from openai.types.responses import ResponseInputContentParam, ResponseInputParam
+from psycopg.rows import class_row
+from starlette.concurrency import run_in_threadpool
 
+import content
+import graphics
+import illustration
 import posters
+import source_processing
+import upscaler
+import visionlegibility
+from magic import CSS_PX_PER_INCH, Page, _poster_page
 
-from magic import Page, _poster_page
+
+@dataclass
+class SourceRow:
+    sid: int
+    pid: int
+    kind: str
+    parent: int | None
+    text: str | None
+    description: str | None
+    extracted: bool
+    size: int
+    height: int | None
+    width: int | None
+    dpi: float | None
+    complexity: float | None
+    legibility: float | None
+    fileid: str | None
+    storage_uri: str | None
+    hash: str | None
+    filename: str | None
+    mimetype: str
+    added: str
+    updated: str
+    usable: bool
+    search_vector: str | None
+    embedding: list[float] | None
 
 
-# state constants
+FAVOR_SQUARE = 0
+FAVOR_HORIZONTAL = 1
+FAVOR_VERTICAL = 2
 
-FONT_SIZE_GROWING = 1
-FONT_SIZE_SHRINKING = 2
-
-LINE_SPACING_INCREASING = 3
-LINE_SPACING_DECREASING = 4
-
-SENTENCE_SEPARATION_INCREASING = 5
-SENTENCE_SEPARATION_DECREASING = 6
-
-BR_DISPLAY_BLOCK = 7
-BR_SPACING_INCREASING = 8
-BR_SPACING_DECREASING = 9
-
-RESULTS_GRAPHIC_GROWING = 10
-RESULTS_GRAPHIC_SHRINKING = 11
-
-METHODS_GRAPHIC_GROWING = 12
-METHODS_GRAPHIC_SHRINKING = 13
+MIN_LEGIBLE_SCALE = 0.1
+ACCEPTABLE_SCORE_THRESHOLD = 0.5
 
 STANDARD_CRITICAL_SECTIONS = ['results','methods']
 
-CRITICAL_SECTIONS = {
-    'alternate' : ['results'],
-    'arena' : STANDARD_CRITICAL_SECTIONS,
-    'center' : STANDARD_CRITICAL_SECTIONS,
-    'vertical' : STANDARD_CRITICAL_SECTIONS
-}
+HORIZONTAL_ASPECT = 1.1
+VERTICAL_ASPECT = 0.9
 
+CSS_PIXELS_PER_INCH = float(os.environ.get('CSS_PIXELS_PER_INCH', '96.0'))
+GENERATED_IMAGE_INSET = float(os.environ.get('GENERATED_IMAGE_INSET', '32.0')) # pixels to inset from generated image dimensions
+UPSCALE_MAX_HEIGHT_RATIO = float(os.environ.get('UPSCALE_MAX_HEIGHT_RATIO', '2.0')) # maximum allowed height ratio for upscaling images
+SOURCE_TYPE = [ 'math_expression', 'math', 'table', 'chart', 'image', 'diagram', 'svg' ] # worst-to-best order
+SOURCE_TYPE_SCALE = FAVOR_VERTICAL + 1 # radix arithmetic for kind ranking based on source
+
+_INLINE_CLOSING_TAG = re.compile(
+    r"</(?:a|abbr|b|cite|code|em|i|mark|s|small|span|strong|sub|sup|u)\s*>",
+    re.IGNORECASE,
+)
+_BREAK_TAG = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
+
+
+RankedSource = namedtuple("RankedSource", ["source", "kind", "favor", "score"])
 
 
 async def compute_space(page: Page, section: str):
@@ -68,7 +107,7 @@ def wants_graphic(sections: dict, section: str):
 
     graphical_percentage = graphical / dimensional * 100
 
-    return graphical_percentage < float(os.getenv('GRAPHIC_THRESHOLD', 30))
+    return graphical_percentage < float(os.getenv('GRAPHIC_THRESHOLD', '30.0'))
 
 async def analyze_layout(page: Page):
     # get space for each section
@@ -117,8 +156,6 @@ class _SectionTextParser(HTMLParser):
         self.characters: list[str] = []
         self.ends: list[int] = []
         self.boundaries: dict[int, tuple[int, str, bool]] = {}
-        self.structural_boundaries: list[tuple[int, int, str]] = []
-        self.list_boundaries: list[tuple[int, int, bool]] = []
         self.has_html_tags = False
         self.atomic_tag: str | None = None
         self.atomic_depth = 0
@@ -181,10 +218,6 @@ class _SectionTextParser(HTMLParser):
             kind = _break_kind(attrs)
             if kind == "sentence":
                 self._append(" ", end)
-            else:
-                self._boundary(end, kind, True)
-        elif tag in ("ol", "ul"):
-            self.list_boundaries.append((len(self.characters), self._offset(), False))
 
     def handle_startendtag(self, tag, attrs):
         if self.atomic_tag:
@@ -193,7 +226,8 @@ class _SectionTextParser(HTMLParser):
         if self.atomic_tag == tag:
             self.atomic_tag = None
             self.atomic_depth = 0
-            self._append("\ufffc", self._offset() + len(self.get_starttag_text()))
+            start_tag = self.get_starttag_text()
+            self._append("\ufffc", self._offset() + len(start_tag or ""))
 
     def handle_endtag(self, tag):
         self.has_html_tags = True
@@ -206,19 +240,7 @@ class _SectionTextParser(HTMLParser):
                     self._append("\ufffc", end)
             return
         if tag in ("p", "div", "li"):
-            kind = "list-item" if tag == "li" else "paragraph"
-            self.structural_boundaries.append((len(self.characters), end, kind))
-            self._boundary(end, kind)
-        elif tag in ("ol", "ul"):
-            self.list_boundaries.append((len(self.characters), end, True))
-            self._boundary(end, "list")
-
-
-_INLINE_CLOSING_TAG = re.compile(
-    r"</(?:a|abbr|b|cite|code|em|i|mark|s|small|span|strong|sub|sup|u)\s*>",
-    re.IGNORECASE,
-)
-_BREAK_TAG = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
+            self._boundary(end, "paragraph")
 
 
 class _BreakParser(HTMLParser):
@@ -229,7 +251,7 @@ class _BreakParser(HTMLParser):
         self.handle_starttag(tag, attrs)
 
 
-def _existing_break_after(html: str, offset: int, kind: str) -> tuple[int | None, int]:
+def _existing_break_after(html: str, offset: int) -> int | None:
     position = offset
     while True:
         remaining = html[position:]
@@ -238,16 +260,14 @@ def _existing_break_after(html: str, offset: int, kind: str) -> tuple[int | None
         if not closing:
             break
         position = closing.end()
-    insertion_offset = offset
     while existing := _BREAK_TAG.match(html, position):
         parser = _BreakParser()
         parser.feed(existing.group())
-        if getattr(parser, "kind", None) == kind:
-            return existing.end(), insertion_offset
-        insertion_offset = existing.end()
-        position = insertion_offset
+        if getattr(parser, "kind", None) == "sentence":
+            return existing.end()
+        position = existing.end()
         position += len(html[position:]) - len(html[position:].lstrip())
-    return None, insertion_offset
+    return None
 
 
 def _after_inline_closings(html: str, offset: int) -> int:
@@ -281,19 +301,14 @@ def tag_brs(section_text: str) -> _TaggedSection:
     paragraphs: list[dict[str, object]] = []
     labels: list[tuple[int, str]] = []
     additions: list[tuple[int, str, str | None]] = []
-    covered_structural_offsets: set[int] = set()
 
-    def add_boundary(offset: int, kind: str, boundary_id: str, existing: bool = False):
-        if kind == "sentence":
-            offset = _after_inline_closings(html, offset)
-        if existing:
-            existing_end, insertion_offset = offset, offset
-        else:
-            existing_end, insertion_offset = _existing_break_after(html, offset, kind)
+    def add_sentence_boundary(offset: int, boundary_id: str):
+        offset = _after_inline_closings(html, offset)
+        existing_end = _existing_break_after(html, offset)
         if existing_end is not None:
             additions.append((existing_end, "", boundary_id))
         else:
-            additions.append((offset if kind == "sentence" else insertion_offset, f'<br class="{kind}">', boundary_id))
+            additions.append((offset, '<br class="sentence">', boundary_id))
 
     for paragraph_match in re.finditer(r"[^\r\n]+", text):
         raw_paragraph = paragraph_match.group(0)
@@ -342,56 +357,11 @@ def tag_brs(section_text: str) -> _TaggedSection:
             candidates.append(candidate)
             sentences.append(sentence_data)
             labels.append((paragraph_offset + sentence_end, f" [{boundary_id}:sentence]"))
-            add_boundary(parser.ends[paragraph_offset + sentence_end - 1], "sentence", boundary_id)
+            add_sentence_boundary(parser.ends[paragraph_offset + sentence_end - 1], boundary_id)
 
-        boundary_id = f"B{len(candidates) + 1}"
         paragraph_end = paragraph_offset + len(paragraph)
-        parsed_paragraph["boundary_id"] = boundary_id
         parsed_paragraph["character_end"] = paragraph_end
         paragraphs.append(parsed_paragraph)
-        separator = parser.boundaries.get(paragraph_match.end())
-        boundary_offset, boundary_type, existing = (
-            separator if separator else (_after_inline_closings(html, parser.ends[paragraph_end - 1]), "paragraph", False)
-        )
-        candidate = {
-            "boundary_id": boundary_id,
-            "boundary_type": boundary_type,
-            "character_offset": paragraph_end,
-            "paragraph_index": paragraph_index,
-            "context": paragraph,
-        }
-        candidates.append(candidate)
-        labels.append((paragraph_end, f" [{boundary_id}:{boundary_type}]"))
-        add_boundary(boundary_offset, boundary_type, boundary_id, existing)
-        if separator and not existing:
-            covered_structural_offsets.add(boundary_offset)
-
-    for text_offset, html_offset, boundary_type in parser.structural_boundaries:
-        if html_offset in covered_structural_offsets:
-            continue
-        boundary_id = f"B{len(candidates) + 1}"
-        candidates.append({
-            "boundary_id": boundary_id,
-            "boundary_type": boundary_type,
-            "character_offset": text_offset,
-            "context": "",
-        })
-        labels.append((text_offset, f" [{boundary_id}:{boundary_type}]"))
-        add_boundary(html_offset, boundary_type, boundary_id)
-
-    for text_offset, html_offset, is_end in parser.list_boundaries:
-        boundary_id = f"B{len(candidates) + 1}"
-        candidates.append({
-            "boundary_id": boundary_id,
-            "boundary_type": "list",
-            "character_offset": text_offset,
-            "context": "",
-        })
-        labels.append((text_offset, f" [{boundary_id}:list]"))
-        if is_end:
-            add_boundary(html_offset, "list", boundary_id)
-        else:
-            additions.append((html_offset, "", boundary_id))
 
     parts = []
     boundary_parts = {}
@@ -458,7 +428,7 @@ async def find_insertion_point(page: Page, section: str, graphic):
     placement_prompt = """
 You evaluate placement of a scientific graphic in a poster section.
 The supplied text contains every permissible candidate at a labeled
-sentence, paragraph, list-item, or list boundary. The labels are not text belonging to
+sentence boundary. The labels are not text belonging to
 the poster.
 
 Score each candidate from 0 to 100 for:
@@ -467,8 +437,6 @@ Score each candidate from 0 to 100 for:
 3. Preservation of narrative continuity.
 4. Sufficient explanatory context before the graphic.
 5. Comprehension value.
-6. Paragraph boundaries over sentence boundaries when approximately equivalent.
-7. Embedded list <ul>, <ol>, and table <table> boundaries, especially upper boundaries, over sentence and paragraph boundaries when approximately equivalent.
 
 Recommend a placement only if the graphic is sufficiently relevant.
 Do not rewrite the text, invent a boundary, or consider layout geometry.
@@ -498,7 +466,9 @@ Return JSON only.
 
     source["image_id"] = str(image_id)
 
-    content = [{"type": "input_text", "text": json.dumps(source, ensure_ascii=False)}]
+    content: list[ResponseInputContentParam] = [
+        {"type": "input_text", "text": json.dumps(source, ensure_ascii=False)}
+    ]
     if graphic_url:
         content.insert(0, {"type": "input_image", "image_url": graphic_url, "detail": "high"})
 
@@ -517,7 +487,7 @@ Return JSON only.
                     "additionalProperties": False,
                     "properties": {
                         "boundary_id": {"type": "string"},
-                        "boundary_type": {"type": "string", "enum": ["sentence", "paragraph", "list-item", "list"]},
+                        "boundary_type": {"type": "string", "enum": ["sentence"]},
                         "score": {"type": "integer", "minimum": 0, "maximum": 100},
                         "reason": {"type": "string"},
                     },
@@ -532,11 +502,12 @@ Return JSON only.
     }
 
     model = os.getenv("OPENAI_POSTER_MODEL", "gpt-4.1")
+    response_input: ResponseInputParam = [{"role": "user", "content": content}]
     async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
         response = await client.responses.create(
             model=model,
             instructions=placement_prompt,
-            input=[{"role": "user", "content": content}],
+            input=response_input,
             text={
                 "format": {
                     "type": "json_schema",
@@ -572,7 +543,323 @@ Return JSON only.
     result["text_with_graphic"] = text_with_graphic
     return result
 
+def toggle_br_explosion(layout):
+    # if layout['attributes']['explodebr'] is True then invert it.
+    if 'explodebr' in layout['body'].get('class', ''):
+        layout['body']['class'].remove('explodebr')
+        return False
 
+    layout['body'].setdefault('class', []).append('explodebr')
+    return True
+
+
+def is_square(aspect_ratio: float):
+    return VERTICAL_ASPECT <= aspect_ratio <= HORIZONTAL_ASPECT
+    
+def is_horizontal(aspect_ratio: float):
+    return aspect_ratio > HORIZONTAL_ASPECT
+
+def is_vertical(aspect_ratio: float):
+    return aspect_ratio < VERTICAL_ASPECT
+
+def favor_horizontal(aspect_ratio: float):
+    if is_horizontal(aspect_ratio):
+        return 2
+
+    if is_square(aspect_ratio):
+        return 1
+
+    return 0
+
+def favor_vertical(aspect_ratio: float):
+    if is_vertical(aspect_ratio):
+        return 2
+
+    if is_square(aspect_ratio):
+        return 1
+
+    return 0
+
+def favor_square(aspect_ratio: float):
+    if is_square(aspect_ratio):
+        return 2
+    
+    return 1
+
+
+def is_legible_at_scale(source: SourceRow, scale: float, image: bytes) -> bool:
+    if source.width is None or source.height is None:
+        raise ValueError("Source dimensions are required for legibility testing.")
+    width_inches = source.width * scale / CSS_PX_PER_INCH
+    height_inches = source.height * scale / CSS_PX_PER_INCH
+    threshold = graphics.legibility_threshold() * 100
+    score = visionlegibility.estimate_legibility(image, width_inches, height_inches)
+    return score >= threshold
+
+# Find a suitable graphic for a given poster section based on aspect ratio and other criteria.
+
+async def find_suitable_graphic(
+    uid: int | dict,
+    pid: int | Page | str | None = None,
+    page: Page | str | None = None,
+    section: str | None = None,
+    generate: str | None = None,
+):
+    # Handle the case where uid is a layout dictionary containing _uid, _pid, and _page.
+    if isinstance(uid, dict):
+        layout = uid
+        section = pid if isinstance(pid, str) else section
+        uid_value = layout["_uid"]
+        pid_value = layout.get("_pid")
+        page_value = layout["_page"]
+        if not isinstance(uid_value, int) or not isinstance(pid_value, int):
+            raise TypeError("uid and pid must be integers.")
+        uid = uid_value
+        pid = pid_value
+        page = cast(Page | str, page_value)
+    if not isinstance(pid, int):
+        raise TypeError("pid must be an integer.")
+    if page is None or section is None:
+        raise TypeError("page and section are required.")
+    if not hasattr(page, "evaluate"):
+        raise TypeError("page must provide evaluate().")
+    if not isinstance(uid, int):
+        raise TypeError("uid must be an integer.")
+    page = cast(Page, page)
+
+    # Get the aspect ratio and contentdimensions of the section element on the page.   
+    section_ar = await page.evaluate("""
+(section) => { 
+    const sectionElement = document.querySelector('#' + section);
+    if (!sectionElement) return null;
+    
+    const style = getComputedStyle(sectionElement);
+    const contentWidth  = sectionElement.clientWidth  - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const contentHeight = sectionElement.clientHeight - parseFloat(style.paddingTop)  - parseFloat(style.paddingBottom);
+
+    return {
+        aspect_ratio: contentWidth / contentHeight,
+        width: contentWidth,
+        height: contentHeight
+    }
+}
+""", section.casefold())
+
+    # Ensure that the section element was successfully found and has valid content dimensions.
+    if section_ar is None:
+        raise RuntimeError(f"Section '{section}' could not be found.")
+
+    # Ensure that the section element has non-zero content dimensions.
+    if section_ar["width"] <= 0 or section_ar["height"] <= 0:
+        raise RuntimeError(f"Section '{section}' has no rendered content dimensions.")
+
+    # Determine the ratio favoring type based on the section's aspect ratio.
+    if is_square(section_ar["aspect_ratio"]):
+        favor = FAVOR_SQUARE
+    elif is_horizontal(section_ar["aspect_ratio"]):
+        favor = FAVOR_HORIZONTAL
+    else: # is_vertical(section_ar["aspect_ratio"]):
+        favor = FAVOR_VERTICAL
+
+    # Connect to the database and fetch suitable sources for the given poster, section, and user.
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor(binary=True, row_factory=class_row(SourceRow)) as cur:
+        cur.execute("""
+SELECT s.*
+  FROM source s JOIN poster p USING (pid)
+ WHERE s.kind IN ('svg', 'image', 'chart', 'table', 'diagram')
+   AND s.pid = %s
+   AND s.usable
+   AND (s.kind = 'svg' OR s.complexity <= %s)
+   AND s.legibility >= %s
+   AND poster_access(p.uid, p.pid, %s, TRUE)
+   AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)
+""", (pid, graphics.complexity_threshold(), graphics.legibility_threshold(), uid))
+
+        items = []
+        kind_rank = -1
+        # client = None
+
+        # rank each graphic, favoring by kind and those that generally match the section's aspect ratio
+        for source in cur.fetchall():
+            # Determine the kind rank for the current graphic source based on its type.
+            kind_rank = SOURCE_TYPE.index(source.kind) * SOURCE_TYPE_SCALE if source.kind in SOURCE_TYPE else -1
+
+            if kind_rank == -1:
+                continue
+            if source.width is None or source.height is None or source.width <= 0 or source.height <= 0:
+                continue
+
+            # Calculate the aspect ratio of the current source.
+            aspect = (source.width or 0) / (source.height or 1)
+
+            # Determine the favor rank based on the section's aspect ratio and the graphic source's aspect ratio.
+            if favor == FAVOR_SQUARE:
+                favor_rank = favor_square(aspect)
+            elif favor == FAVOR_HORIZONTAL:
+                favor_rank = favor_horizontal(aspect)
+            else: # FAVOR_VERTICAL:
+                favor_rank = favor_vertical(aspect)
+
+            # Accumulate the ranked graphic source into the items list.
+            items.append(RankedSource(
+                source=source,
+                kind=kind_rank,
+                favor=favor_rank,
+                score=kind_rank * SOURCE_TYPE_SCALE + favor_rank
+            ))
+
+        # Sort the items by their score in descending order to prioritize the highest-ranked graphic sources.
+        items.sort(key=lambda x: x.score, reverse=True)
+
+        # If no suitable items were found or the top-scoring item is below the acceptable score threshold: generate a new illustration(?)
+        generated_preview = None
+        if (not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD) and generate:
+            if not isinstance(pid, int):
+                raise TypeError("pid is required to save a generated illustration.")
+            general_source_content = (await content.store().source_text(uid, pid)).text
+            # Retrieve the section content for prompting the generation of a new illustration.
+            with conn.cursor(binary=True) as texts:
+                texts.execute("""
+SELECT t.content
+  FROM poster p, section t
+ WHERE t.which = %s
+   AND t.pid = p.pid
+   AND p.uid = %s
+   AND p.pid = %s
+""", ({"methods": "materials and methods"}.get(section.casefold(), section.casefold()), uid, pid))
+                found = texts.fetchone()
+                if not found or not general_source_content:
+                    raise RuntimeError("Required source content not found.")
+                section_content, = found
+
+                # Generate a new illustration using the retrieved content and section aspect ratio.
+                async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
+                    _, image = await illustration.generate_illustration(
+                        client=client,
+                        general_source_content=general_source_content,
+                        section_name=section,
+                        section_content=section_content,
+                        style_reference=posters.Path("style_reference.png"),
+                        width_inches=section_ar["width"] - GENERATED_IMAGE_INSET,
+                        height_inches=section_ar["height"] - GENERATED_IMAGE_INSET,
+                    )
+
+                # Save the generated illustration to the content store and retrieve its source record.
+                width, height, generated_preview = await run_in_threadpool(
+                    source_processing.generated_svg_preview, image,
+                )
+                saved = await content.store().add_generated_svg(
+                    uid, pid, image, width, height, generated_preview,
+                )
+                cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
+                generated_source = cur.fetchone()
+                if generated_source is None:
+                    raise RuntimeError("Generated illustration source could not be found.")
+                items = [RankedSource(source=generated_source, kind=0, favor=0, score=ACCEPTABLE_SCORE_THRESHOLD)]
+
+        # Sort candidate images by their score in descending order.
+        items.sort(key=lambda x: x.score, reverse=True)
+
+        # try top-scoring candidates
+        filtered = []
+        for item in items:
+            if not item.source.width or not item.source.height or item.source.width < 0 or item.source.height < 0:
+                continue
+
+            # Use a binary search to find the minimum legible scale for the image
+            max_scale = min(section_ar["width"] / item.source.width, section_ar["height"] / item.source.height)
+            lower, upper = 0.0, max_scale
+            scale = max_scale
+            best = None
+            if item.source.kind == "svg":
+                if generated_preview is not None:
+                    preview = generated_preview
+                else:
+                    data = await content.store().source_file(uid, item.source.sid)
+                    if not data:
+                        raise ValueError("Source file not found.")
+                    preview = await run_in_threadpool(
+                        upscaler._tool,
+                        ["rsvg-convert", "--width", "2048", "--height", "2048",
+                         "--keep-aspect-ratio", "--format", "png"],
+                        data[0], "install librsvg",
+                    )
+            for _ in range(12):
+                if item.source.kind == "svg":
+                    legible = await run_in_threadpool(
+                        is_legible_at_scale, item.source, scale, preview
+                    )
+                    if legible:
+                        best = (item.source, scale)
+                        upper = scale
+                    else:
+                        if scale == max_scale:
+                            break
+                        lower = scale
+                    scale = (lower + upper) / 2
+                    continue
+
+                # Calculate the scaled dimensions of the image at the current scale
+                scaled_height = item.source.height * scale
+                scaled_width  = item.source.width  * scale
+
+                # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
+                cur.execute("""
+SELECT *
+  FROM source
+ WHERE width >= %s
+   AND height >= %s
+   AND parent = %s""", (scaled_width, scaled_height, item.source.sid))
+                existing = cur.fetchone()
+
+                if existing:
+                    data = await content.store().source_file(uid, existing.sid)
+                    if not data:
+                        raise ValueError("Source file not found.")
+                    image = data[0]
+                    showing = existing
+                else:
+                    # Use Scott's up-scaler
+                    data = await content.store().source_file(uid, item.source.sid)
+
+                    if not data:
+                        raise ValueError("Source file not found.")
+
+                    upscaled = await run_in_threadpool(
+                        upscaler.upscale, data=data[0],
+                        scale=min(scale, upscaler.MAX_SCALE),
+                        dpi=150,
+                        method="swin2sr",
+                        check=True,
+                        strict=False,
+                    )
+                    image = upscaled.png
+
+                # Check if the image is legible at the current scale
+                legible = await run_in_threadpool(
+                    is_legible_at_scale, item.source, scale, image
+                )
+
+                if not existing:
+                    showing = await content.store().add_upscaled(
+                        uid, item.source.sid, data[0], image,
+                        upscaled.size, upscaled.scale,
+                    )
+                if legible:
+                    best = (showing, scale)
+                    upper = scale
+                else: # IF NOT LEGIBLE
+                    if scale == max_scale:
+                        break
+                    lower = scale
+                scale = (lower + upper) / 2
+
+            if best is not None:
+                filtered.append(best)
+
+    return filtered or None
+
+    
 def adjust_critical_section(layout, section: str):
     pass
 
@@ -586,37 +873,28 @@ def adjust_optional_section(layout, section: str):
     pass
 
 
-def toggle_br_explosion(layout):
-    # if layout['attributes']['explodebr'] is True then invert it.
-    if 'explodebr' in layout['body'].get('class', ''):
-        layout['body']['class'].remove('explodebr')
-        return False
 
-    layout['body'].setdefault('class', []).append('explodebr')
-    return True
 
-def find_suitable_graphic(layout, section: str):
+                # CAN THE SECTION'S CONTENT BE FURTHER SUMMARIZED BECAUSE OF THE IMAGE'S CONTRIBUTION TO UNDERSTANDING?
+                # IF SO, USE THE FURTHER SUMMARIZED CONTENT IN SECTION
+
+async def find_space(layout, section: str):
     return None
 
 
 
-
-
 async def autofit(pid: int, page: Page | None = None, *, uid: int):
-    poster = await posters.store().get(uid, pid)
+    # poster = await posters.store().get(uid, pid)
 
-    from contextlib import nullcontext
-
-    async with (nullcontext(page) if page is not None else _poster_page(pid, uid=uid)) as page:
-        layout_analysis = await analyze_layout(page)
+    async with (nullcontext(page) if page is not None else _poster_page(pid, uid=uid)) as context:
+        layout_analysis = await analyze_layout(context)
         for critical_section in STANDARD_CRITICAL_SECTIONS:
-            adjust_critical_section(page, critical_section)
+            adjust_critical_section(context, critical_section)
         for regular_section in ['Introduction', 'Discussion', 'Conclusion']:
-            adjust_regular_section(layout_analysis, regular_section)
+            adjust_regular_section(context, regular_section)
         for optional_section in ['Abstract', 'Acknowledgements', 'Literature Cited', 'Further Information']:
-            adjust_optional_section(layout_analysis, optional_section)
+            adjust_optional_section(context, optional_section)
         return layout_analysis
-
 
 async def autoposter(pid: int, *, uid: int):
     poster = await posters.store().get(uid, pid)
@@ -625,14 +903,18 @@ async def autoposter(pid: int, *, uid: int):
 
     async with _poster_page(pid, uid=uid) as page:
         layout_analysis = await analyze_layout(page)
+        layout_analysis["_uid"] = uid
+        layout_analysis["_pid"] = pid
+        layout_analysis["_page"] = page
 
         if wants_graphic(layout_analysis, 'results'):
-            suitable_graphic = find_suitable_graphic(layout_analysis, 'Results')
+            suitable_graphic = await find_suitable_graphic(layout_analysis, 'Results')
             if suitable_graphic:
-                if ip := await find_insertion_point(page, 'Results', suitable_graphic):
+                if ip := await find_insertion_point(page, 'Results', suitable_graphic[0][0]):
                     if ip["placement_recommended"]:
+                        
                         # INSERT THE GRAPHIC HERE
-                        # ENLARGE THE GRAPHIC ACCORDING TO THE EXISTING LIMITS
+                        # SIZE THE GRAPHIC ACCORDING TO THE EXISTING LIMITS
                         pass
                     else:
                         # Could not find a suitable insertion point
@@ -645,9 +927,9 @@ async def autoposter(pid: int, *, uid: int):
                 pass
 
         if wants_graphic(layout_analysis, 'methods'):
-            suitable_graphic = find_suitable_graphic(layout_analysis, 'Methods')
+            suitable_graphic = await find_suitable_graphic(layout_analysis, 'Methods')
             if suitable_graphic:
-                await find_insertion_point(page, 'Methods', suitable_graphic)
+                await find_insertion_point(page, 'Methods', suitable_graphic[0][0])
     await autofit(pid, uid=uid)
 
     return True

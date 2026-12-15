@@ -61,6 +61,27 @@ class PasswordAndLinkTests(unittest.TestCase):
                 users.check_link(users.CONFIRMATION_PURPOSE, expired, expired_token, 3600)
             )
 
+    def test_links_accept_naive_database_timestamp_as_utc(self) -> None:
+        recovery = datetime.now(timezone.utc).replace(tzinfo=None)
+        user = users.User(7, "Ada", "ada", "ada@example.com", "hash", recovery, None)
+        with patch.dict(os.environ, {"SECRET_KEY": SECRET}):
+            token = users.link_token(users.CONFIRMATION_PURPOSE, user)
+            self.assertTrue(users.check_link(users.CONFIRMATION_PURPOSE, user, token, 60))
+
+    def test_links_accept_recovery_in_another_utc_offset(self) -> None:
+        recovery = datetime.now(timezone(timedelta(hours=-5)))
+        user = users.User(7, "Ada", "ada", "ada@example.com", "hash", recovery, None)
+        with patch.dict(os.environ, {"SECRET_KEY": SECRET}):
+            token = users.link_token(users.CONFIRMATION_PURPOSE, user)
+            self.assertTrue(users.check_link(users.CONFIRMATION_PURPOSE, user, token, 60))
+
+    def test_links_reject_future_recovery_timestamps(self) -> None:
+        recovery = datetime.now(timezone.utc) + timedelta(seconds=30)
+        user = users.User(7, "Ada", "ada", "ada@example.com", "hash", recovery, None)
+        with patch.dict(os.environ, {"SECRET_KEY": SECRET}):
+            token = users.link_token(users.CONFIRMATION_PURPOSE, user)
+            self.assertFalse(users.check_link(users.CONFIRMATION_PURPOSE, user, token, 60))
+
     def test_links_require_a_strong_secret(self) -> None:
         user = users.User(7, "Ada", "ada", "ada@example.com", "hash", datetime.now(timezone.utc), None)
         with patch.dict(os.environ, {"SECRET_KEY": "short"}):
