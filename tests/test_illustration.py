@@ -6,6 +6,9 @@ from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock
 
+from openai.lib._pydantic import to_strict_json_schema
+from pydantic import ValidationError
+
 from illustration import (
     IllustrationSpec,
     IMAGE_COMPLEXITY,
@@ -35,6 +38,39 @@ def make_spec(**overrides):
 
 
 class IllustrationTests(IsolatedAsyncioTestCase):
+    def test_analysis_schema_has_only_closed_required_objects(self):
+        schema = to_strict_json_schema(IllustrationSpec)
+        objects = []
+
+        def check(value):
+            if isinstance(value, dict):
+                if value.get("type") == "object":
+                    objects.append(value)
+                    self.assertIs(value.get("additionalProperties"), False)
+                    self.assertEqual(
+                        set(value.get("required", [])),
+                        set(value.get("properties", {})),
+                    )
+                for nested in value.values():
+                    check(nested)
+            elif isinstance(value, list):
+                for nested in value:
+                    check(nested)
+
+        check(schema)
+        self.assertGreaterEqual(len(objects), 3)
+
+    def test_chart_models_reject_extra_fields(self):
+        for chart in (
+            {"unexpected": 1},
+            {"series": [{"label": "Response", "unexpected": 1}]},
+            {"series": [{"label": "Response", "values": [True]}]},
+            {"series": [{"label": "Response", "values": ["1"]}]},
+            {"bins": True},
+        ):
+            with self.subTest(chart=chart), self.assertRaises(ValidationError):
+                make_spec(chart_specification=chart)
+
     def test_choose_image_size(self):
         for width, height, expected in (
             (10, 8, "960x768"),
@@ -271,6 +307,14 @@ class IllustrationTests(IsolatedAsyncioTestCase):
             ("histogram", {
                 "bins": 2,
                 "series": [{"label": "Measurements", "values": [1, 2, 3]}],
+            }),
+            ("histogram", {
+                "chart_type": None,
+                "bins": None,
+                "series": [{
+                    "label": "Measurements", "values": [1, 2, 3],
+                    "uncertainty": None,
+                }],
             }),
             ("box_plot", {
                 "series": [

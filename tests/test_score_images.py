@@ -1,4 +1,8 @@
+import contextlib
+import io
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import score_images
@@ -24,8 +28,35 @@ class ScoreImagesTests(unittest.TestCase):
         self.assertFalse(result["suitable"])
         self.assertIsNone(result["complexity"])
 
-    def test_svg_is_recognized_as_a_direct_image(self) -> None:
-        self.assertIn(".svg", score_images.IMAGE_SUFFIXES)
+    def test_standalone_svg_is_unsupported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "figure.SVG"
+            path.write_bytes(b"<svg/>")
+            stderr = io.StringIO()
+            with (
+                patch("sys.argv", ["score_images.py", str(path)]),
+                contextlib.redirect_stderr(stderr),
+                self.assertRaises(SystemExit) as exit_error,
+            ):
+                score_images.main()
+
+        self.assertEqual(exit_error.exception.code, 1)
+        self.assertIn("This document type is not supported.", stderr.getvalue())
+
+    def test_document_svg_uses_extracted_raster(self) -> None:
+        asset = score_images.processing.Asset(
+            "figure.svg", b"<svg/>", "image/svg+xml", "svg", description_image=b"raster",
+        )
+        with (
+            patch("score_images.processing.extract",
+                  return_value=score_images.processing.Processed(assets=[asset])),
+            patch("score_images.score", return_value={"suitable": True}) as score,
+            patch.object(Path, "read_bytes", return_value=b"document"),
+        ):
+            result = score_images.from_document(Path("paper.pdf"), None)
+
+        score.assert_called_once_with("figure.svg", b"<svg/>", "image/svg+xml", b"raster", None, None)
+        self.assertEqual(result, [{"suitable": True, "kind": "svg"}])
 
     def test_main_handles_missing_module_docstring(self) -> None:
         with (
