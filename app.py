@@ -11,6 +11,9 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
 import editing
 import layout
 import magic
@@ -18,7 +21,7 @@ from content import SourceFiles
 from identity import identity_context
 from memory import memory_context
 from posters import poster_context
-from routers import (  # (loaded after .env so routers see its settings)
+from routers import (
     account,
     conferences,
     content,
@@ -29,9 +32,6 @@ from routers import (  # (loaded after .env so routers see its settings)
     wikkit,
 )
 from sessions import RedisSessionMiddleware, configured_session_store
-
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
 
 
 @asynccontextmanager
