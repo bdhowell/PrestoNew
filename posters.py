@@ -710,7 +710,7 @@ class PosterStore:
         async with connection:
             cursor = await connection.execute(
                 "UPDATE poster p SET fonts = %s, updated = now() "
-                "WHERE p.uid = %s AND p.pid = %s AND NOT EXISTS "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND NOT EXISTS "
                 "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) RETURNING p.pid",
                 (fonts, uid, pid),
             )
