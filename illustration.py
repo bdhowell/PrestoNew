@@ -214,13 +214,16 @@ def _extend_illustration_background(
     original.set("height", str(content_height))
     original.set("preserveAspectRatio", "xMidYMid meet")
     svg_namespace = "http://www.w3.org/2000/svg"
+    crop_x = (canvas_width - content_width) / 2
+    crop_y = (canvas_height - content_height) / 2
     canvas = ET.Element(f"{{{svg_namespace}}}svg", {
-        "width": f"{canvas_width:g}pt",
-        "height": f"{canvas_height:g}pt",
-        "viewBox": f"0 0 {canvas_width:g} {canvas_height:g}",
+        "width": f"{content_width:g}pt",
+        "height": f"{content_height:g}pt",
+        "viewBox": f"{crop_x:g} {crop_y:g} {content_width:g} {content_height:g}",
     })
     ET.SubElement(canvas, f"{{{svg_namespace}}}rect", {
-        "width": "100%", "height": "100%", "fill": "white",
+        "x": f"{crop_x:g}", "y": f"{crop_y:g}",
+        "width": f"{content_width:g}", "height": f"{content_height:g}", "fill": "white",
     })
     canvas.append(original)
     return ET.tostring(canvas, encoding="utf-8", xml_declaration=True)
