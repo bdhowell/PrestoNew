@@ -651,7 +651,7 @@ async def find_suitable_graphic(
         height: contentHeight
     }
 }
-""", section)
+""", section.casefold())
 
     # Ensure that the section element was successfully found and has valid content dimensions.
     if section_ar is None:
