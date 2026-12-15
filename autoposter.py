@@ -788,34 +788,38 @@ SELECT *
                 existing = cur.fetchone()
 
                 if existing:
-                    # Use the existing upscaled version
-                    best = (existing, scale)
-                    break
+                    data = await content.store().source_file(uid, existing.sid)
+                    if not data:
+                        raise ValueError("Source file not found.")
+                    image = data[0]
+                    showing = existing
+                else:
+                    # Use Scott's up-scaler
+                    data = await content.store().source_file(uid, item.source.sid)
 
-                # Use Scott's up-scaler
-                data = await content.store().source_file(uid, item.source.sid)
+                    if not data:
+                        raise ValueError("Source file not found.")
 
-                if not data:
-                    raise ValueError("Source file not found.")
-
-                upscaled = await run_in_threadpool(
-                    upscaler.upscale, data=data[0],
-                    scale=min(scale, upscaler.MAX_SCALE),
-                    dpi=150,
-                    method="swin2sr",
-                    check=True,
-                    strict=False,
-                )
+                    upscaled = await run_in_threadpool(
+                        upscaler.upscale, data=data[0],
+                        scale=min(scale, upscaler.MAX_SCALE),
+                        dpi=150,
+                        method="swin2sr",
+                        check=True,
+                        strict=False,
+                    )
+                    image = upscaled.png
 
                 # Check if the image is legible at the current scale
                 legible = await run_in_threadpool(
-                    is_legible_at_scale, item.source, scale, upscaled.png
+                    is_legible_at_scale, item.source, scale, image
                 )
 
-                showing = await content.store().add_upscaled(
-                    uid, item.source.sid, data[0], upscaled.png,
-                    upscaled.size, upscaled.scale,
-                )
+                if not existing:
+                    showing = await content.store().add_upscaled(
+                        uid, item.source.sid, data[0], image,
+                        upscaled.size, upscaled.scale,
+                    )
                 if legible:
                     best = (showing, scale)
                     upper = scale

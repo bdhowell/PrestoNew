@@ -162,7 +162,10 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 page = Mock(evaluate=AsyncMock(return_value={
                     "aspect_ratio": 2, "width": 4, "height": 2,
                 }))
-                store = Mock(add=AsyncMock(return_value=SimpleNamespace(sid=12)))
+                store = Mock(
+                    add=AsyncMock(return_value=SimpleNamespace(sid=12)),
+                    source_file=AsyncMock(return_value=(b"cached", "image/png")),
+                )
                 client = MagicMock()
                 client.__aenter__.return_value = client
                 with (
@@ -174,6 +177,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                         autoposter.illustration, "generate_illustration",
                         new_callable=AsyncMock, return_value=(object(), b"png bytes"),
                     ),
+                    patch.object(autoposter, "is_legible_at_scale", side_effect=lambda source, scale, image: scale == 0.02),
                 ):
                     if saved_row is None:
                         with self.assertRaisesRegex(RuntimeError, "source could not be found"):
@@ -196,7 +200,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 source = SimpleNamespace(sid=7, kind="chart", width=width, height=height)
                 cursor = MagicMock()
                 cursor.fetchall.return_value = [source]
-                cursor.fetchone.side_effect = [None, None, SimpleNamespace(sid=8)]
+                cursor.fetchone.side_effect = [None, None] + [SimpleNamespace(sid=8)] * 10
                 connection = MagicMock()
                 connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
                 page = Mock(evaluate=AsyncMock(return_value={
@@ -204,7 +208,9 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                     "width": section_width, "height": section_height,
                 }))
                 store = Mock(
-                    source_file=AsyncMock(return_value=(b"original", "image/jpeg")),
+                    source_file=AsyncMock(side_effect=lambda uid, sid: (
+                        (b"original", "image/jpeg") if sid == 7 else (b"cached", "image/png")
+                    )),
                     add_upscaled=AsyncMock(),
                 )
                 upscaled = SimpleNamespace(png=b"new png", size=(2, 2), scale=2)
@@ -213,14 +219,57 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                         patch.object(autoposter.psycopg, "connect", return_value=connection), \
                         patch.object(autoposter.content, "store", return_value=store), \
                         patch.object(autoposter.upscaler, "upscale", return_value=upscaled), \
-                        patch.object(autoposter, "is_legible_at_scale", side_effect=[True, False]) as check:
-                    await autoposter.find_suitable_graphic(3, page, "Results")
+                        patch.object(autoposter, "is_legible_at_scale", side_effect=[True, False] + [False] * 10) as check:
+                    result = await autoposter.find_suitable_graphic(3, page, "Results")
                 self.assertEqual(store.add_upscaled.await_count, 2)
-                self.assertEqual([call.args[1] for call in check.call_args_list], [max_scale, max_scale / 2])
+                self.assertEqual([call.args[1] for call in check.call_args_list[:3]],
+                                 [max_scale, max_scale / 2, max_scale * 0.75])
+                self.assertEqual(check.call_args_list[2].args[2], b"cached")
+                self.assertEqual(result, [(store.add_upscaled.return_value, max_scale)])
                 scaled_width, scaled_height, parent = cursor.execute.call_args_list[3].args[1]
                 self.assertAlmostEqual(scaled_width, width * max_scale * 0.75)
                 self.assertAlmostEqual(scaled_height, height * max_scale * 0.75)
                 self.assertEqual(parent, 7)
+
+    async def test_cached_derivative_must_pass_at_each_scale(self):
+        source = SimpleNamespace(sid=7, kind="chart", width=100, height=100)
+        cached = SimpleNamespace(sid=8)
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [source]
+        cursor.fetchone.return_value = cached
+        connection = MagicMock()
+        connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+        page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
+        store = Mock(source_file=AsyncMock(return_value=(b"cached png", "image/png")), add_upscaled=AsyncMock())
+        for threshold, expected in ((None, None), (0.6, 0.60009765625)):
+            with self.subTest(threshold=threshold), \
+                    patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                    patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                    patch.object(autoposter.content, "store", return_value=store), \
+                    patch.object(autoposter.upscaler, "upscale") as upscale, \
+                    patch.object(autoposter, "is_legible_at_scale",
+                                 side_effect=lambda source, scale, image: threshold is not None and scale >= threshold) as check:
+                result = await autoposter.find_suitable_graphic(3, page, "Results")
+            self.assertEqual(result, None if expected is None else [(cached, expected)])
+            self.assertEqual(check.call_count, 1 if threshold is None else 12)
+            self.assertTrue(all(call.args[2] == b"cached png" for call in check.call_args_list))
+            upscale.assert_not_called()
+        store.add_upscaled.assert_not_awaited()
+
+    async def test_missing_cached_derivative_is_not_accepted(self):
+        source = SimpleNamespace(sid=7, kind="chart", width=100, height=100)
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [source]
+        cursor.fetchone.return_value = SimpleNamespace(sid=8)
+        connection = MagicMock()
+        connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+        page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
+        store = Mock(source_file=AsyncMock(return_value=None))
+        with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                patch.object(autoposter.content, "store", return_value=store), \
+                self.assertRaisesRegex(ValueError, "Source file not found"):
+            await autoposter.find_suitable_graphic(3, page, "Results")
 
     async def test_scale_search_terminates_and_rejects_unlegible_candidates(self):
         for legible in (True, False):
