@@ -183,6 +183,43 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("s.parent IS NULL", query)
         self.assertEqual(params, (3, 9))
 
+    async def test_svg_candidates_are_checked_without_upscaling_or_replacing_vector(self):
+        source = SimpleNamespace(sid=7, kind="svg", width=960, height=480, complexity=None)
+        for legible in (True, False):
+            with self.subTest(legible=legible):
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [source]
+                connection = MagicMock()
+                connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": 1.25, "width": 1000, "height": 800,
+                }))
+                store = Mock(
+                    source_file=AsyncMock(return_value=(b"<svg/>", "image/svg+xml")),
+                    add_upscaled=AsyncMock(),
+                )
+                with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                        patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                        patch.object(autoposter.content, "store", return_value=store), \
+                        patch.object(autoposter.upscaler, "_tool", return_value=b"preview") as render, \
+                        patch.object(autoposter.upscaler, "upscale") as upscale, \
+                        patch.object(autoposter, "is_legible_at_scale", return_value=legible) as check:
+                    result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
+                query = cursor.execute.call_args_list[0].args[0]
+                self.assertIn("(s.kind = 'svg' OR s.complexity <= %s)", query)
+                self.assertIn("s.legibility >= %s", query)
+                self.assertEqual(cursor.execute.call_count, 1)
+                render.assert_called_once()
+                self.assertEqual(render.call_args.args[1], b"<svg/>")
+                upscale.assert_not_called()
+                store.add_upscaled.assert_not_awaited()
+                self.assertEqual(check.call_count, 12 if legible else 1)
+                self.assertEqual(check.call_args_list[0].args, (source, 1000 / 960, b"preview"))
+                if legible:
+                    self.assertEqual(result, [(source, (1000 / 960) / 2048)])
+                else:
+                    self.assertIsNone(result)
+
     async def test_generated_illustration_is_saved_and_replaces_candidates(self):
         generated = autoposter.SourceRow(
             sid=12, pid=9, kind="svg", parent=None, text=None, description=None,

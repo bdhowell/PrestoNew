@@ -669,7 +669,7 @@ SELECT s.*
  WHERE s.kind IN ('svg', 'image', 'chart', 'table', 'diagram')
    AND s.pid = %s
    AND s.usable
-   AND s.complexity <= %s
+   AND (s.kind = 'svg' OR s.complexity <= %s)
    AND s.legibility >= %s
    AND poster_access(p.uid, p.pid, %s, TRUE)
    AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)
@@ -771,7 +771,31 @@ SELECT t.content
             lower, upper = 0.0, max_scale
             scale = max_scale
             best = None
+            if item.source.kind == "svg":
+                data = await content.store().source_file(uid, item.source.sid)
+                if not data:
+                    raise ValueError("Source file not found.")
+                preview = await run_in_threadpool(
+                    upscaler._tool,
+                    ["rsvg-convert", "--width", "2048", "--height", "2048",
+                     "--keep-aspect-ratio", "--format", "png"],
+                    data[0], "install librsvg",
+                )
             for _ in range(12):
+                if item.source.kind == "svg":
+                    legible = await run_in_threadpool(
+                        is_legible_at_scale, item.source, scale, preview
+                    )
+                    if legible:
+                        best = (item.source, scale)
+                        upper = scale
+                    else:
+                        if scale == max_scale:
+                            break
+                        lower = scale
+                    scale = (lower + upper) / 2
+                    continue
+
                 # Calculate the scaled dimensions of the image at the current scale
                 scaled_height = item.source.height * scale
                 scaled_width  = item.source.width  * scale
