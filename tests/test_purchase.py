@@ -609,6 +609,19 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await browser.close()
 
+    async def test_poster_pdf_rejects_editor_document_without_body(self) -> None:
+        document = html.Element("html")
+        container = html.Element("div", id="poster-container")
+        stage = html.Element("div", id="poster-stage")
+        canvas = html.Element("div", id="poster-canvas", style="width:100px;height:100px")
+        document.append(container)
+        container.append(stage)
+        stage.append(canvas)
+
+        with patch.object(poster_rendering.dom, "document_fromstring", return_value=document):
+            with self.assertRaisesRegex(ValueError, "Poster document has no body"):
+                await poster_rendering.poster_pdf("unused")
+
     async def test_poster_pdf_has_bleed_and_crop_marks(self) -> None:
         geometry = (
             '{"scale":1,"header":0.2,"layout":0.8,"columns":[0.2,0.5,0.3],'
@@ -624,6 +637,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
             <link rel="stylesheet" href="/static/css/themes.css">
             <link rel="stylesheet" href="/static/css/fonts.css">
         </head><body class="blue">
+            <div>Before poster content</div>
             <div id="poster-container">
                 <div id="poster-stage">
                     <div id="poster-canvas" style="width:3456px;height:4608px;--poster-font-scale:1">
@@ -650,6 +664,7 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                     </div>
                 </div>
             </div>
+            <div>After poster content</div>
         </body></html>
         """.replace("REPLACE_GEOMETRY", geometry)
         pdf = await poster_rendering.poster_pdf(rendered)
@@ -661,6 +676,8 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(document[0].get_trimbox(), (36, 36, 2628, 3492))
             self.assertEqual(document[0].get_bleedbox(), (18, 18, 2646, 3510))
             text = document[0].get_textpage().get_text_range()
+            self.assertNotIn("Before poster content", text)
+            self.assertNotIn("After poster content", text)
             self.assertEqual(
                 [word for word in (
                     "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh",

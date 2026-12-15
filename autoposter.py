@@ -10,11 +10,12 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
+from typing import cast
 
 import openai
 import psycopg
-from psycopg.rows import class_row
 from openai.types.responses import ResponseInputContentParam, ResponseInputParam
+from psycopg.rows import class_row
 from starlette.concurrency import run_in_threadpool
 
 import content
@@ -24,6 +25,7 @@ import posters
 import upscaler
 import visionlegibility
 from magic import CSS_PX_PER_INCH, Page, _poster_page
+
 
 @dataclass
 class SourceRow:
@@ -104,7 +106,7 @@ def wants_graphic(sections: dict, section: str):
 
     graphical_percentage = graphical / dimensional * 100
 
-    return graphical_percentage < float(os.getenv('GRAPHIC_THRESHOLD', 30))
+    return graphical_percentage < float(os.getenv('GRAPHIC_THRESHOLD', '30.0'))
 
 async def analyze_layout(page: Page):
     # get space for each section
@@ -223,7 +225,8 @@ class _SectionTextParser(HTMLParser):
         if self.atomic_tag == tag:
             self.atomic_tag = None
             self.atomic_depth = 0
-            self._append("\ufffc", self._offset() + len(self.get_starttag_text()))
+            start_tag = self.get_starttag_text()
+            self._append("\ufffc", self._offset() + len(start_tag or ""))
 
     def handle_endtag(self, tag):
         self.has_html_tags = True
@@ -601,24 +604,38 @@ async def find_suitable_graphic(
     section: str | None = None,
     generate: str | None = None,
 ):
+    # Handle the case where uid is a layout dictionary containing _uid, _pid, and _page.
     if isinstance(uid, dict):
         layout = uid
         section = pid if isinstance(pid, str) else section
-        uid = layout["_uid"]
-        pid = layout["_pid"]
-        page = layout["_page"]
+        uid_value = layout["_uid"]
+        pid_value = layout["_pid"]
+        page_value = layout["_page"]
+        if not isinstance(uid_value, int) or not isinstance(pid_value, int):
+            raise TypeError("uid and pid must be integers.")
+        uid = uid_value
+        pid = pid_value
+        page = cast(Page | str, page_value)
+    # Handle the case where pid is a section string and page is not provided.
     elif isinstance(pid, (str,)) and page is None:
         section = pid
         pid = None
-    elif isinstance(pid, Page) or hasattr(pid, "evaluate"):
-        if isinstance(page, str):
-            section = page
-            page = pid
-            pid = None
+    # Handle the case where pid is a Page object and page is a section string.
+    elif (isinstance(pid, Page) or hasattr(pid, "evaluate")) and isinstance(page, str):
+        section = page
+        page = cast(Page, pid)
+        pid = None
 
+    # At this point, uid should be an integer, pid should be an integer or None, and page should be a Page object.
     if page is None or section is None:
         raise TypeError("page and section are required.")
+    if not hasattr(page, "evaluate"):
+        raise TypeError("page must provide evaluate().")
+    if not isinstance(uid, int):
+        raise TypeError("uid must be an integer.")
+    page = cast(Page, page)
 
+    # Get the aspect ratio and contentdimensions of the section element on the page.   
     section_ar = await page.evaluate("""
 (section) => { 
     const sectionElement = document.querySelector('#' + section);
@@ -636,6 +653,15 @@ async def find_suitable_graphic(
 }
 """, section)
 
+    # Ensure that the section element was successfully found and has valid content dimensions.
+    if section_ar is None:
+        raise RuntimeError(f"Section '{section}' could not be found.")
+
+    # Ensure that the section element has non-zero content dimensions.
+    if not section_ar["width"] or not section_ar["height"]:
+        raise RuntimeError(f"Section '{section}' has no rendered content dimensions.")
+
+    # Determine the ratio favoring type based on the section's aspect ratio.
     if is_square(section_ar["aspect_ratio"]):
         favor = FAVOR_SQUARE
     elif is_horizontal(section_ar["aspect_ratio"]):
@@ -667,6 +693,8 @@ SELECT s.*
 
             if kind_rank == -1:
                 continue
+            if source.width is None or source.height is None:
+                continue
 
             # Calculate the aspect ratio of the current source.
             aspect = (source.width or 0) / (source.height or 1)
@@ -687,8 +715,11 @@ SELECT s.*
                 score=kind_rank * SOURCE_TYPE_SCALE + favor_rank
             ))
 
-        # if no suitable items were found or the top-scoring item is below the acceptable score threshold: generate a new illustration(?)
-        if not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD and generate:
+        # Sort the items by their score in descending order to prioritize the highest-ranked graphic sources.
+        items.sort(key=lambda x: x.score, reverse=True)
+
+        # If no suitable items were found or the top-scoring item is below the acceptable score threshold: generate a new illustration(?)
+        if (not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD) and generate:
             # Retrieve the general source content and section content for prompting the generation of a new illustration.
             with conn.cursor(binary=True) as texts:
                 texts.execute("""
@@ -714,10 +745,13 @@ SELECT s.text, t.content
                         section_name=section,
                         section_content=section_content,
                         style_reference=posters.Path("style_reference.png"),
-                        width_inches=(section_ar["width"] - GENERATED_IMAGE_INSET) / CSS_PIXELS_PER_INCH,
-                        height_inches=(section_ar["height"] - GENERATED_IMAGE_INSET) / CSS_PIXELS_PER_INCH,
+                        width_inches=section_ar["width"] - GENERATED_IMAGE_INSET,
+                        height_inches=section_ar["height"] - GENERATED_IMAGE_INSET,
                     )
 
+                # Save the generated illustration to the content store and retrieve its source record.
+                if not isinstance(pid, int):
+                    raise TypeError("pid is required to save a generated illustration.")
                 saved = await content.store().add(uid, pid, "generated-illustration.svg", image)
                 cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
                 generated_source = cur.fetchone()
@@ -725,9 +759,10 @@ SELECT s.text, t.content
                     raise RuntimeError("Generated illustration source could not be found.")
                 items = [RankedSource(source=generated_source, kind=0, favor=0, score=ACCEPTABLE_SCORE_THRESHOLD)]
 
+        # Sort candidate images by their score in descending order.
         items.sort(key=lambda x: x.score, reverse=True)
-        # try top-scoring candidates
 
+        # try top-scoring candidates
         filtered = []
         for item in items:
             showing = item.source
@@ -739,6 +774,12 @@ SELECT s.text, t.content
                 # Calculate the scaled dimensions of the image at the current scale
                 scaled_height = item.source.height * scale
                 scaled_width  = item.source.width  * scale
+
+                # Is the scaled image too big for section contentbox dimensions?
+                if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
+                    # Can't make it any larger and legible, try the next graphic.
+                    fits_section = False
+                    break
 
                 # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
                 cur.execute("""
@@ -754,43 +795,37 @@ SELECT *
                     showing = existing
                     previous = scale
                     break
-                else:
-                    # Is the scaled image too big for section contentbox dimensions?
-                    if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
-                        # Can't make it any larger and legible, try the next graphic.
-                        fits_section = False
-                        break
 
-                    # Use Scott's up-scaler
-                    data = await content.store().source_file(uid, item.source.sid)
+                # Use Scott's up-scaler
+                data = await content.store().source_file(uid, item.source.sid)
 
-                    if not data:
-                        raise ValueError("Source file not found.")
+                if not data:
+                    raise ValueError("Source file not found.")
 
-                    upscaled = await run_in_threadpool(
-                        upscaler.upscale, data=data[0],
-                        scale=scale,
-                        dpi=150,
-                        method="swin2sr",
-                        check=True,
-                        strict=False,
-                    )
+                upscaled = await run_in_threadpool(
+                    upscaler.upscale, data=data[0],
+                    scale=scale,
+                    dpi=150,
+                    method="swin2sr",
+                    check=True,
+                    strict=False,
+                )
 
-                    # Check if the image is legible at the current scale
-                    legible = await run_in_threadpool(
-                        is_legible_at_scale, item.source, scale, upscaled.png
-                    )
+                # Check if the image is legible at the current scale
+                legible = await run_in_threadpool(
+                    is_legible_at_scale, item.source, scale, upscaled.png
+                )
 
-                    offset /= 2
-                    showing = await content.store().add_upscaled(
-                        uid, item.source.sid, data[0], upscaled.png,
-                        upscaled.size, upscaled.scale,
-                    )
-                    if legible:
-                        previous = scale
-                        scale -= offset
-                    else: # IF NOT LEGIBLE
-                        scale += offset
+                offset /= 2
+                showing = await content.store().add_upscaled(
+                    uid, item.source.sid, data[0], upscaled.png,
+                    upscaled.size, upscaled.scale,
+                )
+                if legible:
+                    previous = scale
+                    scale -= offset
+                else: # IF NOT LEGIBLE
+                    scale += offset
 
             if fits_section:
                 filtered.append((showing, previous))

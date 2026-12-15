@@ -10,6 +10,7 @@ pyvenv.cfg
 __pycache__/
 *.pyc
 .docs
+.vscode/
 
 # Terraform (commit .terraform.lock.hcl)
 .terraform/

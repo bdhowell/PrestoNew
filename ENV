@@ -80,14 +80,13 @@ CHAT_WORD_DEVIATION=100 # milliseconds
 
 SYSTEM_PURGE_ENABLED=true # allow /system/purge endpoint to be used locally only
 
-CSS_LEGIBILITY_DISPLAY_DPI=96.0 # display DPI used for legibility calculations
 GENERATED_IMAGE_INSET=32.0 # pixels to inset generated images
 
 AUTOFIT_MINIMUM_WORD_PERCENTAGE=15
 
 IMAGE_COMPLEXITY_PENALTY_POWER=0.15
 IMAGE_COMPLEXITY_THRESHOLD=0.5
-IMAGE_COMPLEXITY_REFERENCE_DPI=144.0 # normalization density; unknown densities use image pixels unchanged
+IMAGE_COMPLEXITY_REFERENCE_DPI=150.0 # normalization density; unknown densities use image pixels unchanged
 
 # Automatic diagram legibility scoring
 DIAGRAM_LEGIBILITY_VIEWING_DISTANCE=36.0
@@ -116,3 +115,5 @@ UPSCALE_MAX_HEIGHT_RATIO="2.0"
 POSTER_PRICE=29.95
 PRINT_INTERVAL=1
 PRINT_INTERVAL_THRESHOLD=3
+
+PRINTED_IMAGE_DENSITY=150 # assuming three feet viewing distance for printed images
