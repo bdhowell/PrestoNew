@@ -604,6 +604,21 @@ class SourceStore(PosterStore):
         if kind == "image":
             width, height = await run_in_threadpool(processing.image_dimensions, data)
             dpi = await run_in_threadpool(processing.image_dpi, data)
+        original = processing.Asset(
+            filename, data, mimetype, kind, width=width, height=height, dpi=dpi,
+        )
+        return await self._add_asset(uid, pid, original, extracted=False)
+
+    async def add_generated_svg(
+        self, uid: int, pid: int, data: bytes, width: int, height: int, preview: bytes,
+    ) -> Source:
+        original = processing.Asset(
+            "generated-illustration.svg", data, "image/svg+xml", "svg",
+            width=width, height=height, description_image=preview,
+        )
+        return await self._add_asset(uid, pid, original, extracted=True)
+
+    async def _add_asset(self, uid: int, pid: int, original: processing.Asset, *, extracted: bool) -> Source:
         files = SourceFiles()
         connection = await self._connect()
         written: list[str] = []
@@ -621,11 +636,8 @@ class SourceStore(PosterStore):
                 )
                 if await cursor.fetchone() is None:
                     raise ValueError("This poster is no longer available for uploads.")
-                original = processing.Asset(
-                    filename, data, mimetype, kind, width=width, height=height, dpi=dpi,
-                )
                 result = await self._insert_source(
-                    connection, files, written, pid, original, None, extracted=False,
+                    connection, files, written, pid, original, None, extracted=extracted,
                 )
         except BaseException:
             for uri in written:

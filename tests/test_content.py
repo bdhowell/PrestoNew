@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 import uuid
@@ -1403,6 +1404,112 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await store.add(7, 99, "file.md", b"text")
         files.put.assert_not_called()
+
+    async def test_generated_svg_is_scored_and_saved_as_an_extracted_vector(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        owner, poster, duplicate, inserted = (AsyncMock() for _ in range(4))
+        owner.fetchone.return_value = (7,)
+        poster.fetchone.return_value = (11,)
+        duplicate.fetchone.return_value = None
+        inserted.fetchone.return_value = (
+            1, "generated-illustration.svg", "image/svg+xml", 5, "now",
+            None, None, 96, 48, "svg", True, 0.8,
+        )
+        connection.execute.side_effect = [owner, poster, duplicate, inserted]
+        files = Mock()
+        files.put.return_value = "/sources/1/test"
+        with (
+            patch.object(store, "_connect", AsyncMock(return_value=connection)),
+            patch.object(content, "SourceFiles", return_value=files),
+            patch.object(content.processing, "image_legibility_score", return_value=0.8) as score,
+        ):
+            result = await store.add_generated_svg(7, 11, b"<svg>", 96, 48, b"preview")
+        self.assertEqual((result.kind, result.width, result.height, result.extracted), ("svg", 96, 48, True))
+        score.assert_called_once_with(
+            b"<svg>", "image/svg+xml", raster_data=b"preview", physical_width_mm=None, dpi=None,
+        )
+        files.put.assert_called_once()
+        self.assertEqual(files.put.call_args.args[1:], (b"<svg>", "image/svg+xml"))
+        self.assertEqual(connection.execute.await_args_list[3].args[1][11:14], (96, 48, True))
+
+    async def test_generated_svg_rejects_unavailable_poster_before_writing(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        owner, poster = AsyncMock(), AsyncMock()
+        owner.fetchone.return_value = (7,)
+        poster.fetchone.return_value = None
+        connection.execute.side_effect = [owner, poster]
+        files = Mock()
+        with (
+            patch.object(store, "_connect", AsyncMock(return_value=connection)),
+            patch.object(content, "SourceFiles", return_value=files),
+            self.assertRaises(ValueError),
+        ):
+            await store.add_generated_svg(7, 99, b"<svg>", 96, 48, b"preview")
+        files.put.assert_not_called()
+
+    def test_generated_svg_preview_validates_and_bounds_raster(self) -> None:
+        svg = (b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+               b'"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+               b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3000 1500"/>')
+        with patch.object(source_processing.subprocess, "run", return_value=Mock(stdout=sample_png())) as render:
+            width, height, preview = source_processing.generated_svg_preview(svg)
+        self.assertEqual((width, height), (4000, 2000))
+        self.assertEqual(preview, sample_png())
+        self.assertEqual(render.call_args.args[0][-4:], ["--width", "2048", "--height", "1024"])
+
+    def test_generated_svg_preview_rejects_external_resources_and_entities(self) -> None:
+        for body in (
+            b'<image href="file:///etc/passwd"/>',
+            b'<rect style="fill:url(https://example.com/a)"/>',
+            b'<rect style="fill:u\\72l(file:///etc/passwd)"/>',
+            b'<style>@\\69mport "file:///etc/passwd";</style>',
+            b'<use xml:base="file:///etc/passwd" href="#fragment"/>',
+            b'<script/>',
+        ):
+            svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 36">' + body + b'</svg>'
+            with self.subTest(body=body), patch.object(source_processing.subprocess, "run") as render:
+                with self.assertRaises(ValueError):
+                    source_processing.generated_svg_preview(svg)
+                render.assert_not_called()
+        with self.assertRaises(ValueError):
+            source_processing.generated_svg_preview(b'<?xml-stylesheet href="file:///etc/passwd"?>')
+        with self.assertRaises(source_processing.ProcessingError):
+            source_processing.generated_svg_preview(
+                b'<!DOCTYPE svg [<!ENTITY x "x">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>'
+            )
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is required")
+    def test_generated_svg_preview_renders_pixels(self) -> None:
+        svg = (b'<svg xmlns="http://www.w3.org/2000/svg" width="72pt" height="36pt" '
+               b'viewBox="0 0 72 36"><rect width="72" height="36" fill="red"/></svg>')
+        width, height, preview = source_processing.generated_svg_preview(svg)
+        self.assertEqual((width, height), (96, 48))
+        with Image.open(io.BytesIO(preview)) as image:
+            self.assertEqual(image.size, (96, 48))
+            self.assertEqual(image.convert("RGB").getpixel((48, 24)), (255, 0, 0))
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is required")
+    def test_generated_svg_preview_accepts_both_illustration_formats(self) -> None:
+        import illustration
+
+        spec = illustration.IllustrationSpec(
+            suitable=True, recommended=True, graphic_type="bar_chart", rendering_method="chart",
+            chart_specification={
+                "categories": ["A", "B"],
+                "series": [{"label": "Values", "values": [1, 2]}],
+            },
+        )
+        chart = illustration._render_chart(spec, 6, 4)
+        vector = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200">'
+                  b'<rect width="300" height="200" fill="red"/></svg>')
+        generated = illustration._extend_illustration_background(vector, "600x400", 6, 4)
+        for svg in (chart, generated):
+            with self.subTest(format="chart" if svg == chart else "generated"):
+                width, height, preview = source_processing.generated_svg_preview(svg)
+                self.assertEqual((width, height), (576, 384) if svg == chart else (600, 400))
+                self.assertEqual(source_processing.image_dimensions(preview), (width, height))
 
     async def test_identical_graphics_reuse_existing_poster_scoped_record(self) -> None:
         store = content.SourceStore()

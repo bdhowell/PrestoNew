@@ -22,6 +22,7 @@ import content
 import graphics
 import illustration
 import posters
+import source_processing
 import upscaler
 import visionlegibility
 from magic import CSS_PX_PER_INCH, Page, _poster_page
@@ -719,6 +720,7 @@ SELECT s.*
         items.sort(key=lambda x: x.score, reverse=True)
 
         # If no suitable items were found or the top-scoring item is below the acceptable score threshold: generate a new illustration(?)
+        generated_preview = None
         if (not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD) and generate:
             # Retrieve the general source content and section content for prompting the generation of a new illustration.
             with conn.cursor(binary=True) as texts:
@@ -752,7 +754,12 @@ SELECT s.text, t.content
                 # Save the generated illustration to the content store and retrieve its source record.
                 if not isinstance(pid, int):
                     raise TypeError("pid is required to save a generated illustration.")
-                saved = await content.store().add(uid, pid, "generated-illustration.svg", image)
+                width, height, generated_preview = await run_in_threadpool(
+                    source_processing.generated_svg_preview, image,
+                )
+                saved = await content.store().add_generated_svg(
+                    uid, pid, image, width, height, generated_preview,
+                )
                 cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
                 generated_source = cur.fetchone()
                 if generated_source is None:
@@ -777,6 +784,20 @@ SELECT s.text, t.content
                 # Calculate the scaled dimensions of the image at the current scale
                 scaled_height = item.source.height * scale
                 scaled_width  = item.source.width  * scale
+
+                if generated_preview is not None:
+                    legible = await run_in_threadpool(
+                        is_legible_at_scale, item.source, scale, generated_preview,
+                    )
+                    if legible:
+                        best = (item.source, scale)
+                        upper = scale
+                    else:
+                        if scale == max_scale:
+                            break
+                        lower = scale
+                    scale = (lower + upper) / 2
+                    continue
 
                 # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
                 cur.execute("""

@@ -6,6 +6,8 @@ import html
 import io
 import math
 import os
+import re
+import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
@@ -16,6 +18,8 @@ from typing import Literal, cast
 import cv2
 import numpy as np
 import openai
+from defusedxml import ElementTree as DefusedET
+from defusedxml.common import DefusedXmlException
 from docling.service_client.exceptions import DoclingServiceClientError
 from lxml.etree import XMLSyntaxError
 from openpyxl import load_workbook
@@ -342,6 +346,45 @@ def svg_dimensions(data: bytes) -> tuple[int, int]:
         return math.ceil(width * 96 / 72), math.ceil(height * 96 / 72)
     except (ET.ParseError, KeyError, ValueError, OverflowError) as error:
         raise ProcessingError("The converter returned an invalid SVG asset.") from error
+
+
+def generated_svg_preview(data: bytes) -> tuple[int, int, bytes]:
+    try:
+        if re.search(rb"<\?xml-stylesheet\b", data, re.I):
+            raise ValueError("External SVG stylesheets are not supported.")
+        root = DefusedET.fromstring(data)
+        for element in root.iter():
+            tag = element.tag.split("}")[-1].lower()
+            if tag in ("script", "foreignobject"):
+                raise ValueError("Unsupported SVG element.")
+            for name, value in element.attrib.items():
+                if name == "{http://www.w3.org/XML/1998/namespace}base":
+                    raise ValueError("SVG base URLs are not supported.")
+                if "\\" in value:
+                    raise ValueError("Escaped SVG attributes are not supported.")
+                if name.split("}")[-1].lower() == "href" and not (
+                    value.startswith("#") or re.match(r"^data:image/(?:png|jpeg|gif|webp);base64,", value, re.I)
+                ):
+                    raise ValueError("External SVG references are not supported.")
+            if tag == "style" and "\\" in (element.text or ""):
+                raise ValueError("Escaped SVG styles are not supported.")
+            styles = " ".join(element.attrib.values()) + " " + (element.text or "")
+            if re.search(r"@import", styles, re.I) or any(
+                not reference.strip(" \t\r\n'\"").startswith("#")
+                for reference in re.findall(r"url\s*\(\s*([^)]*)\)", styles, re.I)
+            ):
+                raise ValueError("External SVG references are not supported.")
+        width, height = svg_dimensions(data)
+        ratio = min(1.0, 2048 / max(width, height))
+        preview = subprocess.run(
+            ["rsvg-convert", "--format", "png", "--width", str(max(1, round(width * ratio))),
+             "--height", str(max(1, round(height * ratio)))],
+            input=data, capture_output=True, check=True, timeout=30,
+        ).stdout
+        image_dimensions(preview)
+        return width, height, preview
+    except (ET.ParseError, DefusedXmlException, subprocess.SubprocessError, OSError) as error:
+        raise ProcessingError("The generated SVG could not be rendered safely.") from error
 
 
 def image_as_png(data: bytes) -> bytes:

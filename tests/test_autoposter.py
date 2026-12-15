@@ -139,15 +139,18 @@ class VisionLegibilityTests(unittest.TestCase):
 class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
     async def test_generated_illustration_is_saved_and_replaces_candidates(self):
         generated = autoposter.SourceRow(
-            sid=12, pid=9, kind="image", parent=None, text=None, description=None,
-            extracted=False, size=5, height=100, width=100, dpi=None,
+            sid=12, pid=9, kind="svg", parent=None, text=None, description=None,
+            extracted=True, size=5, height=100, width=100, dpi=None,
             complexity=None, legibility=None, fileid=None, storage_uri=None,
-            hash=None, filename="generated-illustration.png", mimetype="image/png",
+            hash=None, filename="generated-illustration.svg", mimetype="image/svg+xml",
             added="", updated="", usable=True, search_vector=None, embedding=None,
         )
         existing = SimpleNamespace(sid=7, kind="math expression", width=100, height=200)
-        for candidates, saved_row in (([], generated), ([existing], generated), ([], None)):
-            with self.subTest(candidates=candidates, saved_row=saved_row):
+        for candidates, saved_row, passes in (
+            ([], generated, True), ([existing], generated, True),
+            ([], generated, False), ([], None, True),
+        ):
+            with self.subTest(candidates=candidates, saved_row=saved_row, passes=passes):
                 cursor = MagicMock()
                 cursor.fetchall.return_value = candidates
                 cursor.fetchone.return_value = saved_row
@@ -162,7 +165,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 page = Mock(evaluate=AsyncMock(return_value={
                     "aspect_ratio": 2, "width": 4, "height": 2,
                 }))
-                store = Mock(add=AsyncMock(return_value=SimpleNamespace(sid=12)))
+                store = Mock(add_generated_svg=AsyncMock(return_value=SimpleNamespace(sid=12)))
                 client = MagicMock()
                 client.__aenter__.return_value = client
                 with (
@@ -172,17 +175,26 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(autoposter.openai, "AsyncOpenAI", return_value=client),
                     patch.object(
                         autoposter.illustration, "generate_illustration",
-                        new_callable=AsyncMock, return_value=(object(), b"png bytes"),
+                        new_callable=AsyncMock, return_value=(object(), b"svg bytes"),
                     ),
+                    patch.object(autoposter.source_processing, "generated_svg_preview",
+                                 return_value=(100, 100, b"preview")),
+                    patch.object(autoposter, "is_legible_at_scale", return_value=passes) as legible,
                 ):
                     if saved_row is None:
                         with self.assertRaisesRegex(RuntimeError, "source could not be found"):
                             await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
                     else:
                         result = await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
-                        self.assertEqual(result, [(generated, 0.02)])
+                        if passes:
+                            self.assertEqual(result[0][0], generated)
+                            self.assertGreater(result[0][1], 0)
+                        else:
+                            self.assertIsNone(result)
+                        self.assertEqual(legible.call_count, 12 if passes else 1)
+                        self.assertTrue(all(call.args[2] == b"preview" for call in legible.call_args_list))
 
-                store.add.assert_awaited_once_with(3, 9, "generated-illustration.svg", b"png bytes")
+                store.add_generated_svg.assert_awaited_once_with(3, 9, b"svg bytes", 100, 100, b"preview")
                 cursor.execute.assert_any_call(
                     "SELECT * FROM source WHERE sid = %s AND pid = %s", (12, 9),
                 )
