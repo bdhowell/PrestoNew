@@ -26,6 +26,14 @@ class GeometryRouteTests(unittest.TestCase):
     def payload(self, geometry: dict | None = None) -> dict:
         return {"pid": 11, "template": "arena", "geometry": geometry or GEOMETRY}
 
+    def test_rejects_non_string_templates(self) -> None:
+        for template in (None, 42, [], {}):
+            with self.subTest(template=template):
+                self.assertEqual(self.client.post(
+                    "/layout/geometry", json=self.payload() | {"template": template},
+                ).status_code, 422)
+        self.store.set_layout_geometry.assert_not_awaited()
+
     def test_initializes_and_renders_the_stored_template_geometry(self) -> None:
         self.store.set_layout_geometry.return_value = posters.LayoutGeometry.model_validate(GEOMETRY)
         response = self.client.post("/layout/geometry", json=self.payload())

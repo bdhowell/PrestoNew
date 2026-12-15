@@ -543,6 +543,15 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertEqual(set(document.xpath('//*[@contenteditable]/@contenteditable')), {"false"})
         self.assertNotIn("data-purchase-download", self.client.get("/layout/edit").text)
 
+    def test_purchased_poster_without_body_preserves_download_request(self) -> None:
+        self.store.get.return_value = replace(DRAFT, purchased=True)
+        self.session["purchase_download"] = 11
+        with patch.object(routes, "layout", AsyncMock(return_value="<html><head></head></html>")), \
+                self.assertLogs("layout", "ERROR"):
+            response = self.client.get("/layout/layout", follow_redirects=False)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.session["purchase_download"], 11)
+
     def test_explicit_poster_is_selected_before_saving_resumption(self) -> None:
         self.session.clear()
         self.store.get.return_value = replace(DRAFT, pid=12)

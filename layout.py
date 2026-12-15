@@ -226,7 +226,7 @@ async def layout(
     for pane in document.xpath('//*[@data-sections or @data-section]'):
         groups = pane.get("data-sections", pane.get("data-section", "")).split(",")
         for group in groups:
-            items = [item.strip() for item in group.split("|") if item.strip()]
+            items: list[str] = [item.strip() for item in group.split("|") if item.strip()]
             if not items:
                 continue
             parent = pane
@@ -237,7 +237,8 @@ async def layout(
                     attrib={"class": "section-parent vertical" if vertical else "section-parent"},
                 )
             for item in items:
-                value = values.get(ALIASES.get(item, item), "")
+                which = ALIASES.get(item, item)
+                value = values.get(which, "")
                 if item in ("title", "author", "authors"):
                     append_html(parent, value)
                     continue
@@ -245,7 +246,6 @@ async def layout(
                     parent, "div", id=item,
                     attrib={"class": "section vertical" if vertical else "section"},
                 )
-                which = ALIASES.get(item, item)
                 if which in MANUAL_ADJUSTMENT_SECTIONS:
                     section.set("data-manual-adjustment", html.unescape(
                         manual_adjustment_message(which).replace(
@@ -273,7 +273,7 @@ async def layout(
                     section, "div", attrib={
                         "class": "content",
                         "contenteditable": "true",
-                        "data-section": ALIASES.get(item, item),
+                        "data-section": which,
                     },
                 )
                 append_html(body, value)
@@ -356,7 +356,11 @@ async def edit_layout(
         raise HTTPException(503, "Your layout could not be loaded.") from None
     if poster.purchased and session is not None and session.get("purchase_download") == poster.pid:
         document = dom.document_fromstring(rendered)
-        document.find("body").set("data-purchase-download", "true")
+        body = document.find("body")
+        if body is None:
+            logger.error("Could not render purchased poster %s: missing HTML body", poster.pid)
+            raise HTTPException(503, "Your layout could not be loaded.")
+        body.set("data-purchase-download", "true")
         rendered = etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
         session.pop("purchase_download")
     return HTMLResponse(rendered, headers=PRIVATE)
@@ -516,7 +520,8 @@ async def update_template(request: Request) -> JSONResponse:
 async def initialize_geometry(request: Request) -> JSONResponse:
     data = await read_json(request)
     pid, template = data.get("pid"), data.get("template")
-    if type(pid) is not int or pid <= 0 or template not in posters.TEMPLATES:
+    if (type(pid) is not int or pid <= 0 or not isinstance(template, str)
+            or template not in posters.TEMPLATES):
         raise HTTPException(422, "Choose a valid poster and template.")
     try:
         geometry = posters.LayoutGeometry.model_validate(data.get("geometry"))
@@ -556,7 +561,8 @@ async def initialize_geometry(request: Request) -> JSONResponse:
 async def update_sizing(request: Request) -> JSONResponse:
     data = await read_json(request)
     pid, template = data.get("pid"), data.get("template")
-    if type(pid) is not int or pid <= 0 or template not in posters.TEMPLATES:
+    if (type(pid) is not int or pid <= 0 or not isinstance(template, str)
+            or template not in posters.TEMPLATES):
         raise HTTPException(422, "Choose a valid poster and template.")
     if not isinstance(data.get("sizing"), dict):
         raise HTTPException(422, "Poster resizing settings are invalid.")
