@@ -73,33 +73,40 @@ class LayoutAnalysisTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AutoposterTests(unittest.IsolatedAsyncioTestCase):
-    async def test_methods_graphic_analysis_reaches_autofit(self):
-        for wants_methods in (False, True):
-            with self.subTest(wants_methods=wants_methods):
+    async def test_selected_graphic_is_passed_to_placement_and_reaches_autofit(self):
+        for wants_results, wants_methods in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(wants_results=wants_results, wants_methods=wants_methods):
                 page = Mock()
                 page_context = MagicMock()
                 page_context.__aenter__.return_value = page
                 analysis = {"section_spacea": {}}
                 graphic = {"description": "A diagram"}
+                candidates = [(graphic, 0.5)]
                 store = Mock(get=AsyncMock(return_value={"id": 1}))
                 with (
                     patch.object(autoposter.posters, "store", return_value=store),
                     patch.object(autoposter, "_poster_page", return_value=page_context),
                     patch.object(autoposter, "analyze_layout", new_callable=AsyncMock, return_value=analysis),
-                    patch.object(autoposter, "wants_graphic", side_effect=[False, wants_methods]),
-                    patch.object(autoposter, "find_suitable_graphic", return_value=graphic) as find_graphic,
-                    patch.object(autoposter, "find_insertion_point", new_callable=AsyncMock) as find_insertion,
+                    patch.object(autoposter, "wants_graphic", side_effect=[wants_results, wants_methods]),
+                    patch.object(autoposter, "find_suitable_graphic", return_value=candidates) as find_graphic,
+                    patch.object(autoposter, "find_insertion_point", new_callable=AsyncMock, return_value=None) as find_insertion,
                     patch.object(autoposter, "autofit", new_callable=AsyncMock) as autofit,
                 ):
                     self.assertTrue(await autoposter.autoposter(1, uid=2))
 
                 autofit.assert_awaited_once_with(1, uid=2)
-                if wants_methods:
-                    find_graphic.assert_called_once_with(analysis, "Methods")
-                    find_insertion.assert_awaited_once_with(page, "Methods", graphic)
-                else:
-                    find_graphic.assert_not_called()
-                    find_insertion.assert_not_awaited()
+                expected_sections = [
+                    section for section, wanted in (("Results", wants_results), ("Methods", wants_methods))
+                    if wanted
+                ]
+                self.assertEqual(
+                    [call.args for call in find_graphic.await_args_list],
+                    [(analysis, section) for section in expected_sections],
+                )
+                self.assertEqual(
+                    [call.args for call in find_insertion.await_args_list],
+                    [(page, section, graphic) for section in expected_sections],
+                )
 
 
 class VisionLegibilityTests(unittest.TestCase):

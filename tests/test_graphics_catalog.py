@@ -175,7 +175,14 @@ class GraphicsSelectionTests(unittest.TestCase):
         image = cv2.imdecode(numpy.frombuffer(png, dtype=numpy.uint8), cv2.IMREAD_GRAYSCALE)
         decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(image)
         self.assertEqual(decoded, "https://example.test/subject?q=poster")
-        for value in ("javascript:alert(1)", "https://user:pass@example.test", "https://bad host/", ""):
+        for value in (
+            "javascript:alert(1)",
+            "https://user:pass@example.test",
+            "https://bad host/",
+            "https://example.test:abc/",
+            "https://example.test:99999/",
+            "",
+        ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 graphics.qr_png(value)
 
@@ -200,6 +207,16 @@ class GraphicsSelectionTests(unittest.TestCase):
             ),
             "",
         )
+        markup = graphics.additional_information_qr(
+            "<h2>Visit us</h2><p>https://example.test</p>",
+        )
+        data = markup.split("base64,", 1)[1].split('"', 1)[0]
+        image = cv2.imdecode(
+            numpy.frombuffer(base64.b64decode(data), dtype=numpy.uint8),
+            cv2.IMREAD_GRAYSCALE,
+        )
+        decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(image)
+        self.assertEqual(decoded, "Visit us\n\nhttps://example.test")
 
     def test_qr_replacement_preserves_text_and_other_graphics(self) -> None:
         section = '<p>Contact us</p>' + graphics.replace_qr("", 8) + "<p>More details</p>"
@@ -210,6 +227,33 @@ class GraphicsSelectionTests(unittest.TestCase):
         self.assertEqual(graphics.graphic_ids(result), {9})
         self.assertIn('contenteditable="false" draggable="true"', result)
         self.assertEqual(graphics.clean_section(result), result)
+
+    def test_qr_replacement_stays_at_original_position(self) -> None:
+        section = (
+            '<p>Before '
+            '<span class="graphic" contenteditable="false" draggable="true" data-sid="8" '
+            'data-type="qrcode" data-placement="center" data-width="240" '
+            'style="width:240px"><img src="/layout/source?sid=8" alt="QR code" '
+            'draggable="false"></span> after</p>'
+        )
+        result = graphics.replace_qr(section, 9)
+        self.assertIn("<p>Before ", result)
+        self.assertIn('data-sid="9"', result)
+        self.assertIn(" after</p>", result)
+        self.assertLess(result.index('data-sid="9"'), result.index(" after"))
+
+    def test_qr_replacement_removes_duplicate_markers_and_preserves_tails(self) -> None:
+        section = (
+            '<p>First '
+            '<span class="graphic" data-sid="8" data-type="qrcode" data-width="240">'
+            '<img src="/layout/source?sid=8"></span> middle '
+            '<span class="graphic" data-sid="8" data-type="qrcode" data-width="240">'
+            '<img src="/layout/source?sid=8"></span> last</p>'
+        )
+        result = graphics.replace_qr(section, 9)
+        self.assertEqual(graphics.graphic_ids(result), {9})
+        self.assertIn(" middle ", result)
+        self.assertIn(" last", result)
 
 
 class GraphicsCatalogRouteTests(unittest.TestCase):

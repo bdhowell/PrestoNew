@@ -1,11 +1,18 @@
-import numpy as np
 import cv2
+import numpy as np
 import pytest
 
-from legibility import (DiagramAnalyzer, FeatureSpec, ViewingParameters,
-                                minimum_diagram_size)
-from source_processing import (ProcessingError, _diagram_legibility_parameters,
-                               image_legibility_score)
+from legibility import (
+    DiagramAnalyzer,
+    FeatureSpec,
+    ViewingParameters,
+    minimum_diagram_size,
+)
+from source_processing import (
+    ProcessingError,
+    _diagram_legibility_parameters,
+    image_legibility_score,
+)
 
 
 def sample():

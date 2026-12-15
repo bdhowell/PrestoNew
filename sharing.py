@@ -41,7 +41,7 @@ def decode(value: str) -> Invitation:
         if not isinstance(data, dict) or type(data.get("pid")) is not int or data["pid"] <= 0:
             raise ValueError("Invalid invitation")
         if not isinstance(data.get("email"), str):
-            raise ValueError("Invalid invitation")
+            raise TypeError("Invalid invitation")
         created = datetime.fromisoformat(data["created"])
         expires = datetime.fromisoformat(data["expires"])
         if created.utcoffset() is None or expires.utcoffset() is None:

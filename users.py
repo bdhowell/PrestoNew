@@ -8,6 +8,7 @@ import os
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import LiteralString
 
 import psycopg
 from psycopg import sql
@@ -92,7 +93,13 @@ def link_token(purpose: str, user: User) -> str:
 def check_link(purpose: str, user: User | None, token: str, max_age: int) -> bool:
     if user is None or user.recovery is None:
         return False
-    if datetime.now(timezone.utc) - user.recovery > timedelta(seconds=max_age):
+    recovery = user.recovery
+    if recovery.tzinfo is None:
+        recovery = recovery.replace(tzinfo=timezone.utc)
+    else:
+        recovery = recovery.astimezone(timezone.utc)
+    age = datetime.now(timezone.utc) - recovery
+    if age < timedelta(0) or age > timedelta(seconds=max_age):
         return False
     return hmac.compare_digest(link_token(purpose, user), token)
 
@@ -156,23 +163,27 @@ class UserStore:
                 ).format(self.table))
             self._initialized = True
 
-    async def _one(self, query: sql.Composable, params: tuple[object, ...]) -> User | None:
+    async def _one(self, query: sql.Composed, params: tuple[object, ...]) -> User | None:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(query, params)
             row = await cursor.fetchone()
         return User(*row) if row is not None else None
 
-    def _select(self, where: str) -> sql.Composed:
-        return sql.SQL("SELECT {} FROM {} WHERE " + where).format(
-            sql.SQL(self._COLUMNS), self.table
+    def _select(self, where: LiteralString) -> sql.Composed:
+        return (
+            sql.SQL("SELECT {} FROM {} WHERE ").format(sql.SQL(self._COLUMNS), self.table)
+            + sql.SQL(where)
         )
 
-    def _update(self, assignments: str, where: str) -> sql.Composed:
-        return sql.SQL(
-            "UPDATE {} SET " + assignments + ", updated = now() WHERE " + where
-            + " RETURNING {}"
-        ).format(self.table, sql.SQL(self._COLUMNS))
+    def _update(self, assignments: LiteralString, where: LiteralString) -> sql.Composed:
+        return (
+            sql.SQL("UPDATE {} SET ").format(self.table)
+            + sql.SQL(assignments)
+            + sql.SQL(", updated = now() WHERE ")
+            + sql.SQL(where)
+            + sql.SQL(" RETURNING {}").format(sql.SQL(self._COLUMNS))
+        )
 
     async def get(self, uid: int) -> User | None:
         return await self._one(self._select("uid = %s"), (uid,))

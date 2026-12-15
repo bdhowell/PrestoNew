@@ -1,35 +1,34 @@
 """Account registration, confirmation, sign-in/out, password recovery, and deletion."""
 
 import asyncio
-import hashlib
 import base64
+import hashlib
 import html
 import logging
 import math
 import os
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-import psycopg
 import num2words
+import psycopg
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from playwright.async_api import Error as PlaywrightError
 
-import identity
 import common
 import content
 import graphics
+import identity
 import layout as layout_routes
 import mailer
-import posters
 import poster_rendering
+import posters
 import users
 from routers.wikkit import navigation_url, read_json, render_page
-from sessions import LOCAL_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/account", tags=["account"])
@@ -252,6 +251,8 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
     if type(selected_pid) is not int or selected_pid <= 0:
         raise HTTPException(409, "Please open a purchased poster before downloading it.")
     uid = request.state.user_id
+    interval = 1
+    threshold = 0
     try:
         interval = PRINT_INTERVAL
         threshold = int(os.environ.get("PRINT_INTERVAL_THRESHOLD", "3"))
@@ -304,10 +305,10 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
     except posters.DownloadCooldown as exc:
         if "text/html" in request.headers.get("accept", ""):
             return RedirectResponse(f"/posters/list?download={selected_pid}", status_code=303)
-        seconds = max(1, math.ceil((exc.retry_at - datetime.now(timezone.utc)).total_seconds()))
+        seconds = max(1, math.ceil((exc.retry_at - datetime.now(UTC)).total_seconds()))
         minutes = math.ceil(seconds / 60)
         wait = f"{num2words.num2words(minutes)} minute{common.pluralize(minutes)}"
-        until = f", or until {exc.retry_at.astimezone(timezone.utc):%I:%M:%S %p UTC}" if interval < threshold else ""
+        until = f", or until {exc.retry_at.astimezone(UTC):%I:%M:%S %p UTC}" if interval < threshold else ""
         says = (
             f"<p>{identity.display_name(request)}, you have to wait {wait}{until} "
             "before you can download another copy of your poster.</p>"
@@ -359,6 +360,7 @@ async def register(request: Request) -> JSONResponse:
         )
     store = users.store()
     taken = await store.conflicts(username, email)
+    user: users.User | None = None
     if not taken:
         name = identity.cookie_name(request)
         if name is None or name == identity.DEFAULT_NAME:
@@ -380,6 +382,7 @@ If you already have an account, you can <a href="/account/signin">sign in</a> in
 </p>
 """
         return _reply(False, says, errors=errors, status_code=409)
+    assert user is not None
     await _send_confirmation(request, user)
     says = f"""
 <p>
@@ -643,7 +646,7 @@ def _recovery_grant(request: Request) -> tuple[int, datetime] | None:
     uid, recovery = grant.get("uid"), grant.get("recovery")
     if type(uid) is not int or not isinstance(recovery, datetime):
         return None
-    if (datetime.now(timezone.utc) - recovery).total_seconds() > recovery_max_age():
+    if (datetime.now(UTC) - recovery).total_seconds() > recovery_max_age():
         return None
     return uid, recovery
 

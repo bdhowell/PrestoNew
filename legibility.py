@@ -23,16 +23,17 @@ many size and viewing-parameter queries. For reliable text segmentation, pass
 text regions as manual FeatureSpec objects (OCR-free analysis is deliberately
 not represented as accurate text detection).
 """
+
 from __future__ import annotations
-from typing import Any, Literal
-from collections.abc import Mapping
 
 import argparse
-from dataclasses import asdict, dataclass, field
 import json
 import math
 import os
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any, Literal
 
 import cv2
 import numpy as np

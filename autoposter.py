@@ -1,23 +1,29 @@
+"""
+Autoposter module for analyzing page layout and determining suitable graphics.
+"""
+
 import json
 import os
 import re
-import psycopg
-from psycopg.rows import class_row, sql.SQL
 from collections import namedtuple
+from contextlib import nullcontext
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
+
+import openai
+import psycopg
+from psycopg.rows import class_row
+from openai.types.responses import ResponseInputContentParam, ResponseInputParam
 from starlette.concurrency import run_in_threadpool
 
 import content
 import graphics
 import illustration
-import openai
 import posters
 import upscaler
 import visionlegibility
 from magic import CSS_PX_PER_INCH, Page, _poster_page
-
 
 @dataclass
 class SourceRow:
@@ -456,7 +462,9 @@ Return JSON only.
 
     source["image_id"] = str(image_id)
 
-    content = [{"type": "input_text", "text": json.dumps(source, ensure_ascii=False)}]
+    content: list[ResponseInputContentParam] = [
+        {"type": "input_text", "text": json.dumps(source, ensure_ascii=False)}
+    ]
     if graphic_url:
         content.insert(0, {"type": "input_image", "image_url": graphic_url, "detail": "high"})
 
@@ -490,11 +498,12 @@ Return JSON only.
     }
 
     model = os.getenv("OPENAI_POSTER_MODEL", "gpt-4.1")
+    response_input: ResponseInputParam = [{"role": "user", "content": content}]
     async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
         response = await client.responses.create(
             model=model,
             instructions=placement_prompt,
-            input=[{"role": "user", "content": content}],
+            input=response_input,
             text={
                 "format": {
                     "type": "json_schema",
@@ -585,7 +594,31 @@ def is_legible_at_scale(source: SourceRow, scale: float, image: bytes) -> bool:
 
 # Find a suitable graphic for a given poster section based on aspect ratio and other criteria.
 
-async def find_suitable_graphic(uid: int, pid: int, page: Page, section: str, generate: str|None = None):
+async def find_suitable_graphic(
+    uid: int | dict,
+    pid: int | Page | str | None = None,
+    page: Page | str | None = None,
+    section: str | None = None,
+    generate: str | None = None,
+):
+    if isinstance(uid, dict):
+        layout = uid
+        section = pid if isinstance(pid, str) else section
+        uid = layout["_uid"]
+        pid = layout["_pid"]
+        page = layout["_page"]
+    elif isinstance(pid, (str,)) and page is None:
+        section = pid
+        pid = None
+    elif isinstance(pid, Page) or hasattr(pid, "evaluate"):
+        if isinstance(page, str):
+            section = page
+            page = pid
+            pid = None
+
+    if page is None or section is None:
+        raise TypeError("page and section are required.")
+
     section_ar = await page.evaluate("""
 (section) => { 
     const sectionElement = document.querySelector('#' + section);
@@ -681,8 +714,8 @@ SELECT s.text, t.content
                         section_name=section,
                         section_content=section_content,
                         style_reference=posters.Path("style_reference.png"),
-                        width_inches=(section_ar["width"])   / CSS_PIXELS_PER_INCH - GENERATED_IMAGE_INSET, # Convert content width from pixels to inches for generation.
-                        height_inches=(section_ar["height"]) / CSS_PIXELS_PER_INCH - GENERATED_IMAGE_INSET, # Convert content height from pixels to inches for generation.
+                        width_inches=(section_ar["width"] - GENERATED_IMAGE_INSET) / CSS_PIXELS_PER_INCH,
+                        height_inches=(section_ar["height"] - GENERATED_IMAGE_INSET) / CSS_PIXELS_PER_INCH,
                     )
 
                 saved = await content.store().add(uid, pid, "generated-illustration.svg", image)
@@ -695,76 +728,10 @@ SELECT s.text, t.content
         items.sort(key=lambda x: x.score, reverse=True)
         # try top-scoring candidates
 
-        item_filter = sql.SQL("""
-SELECT *
-  FROM source
- WHERE usable
-   AND width >= %s
-   AND height >= %s / %s
-   AND parent = %s
- ORDER BY {expression}
- """
-
-        for item in items:  
-            is_new = False
-
-            # If the image is outside of the acceptable size range
-            if item.source.width < section_ar["width"] or section_ar["height"] / item.source.height > UPSCALE_MAX_HEIGHT_RATIO:
-                # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
-                cur.execute(item_filter, (section_ar["width"], section_ar["height"], UPSCALE_MAX_HEIGHT_RATIO,  item.source.sid))
-                existing = cur.fetchall()
-
-                if existing:
-                    # Use the existing upscaled version
-                    showing = existing
-                    break            
-                else:
-                            
-
-
-
-
-
-
-
-                    is_new = True
-
-
-                # find the minimum legible scale for the image
-                factor = scale = 0.5
-
-            while True:
-                legible = CHECK WHETHER THE IMAGE WILL BE LEGIBLE AT THE REQUIRED SCALE
-
-                previous = scale
-                factor = scale / 2
-                scale += factor if not legible else -factor
-
-                scaled_width  = item.source.width  * scale
-                scaled_height = item.source.height * scale
-
-                if abs(scaled_width  - previous * item.source.width)  < 1e-2 and \
-                   abs(scaled_height - previous * item.source.height) < 1e-2:
-                    break
-
-                if scaled_width  > section_ar["width"] or \
-                   scaled_height > section_ar["height"]:
-                    break
-                previous = scale
-
-                SCALE THE IMAGE
-                CHECK WHETHER THE IMAGE IS LEGIBLE AT THE CURRENT SCALE
-                IF LEGIBLE:
-                    scale /= 2
-                else:
-                    scale *= 1.5
-                    scale = previous
-                    break
-        
-
-        # filtered = []
+        filtered = []
         for item in items:
             showing = item.source
+            fits_section = True
 
             # Use a binary search to find the minimum legible scale for the image
             previous = scale = offset = section_ar["width"] / 2
@@ -772,11 +739,6 @@ SELECT *
                 # Calculate the scaled dimensions of the image at the current scale
                 scaled_height = item.source.height * scale
                 scaled_width  = item.source.width  * scale
-
-                # Is the scaled image too big for section contentbox dimensions?
-                if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
-                    # Can't make it any larger and legible, try the next graphic.
-                    continue
 
                 # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
                 cur.execute("""
@@ -790,8 +752,15 @@ SELECT *
                 if existing:
                     # Use the existing upscaled version
                     showing = existing
+                    previous = scale
                     break
                 else:
+                    # Is the scaled image too big for section contentbox dimensions?
+                    if scaled_width > section_ar["width"] or scaled_height > section_ar["height"]:
+                        # Can't make it any larger and legible, try the next graphic.
+                        fits_section = False
+                        break
+
                     # Use Scott's up-scaler
                     data = await content.store().source_file(uid, item.source.sid)
 
@@ -809,25 +778,24 @@ SELECT *
 
                     # Check if the image is legible at the current scale
                     legible = await run_in_threadpool(
-                        is_legible_at_scale, item.source, 1.0, upscaled.png
+                        is_legible_at_scale, item.source, scale, upscaled.png
                     )
 
                     offset /= 2
+                    showing = await content.store().add_upscaled(
+                        uid, item.source.sid, data[0], upscaled.png,
+                        upscaled.size, upscaled.scale,
+                    )
                     if legible:
-                        showing = await content.store().add_upscaled(
-                            uid, item.source.sid, data[0], upscaled.png,
-                            upscaled.size, upscaled.scale,
-                        )
                         previous = scale
                         scale -= offset
                     else: # IF NOT LEGIBLE
                         scale += offset
 
-#            filtered.append((showing, previous))
-            return showing, previous
+            if fits_section:
+                filtered.append((showing, previous))
 
-#    return filtered
-    return None
+    return filtered or None
 
     
 def adjust_critical_section(layout, section: str):
@@ -854,9 +822,7 @@ async def find_space(layout, section: str):
 
 
 async def autofit(pid: int, page: Page | None = None, *, uid: int):
-    poster = await posters.store().get(uid, pid)
-
-    from contextlib import nullcontext
+    # poster = await posters.store().get(uid, pid)
 
     async with (nullcontext(page) if page is not None else _poster_page(pid, uid=uid)) as context:
         layout_analysis = await analyze_layout(context)
@@ -875,11 +841,14 @@ async def autoposter(pid: int, *, uid: int):
 
     async with _poster_page(pid, uid=uid) as page:
         layout_analysis = await analyze_layout(page)
+        layout_analysis["_uid"] = uid
+        layout_analysis["_pid"] = pid
+        layout_analysis["_page"] = page
 
         if wants_graphic(layout_analysis, 'results'):
-            suitable_graphic = await find_suitable_graphic(uid, pid,page, 'Results')
+            suitable_graphic = await find_suitable_graphic(layout_analysis, 'Results')
             if suitable_graphic:
-                if ip := await find_insertion_point(page, 'Results', suitable_graphic):
+                if ip := await find_insertion_point(page, 'Results', suitable_graphic[0][0]):
                     if ip["placement_recommended"]:
                         
                         # INSERT THE GRAPHIC HERE
@@ -896,9 +865,9 @@ async def autoposter(pid: int, *, uid: int):
                 pass
 
         if wants_graphic(layout_analysis, 'methods'):
-            suitable_graphic = await find_suitable_graphic(uid, pid, page, 'Methods')
+            suitable_graphic = await find_suitable_graphic(layout_analysis, 'Methods')
             if suitable_graphic:
-                await find_insertion_point(page, 'Methods', suitable_graphic)
+                await find_insertion_point(page, 'Methods', suitable_graphic[0][0])
     await autofit(pid, uid=uid)
 
     return True

@@ -1,14 +1,15 @@
 """Browser-measured typography for poster headers."""
 
-from io import BytesIO
 import math
-from pathlib import Path
 import re
+from io import BytesIO
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from lxml import etree, html as dom
-from playwright.async_api import Page, Route, async_playwright
 import pypdfium2
+from lxml import etree
+from lxml import html as dom
+from playwright.async_api import Page, Route, async_playwright
 
 ROOT = Path(__file__).resolve().parent
 STATIC_ROOT = ROOT / "static"

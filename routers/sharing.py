@@ -5,15 +5,15 @@ import logging
 import os
 import re
 import smtplib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlencode, urlsplit
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-import identity
 import editing
+import identity
 import mailer
 import posters
 import sharing
@@ -80,11 +80,11 @@ async def invite(request: Request) -> JSONResponse:
     try:
         expiration = data.get("expires")
         if not isinstance(expiration, str):
-            raise ValueError
+            raise TypeError
         expires = datetime.fromisoformat(expiration)
-        if expires.utcoffset() is None or expires <= datetime.now(timezone.utc):
+        if expires.utcoffset() is None or expires <= datetime.now(UTC):
             raise ValueError
-    except ValueError:
+    except (ValueError, TypeError):
         raise HTTPException(422, "Choose a future expiration time including its time zone.") from None
     try:
         poster = await owner(request, pid)

@@ -1,9 +1,9 @@
 """PrestoPresentations FastAPI application."""
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 import mimetypes
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -11,18 +11,27 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+import editing
+import layout
+import magic
+from content import SourceFiles
+from identity import identity_context
+from memory import memory_context
+from posters import poster_context
+from routers import (  # (loaded after .env so routers see its settings)
+    account,
+    conferences,
+    content,
+    images,
+    posters,
+    sharing,
+    system,
+    wikkit,
+)
+from sessions import RedisSessionMiddleware, configured_session_store
+
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
-
-import layout  # noqa: E402
-import magic  # noqa: E402
-import editing  # noqa: E402
-from content import SourceFiles  # noqa: E402
-from routers import account, conferences, content, images, posters, sharing, system, wikkit  # noqa: E402  (loaded after .env so routers see its settings)
-from identity import identity_context  # noqa: E402
-from posters import poster_context  # noqa: E402
-from memory import memory_context  # noqa: E402
-from sessions import RedisSessionMiddleware, configured_session_store  # noqa: E402
 
 
 @asynccontextmanager

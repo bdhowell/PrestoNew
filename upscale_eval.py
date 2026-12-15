@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -32,18 +33,22 @@ def _gray(image: Image.Image) -> np.ndarray:
     return np.asarray(upscaler._flatten(image).convert("L"))
 
 
-def score(original: Image.Image, result: Image.Image, words: dict[str, int]) -> dict[str, float]:
+def score(original: Image.Image, result: Image.Image, words: dict[str, int]) -> dict[str, float | list[str]]:
     from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 
-    expected, actual = _gray(original), _gray(result)
+    expected, actual = _gray(original), _gray(result.resize(original.size, Image.Resampling.LANCZOS))
     found = upscaler.ocr_words(result)
     total = sum(words.values())
     recalled = sum(min(count, found[word]) for word, count in words.items())
+    lost_words = sorted((Counter(words) - found).keys())
+    ssim = structural_similarity(expected, actual, data_range=255)
+    if isinstance(ssim, tuple):
+        ssim = ssim[0]
     return {
-        "ssim": round(float(structural_similarity(expected, actual, data_range=255)), 4),
+        "ssim": round(float(ssim), 4),
         "psnr": round(float(peak_signal_noise_ratio(expected, actual, data_range=255)), 2),
         "word_recall": round(recalled / total, 3) if total else 1.0,
-        "lost_words": sorted(set(words) - set(found)),
+        "lost_words": lost_words,
     }
 
 
@@ -83,15 +88,23 @@ def sheet(panels: dict[str, Image.Image], centers: list[tuple[int, int]], size: 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    def positive_int(value: str) -> int:
+        number = int(value)
+        if number <= 0:
+            raise argparse.ArgumentTypeError("must be a positive integer")
+        return number
+
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0] if __doc__ else None)
     parser.add_argument("source", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--factor", type=int, default=4, help="reduction factor to restore (default 4)")
+    parser.add_argument("--factor", type=positive_int, default=4,
+                        help="reduction factor to restore (default 4)")
     parser.add_argument("--reference", type=Path,
                         help="true high-resolution version of source (e.g. a vector figure rendered at "
                              "higher dpi); source is then used as the input instead of being reduced")
     parser.add_argument("--methods", nargs="+", choices=upscaler.METHODS, default=list(upscaler.METHODS))
-    parser.add_argument("--crops", type=int, default=3, help="text regions on the comparison sheet")
+    parser.add_argument("--crops", type=positive_int, default=3,
+                        help="text regions on the comparison sheet")
     args = parser.parse_args()
 
     args.output.mkdir(parents=True, exist_ok=True)

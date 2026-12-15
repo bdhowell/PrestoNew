@@ -221,6 +221,19 @@ class KVStoreTests(unittest.TestCase):
 
 
 class MemoryContextTests(unittest.TestCase):
+    def test_for_identity_rejects_invalid_direct_ids(self) -> None:
+        for name, kwargs in (
+            ("poster_id", {"poster_id": True}),
+            ("poster_id", {"poster_id": 0}),
+            ("user_id", {"user_id": "7"}),
+            ("user_id", {"user_id": -1}),
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, name):
+                Memory.for_identity(
+                    kwargs.get("poster_id"),
+                    kwargs.get("user_id"),
+                )
+
     def make_client(
         self, session: dict[str, object] | None = None, user_id: object = None,
         poster_id: object = None,

@@ -21,6 +21,8 @@ class Memory:
 
     @classmethod
     def for_identity(cls, poster_id: int | None, user_id: int | None) -> Memory:
+        poster_id = _positive_identity(poster_id, "poster_id")
+        user_id = _positive_identity(user_id, "user_id")
         return cls(
             long_term_memory=(
                 KVStore("poster_memory", "poster", foreign_key_value=poster_id)
@@ -38,6 +40,14 @@ class Memory:
 _current_memory: ContextVar[Memory] = ContextVar("chatbot_memory")
 
 
+def _positive_identity(value: object, name: str) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{name} must be a positive integer or None")
+    return value
+
+
 def current_memory() -> Memory:
     """Return the active memory, including inside threadpool intent handlers."""
     return _current_memory.get()
@@ -45,9 +55,7 @@ def current_memory() -> Memory:
 
 def _identity(connection: HTTPConnection, name: str) -> int | None:
     value = getattr(connection.state, name, None)
-    if value is not None and (type(value) is not int or value <= 0):
-        raise ValueError(f"trusted state.{name} must be a positive integer or None")
-    return value
+    return _positive_identity(value, f"trusted state.{name}")
 
 
 async def memory_context(connection: HTTPConnection) -> AsyncIterator[Memory]:

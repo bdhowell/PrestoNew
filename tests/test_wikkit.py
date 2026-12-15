@@ -1753,6 +1753,19 @@ class WikkitAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("another user", send.await_args.args[0]["memory"]["error"])
         self.session.long_term_memory.set.assert_not_awaited()
 
+    async def test_poster_memory_rejects_missing_poster_identity(self) -> None:
+        self.session.long_term_memory = AsyncMock()
+        del self.websocket.state.poster_id
+        frame = json.dumps({"memory": {
+            "id": 1, "scope": "poster", "name": "answer", "value": "Ada",
+        }})
+        with patch.object(self.websocket, "send_json", new_callable=AsyncMock) as send:
+            await self.session._remember_control(frame)
+            self.assertFalse(send.await_args.args[0]["memory"]["ok"])
+            self.assertIn("not available", send.await_args.args[0]["memory"]["error"])
+        self.poster_store.get.assert_not_awaited()
+        self.session.long_term_memory.set.assert_not_awaited()
+
     async def test_embedded_memory_unavailable_and_storage_failures_are_reported(self) -> None:
         with patch.object(self.websocket, "send_json", new_callable=AsyncMock) as send:
             for scope in ("user", "poster"):

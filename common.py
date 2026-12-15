@@ -1,12 +1,11 @@
-import Levenshtein
 import logging
-import num2words
-import psycopg
-import random
 import re
 import string
 from urllib.parse import parse_qsl, urlsplit
 
+import Levenshtein
+import num2words
+import psycopg
 from fastapi import HTTPException, Request
 from starlette.datastructures import URL
 

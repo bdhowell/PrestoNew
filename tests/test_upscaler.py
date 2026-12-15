@@ -1,4 +1,5 @@
 import io
+import math
 import os
 import shutil
 import unittest
@@ -47,6 +48,15 @@ class ScaleTests(unittest.TestCase):
     def test_target_scale_rejects_non_positive_values(self) -> None:
         with self.assertRaises(ValueError):
             upscaler.target_scale(1520, 0, 300)
+        for width in (True, False, math.inf, math.nan):
+            with self.subTest(width=width), self.assertRaises(ValueError):
+                upscaler.target_scale(width, 12, 300)
+        for print_width in (math.inf, math.nan):
+            with self.subTest(print_width=print_width), self.assertRaises(ValueError):
+                upscaler.target_scale(1520, print_width, 300)
+        for dpi in (math.inf, math.nan):
+            with self.subTest(dpi=dpi), self.assertRaises(ValueError):
+                upscaler.target_scale(1520, 12, dpi)
 
 
 class UpscaleTests(unittest.TestCase):
@@ -110,6 +120,14 @@ class UpscaleTests(unittest.TestCase):
         engine = lambda image: SimpleNamespace(txts=("Add & Norm", "Q", "Feed"), scores=(0.99, 0.99, 0.5))
         with patch.object(upscaler, "_ocr_engine", return_value=engine):
             self.assertEqual(upscaler.ocr_words(diagram(), 0.9), Counter({"add": 1, "norm": 1}))
+
+    def test_fidelity_uses_confident_result_words_and_unique_missing_words(self) -> None:
+        source = diagram()
+        result = source.copy()
+        with patch.object(upscaler, "ocr_words",
+                          side_effect=[Counter({"add": 2}), Counter({"feed": 1})]):
+            _, missing = upscaler.fidelity(source, result)
+        self.assertEqual(missing, ["add"])
 
 
 class TilingTests(unittest.TestCase):

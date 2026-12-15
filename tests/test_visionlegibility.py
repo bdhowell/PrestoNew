@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 import os
 import unittest
@@ -10,6 +12,16 @@ import visionlegibility
 
 
 class ModelSelectionTests(unittest.TestCase):
+    def test_data_url_enlarges_tiny_raster_without_changing_aspect_ratio(self):
+        image = Image.new("RGB", (10, 20))
+
+        data_url = visionlegibility._data_url(image)
+        encoded = data_url.partition(",")[2]
+        resized = Image.open(io.BytesIO(base64.b64decode(encoded)))
+
+        self.assertTrue(data_url.startswith("data:image/png;base64,"))
+        self.assertEqual(resized.size, (70, 140))
+
     def test_text_comparison_uses_text_model_independently_of_vision(self):
         cases = [
             ({"OPENAI_TEXT_MODEL": "text-model", "OPENAI_VISION_MODEL": "vision-env"}, "vision-override",

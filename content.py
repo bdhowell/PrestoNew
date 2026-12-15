@@ -14,17 +14,17 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import bleach
-from google.cloud import storage
+import psycopg
 from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.auth.exceptions import GoogleAuthError
-import psycopg
+from google.cloud import storage
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from starlette.concurrency import run_in_threadpool
 
-from posters import PosterStore
-import source_processing as processing
 import elucidation
+import source_processing as processing
+from posters import PosterStore
 
 logger = logging.getLogger(__name__)
 

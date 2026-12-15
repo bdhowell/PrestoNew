@@ -348,6 +348,7 @@ class GraphicSuggestionTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(magic.layout, "read_json", AsyncMock(return_value={
                     "run_id": str(run), "sizing_id": 42, "expected": original,
                 })), \
+                patch.object(magic.layout, "owned", AsyncMock()), \
                 patch.object(magic, "_fit_snapshot", AsyncMock(return_value=(
                     "poster", None, {"results": original},
                 ))), \

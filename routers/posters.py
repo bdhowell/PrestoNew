@@ -10,15 +10,15 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from lxml import etree
 from lxml import html as dom
+from markupsafe import Markup
 from playwright.async_api import Error as PlaywrightError
 
 import content
 import graphics
 import identity
 import layout
-import posters
 import poster_rendering
-from markupsafe import Markup
+import posters
 from common import clean_response
 from routers.wikkit import read_json, render_page, templates
 
@@ -38,6 +38,8 @@ def _select(request: Request, pid: int) -> None:
     if session is None:
         raise HTTPException(503, "Poster editing requires server-side sessions.")
     session["poster_id"] = pid
+    request.state.poster_id = pid
+    request.state.poster = {"pid": pid}
 
 
 async def _owned(request: Request, pid: int) -> posters.Poster:
@@ -60,7 +62,13 @@ async def _ensure_thumbnail(request: Request, uid: int, pid: int) -> None:
         poster = await _owned(request, pid)
         if poster.width is None or poster.height is None:
             preview_response = await preview(request, pid)
-            rendered = preview_response.body.decode("utf-8")
+            body = preview_response.body
+            if isinstance(body, str):
+                rendered = body
+            elif isinstance(body, (bytes, bytearray, memoryview)):
+                rendered = bytes(body).decode("utf-8", errors="replace")
+            else:
+                rendered = str(body)
         else:
             template = poster.template if poster.template in posters.TEMPLATES else "arena"
             rendered = await layout.layout(template, pid, uid=uid, request=request, read_only=True)

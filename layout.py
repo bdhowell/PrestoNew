@@ -1,8 +1,8 @@
 """Routes for viewing and editing the selected poster layout."""
 
-import logging
 import html
 import json
+import logging
 import math
 import os
 import re
@@ -26,8 +26,8 @@ import editing
 import graphics
 import identity
 import posters
-from poster_rendering import balance_header_widths
 from common import clean_response
+from poster_rendering import balance_header_widths
 from routers import wikkit
 from routers.content import STORAGE_ERRORS
 from routers.wikkit import read_json, render_page, templates

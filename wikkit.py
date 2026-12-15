@@ -13,7 +13,6 @@ from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 
 import editing
 import posters
-
 from intents import IntentStack
 from llm import IntentDispatchResult
 from memory import Memory
@@ -245,7 +244,9 @@ class Chatbot:
                 if scope == "poster":
                     uid = getattr(self.websocket.state, "user_id", None)
                     pid = getattr(self.websocket.state, "poster_id", None)
-                    poster = await posters.store().get(uid, pid) if type(uid) is int and type(pid) is int else None
+                    if type(uid) is not int or type(pid) is not int:
+                        raise HTTPException(403, "This poster is not available for editing.")
+                    poster = await posters.store().get(uid, pid)
                     if poster is None or not poster.editor or poster.purchased:
                         raise HTTPException(403, "This poster is not available for editing.")
                     await editing.require(self.websocket, pid, uid)

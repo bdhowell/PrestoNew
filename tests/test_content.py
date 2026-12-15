@@ -1689,6 +1689,64 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProcessingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_image_description_rejects_invalid_images_and_output(self) -> None:
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}):
+            with self.assertRaisesRegex(ValueError, "decoded safely"):
+                await source_processing.describe_image(b"not an image")
+
+            client = AsyncMock()
+            client.responses.create.return_value = Mock(output_text=None)
+            context = AsyncMock()
+            context.__aenter__.return_value = client
+            image = io.BytesIO()
+            Image.new("RGB", (20, 20), "blue").save(image, format="PNG")
+            with patch.object(source_processing.openai, "AsyncOpenAI", return_value=context):
+                with self.assertRaisesRegex(source_processing.ProcessingError, "no description"):
+                    await source_processing.describe_image(image.getvalue())
+            image_input = client.responses.create.await_args.kwargs["input"][0]["content"][0]
+            self.assertEqual(image_input["type"], "input_image")
+            self.assertEqual(image_input["detail"], "auto")
+            self.assertTrue(image_input["image_url"].startswith("data:image/png;base64,"))
+
+    async def test_crop_background_rejects_invalid_tolerance(self) -> None:
+        for tolerance in (-1, 256, 20.5, True):
+            with self.subTest(tolerance=tolerance), self.assertRaisesRegex(
+                ValueError, "crop tolerance",
+            ):
+                source_processing.crop_image_background(b"not an image", tolerance)
+
+    async def test_document_asset_rejects_invalid_source_width(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            image = Image.new("RGB", (100, 50), "white")
+            image.save(Path(directory) / "figure.png")
+            for width_pt in (0, "bad", float("inf"), float("nan"), -1):
+                manifest = {
+                    "output_directory": directory, "warnings": [], "source_texts": [],
+                    "elements": [{"kind": "picture", "caption_refs": [], "annotations": [],
+                                  "text": None, "assets": ["figure.png"],
+                                  "asset_widths_pt": [width_pt], "asset_dpis": [144]}],
+                }
+                with self.subTest(width_pt=width_pt), \
+                        patch.dict(os.environ, {"DOCLING_SERVICE_URL": "https://converter.invalid"}), \
+                        patch.object(source_processing.docxtractor, "extract_document", return_value=manifest):
+                    with self.assertRaisesRegex(source_processing.ProcessingError, "invalid asset width"):
+                        source_processing.extract("research.pdf", b"%PDF-1.7")
+
+    async def test_document_asset_rejects_invalid_dpi(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            image = Image.new("RGB", (100, 50), "white")
+            image.save(Path(directory) / "figure.png")
+            manifest = {
+                "output_directory": directory, "warnings": [], "source_texts": [],
+                "elements": [{"kind": "picture", "caption_refs": [], "annotations": [],
+                              "text": None, "assets": ["figure.png"],
+                              "asset_widths_pt": [50], "asset_dpis": [0]}],
+            }
+            with patch.dict(os.environ, {"DOCLING_SERVICE_URL": "https://converter.invalid"}), \
+                    patch.object(source_processing.docxtractor, "extract_document", return_value=manifest):
+                with self.assertRaisesRegex(source_processing.ProcessingError, "invalid asset DPI"):
+                    source_processing.extract("research.pdf", b"%PDF-1.7")
+
     async def test_crop_background_and_transparency_without_losing_image_data(self) -> None:
         def encoded(image, format="PNG", **options):
             output = io.BytesIO()

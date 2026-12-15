@@ -25,7 +25,9 @@ def timeout() -> int:
 
 
 def multiple_servers() -> bool:
-    value = os.environ.get("MULTIPLE_SERVERS", os.environ.get("MULTPLE_SERVERS", "false"))
+    value = os.environ.get(
+        "MULTIPLE_SERVERS", os.environ.get("MULTPLE_SERVERS", "false")
+    )
     if value.lower() not in ("true", "yes", "false", "no"):
         raise ValueError("MULTIPLE_SERVERS must be TRUE, YES, FALSE, or NO")
     return value.lower() in ("true", "yes")
@@ -36,7 +38,9 @@ class LocalLeases:
         self.lock = asyncio.Lock()
         # A finite LRU limit could evict a live lease and admit a second editor.
         self.cache: TLRUCache[int, int] = TLRUCache(
-            maxsize=math.inf, ttu=lambda pid, uid, now: now + timeout(), timer=timer,
+            maxsize=math.inf,
+            ttu=lambda pid, uid, now: now + timeout(),
+            timer=timer,
         )
 
     async def touch(self, pid: int, uid: int, *, acquire: bool) -> bool:
@@ -75,19 +79,34 @@ return 0
 
     async def touch(self, pid: int, uid: int, *, acquire: bool) -> bool:
         async with Redis.from_url(
-            self.url, socket_connect_timeout=5, socket_timeout=5,
+            self.url,
+            socket_connect_timeout=5,
+            socket_timeout=5,
         ) as connection:
-            result = await connection.eval(
-                self._TOUCH, 1, f"presto:editing:{pid}", str(uid),
-                str(timeout()), "1" if acquire else "0",
+            result = await connection.execute_command(
+                "EVAL",
+                self._TOUCH,
+                1,
+                f"presto:editing:{pid}",
+                str(uid),
+                str(timeout()),
+                "1" if acquire else "0",
             )
         return result == 1
 
     async def release(self, pid: int, uid: int) -> None:
         async with Redis.from_url(
-            self.url, socket_connect_timeout=5, socket_timeout=5,
+            self.url,
+            socket_connect_timeout=5,
+            socket_timeout=5,
         ) as connection:
-            await connection.eval(self._RELEASE, 1, f"presto:editing:{pid}", str(uid))
+            await connection.execute_command(
+                "EVAL",
+                self._RELEASE,
+                1,
+                f"presto:editing:{pid}",
+                str(uid),
+            )
 
 
 _local = LocalLeases()
@@ -107,7 +126,9 @@ async def touch(pid: int, uid: int, *, acquire: bool) -> bool:
         return await backend().touch(pid, uid, acquire=acquire)
     except (RedisError, OSError, ValueError):
         logger.exception("Could not validate edit lease for poster %s", pid)
-        raise HTTPException(503, "Poster editing is unavailable. Please try again.") from None
+        raise HTTPException(
+            503, "Poster editing is unavailable. Please try again."
+        ) from None
 
 
 async def release(pid: int, uid: int) -> None:
@@ -115,13 +136,16 @@ async def release(pid: int, uid: int) -> None:
         await backend().release(pid, uid)
     except (RedisError, OSError, ValueError):
         logger.exception("Could not release edit lease for poster %s", pid)
-        raise HTTPException(503, "The edit lease could not be released. Please try again.") from None
+        raise HTTPException(
+            503, "The edit lease could not be released. Please try again."
+        ) from None
 
 
 async def require(connection: HTTPConnection, pid: int, uid: int) -> None:
     if not await touch(pid, uid, acquire=True):
         raise HTTPException(
-            423, "This poster is being edited by another user. Please try again after they finish.",
+            423,
+            "This poster is being edited by another user. Please try again after they finish.",
         )
     connection.state.editing_pid = pid
     data = connection.scope.get("session")
@@ -143,8 +167,9 @@ async def renew_request(connection: HTTPConnection) -> None:
         poster = await posters.store().get(uid, pid)
         if poster is None or not poster.editor or poster.purchased:
             await release(pid, uid)
-            data.pop("editing_pid", None)
-        elif not await touch(pid, uid, acquire=True):
+            if data is not None:
+                data.pop("editing_pid", None)
+        elif data is not None and not await touch(pid, uid, acquire=True):
             data.pop("editing_pid", None)
 
 
@@ -170,7 +195,9 @@ async def request_lease(connection: HTTPConnection) -> AsyncIterator[None]:
                 pid = connection.state.editing_pid
                 uid = connection.state.user_id
                 if not await touch(pid, uid, acquire=False):
-                    raise HTTPException(423, "Your edit lease expired. Please reopen the poster.")
+                    raise HTTPException(
+                        423, "Your edit lease expired. Please reopen the poster."
+                    )
             except HTTPException as error:
                 failures.append(error)
                 if current is not None:

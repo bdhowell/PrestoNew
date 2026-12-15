@@ -3,35 +3,40 @@
 import base64
 import json
 import logging
-from html import escape
 import os
 import re
 from dataclasses import asdict
+from html import escape
 from pathlib import Path
 from urllib.parse import unquote
 
-import psycopg
-import openai
 import num2words
+import openai
+import psycopg
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import (
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
+from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
 
 import common
 import content
-import evaluation as graphic_evaluation
-import identity
 import editing
+import elucidation
+import evaluation as graphic_evaluation
+import graphics as poster_graphics
+import identity
 import posters
 import source_processing
-import elucidation
-import graphics as poster_graphics
-from markupsafe import Markup
-from wikkit import Chatbot
 from routers import wikkit
 from routers.wikkit import check_origin, read_json, render_page
+from wikkit import Chatbot
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/content", tags=["content"])

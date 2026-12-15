@@ -107,7 +107,8 @@ def _data_url(image: Image.Image) -> str:
     if min(image.size) < 64 and max(image.size) < 2048:
         scale = min(math.ceil(64 / min(image.size)), 2048 // max(image.size))
         if scale > 1:
-            image = image.resize(tuple(x * scale for x in image.size),
+            width, height = image.size
+            image = image.resize((width * scale, height * scale),
                                  Image.Resampling.NEAREST)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
@@ -191,7 +192,7 @@ def _structured_call(client: Any, model: str, name: str, prompt: str,
     except (ValueError, TypeError) as exc:
         raise RuntimeError(f"Invalid model response: {name}.") from exc
     if not isinstance(result, dict):
-        raise RuntimeError(f"Unexpected model response: {name}.")
+        raise TypeError(f"Unexpected model response: {name}.")
     return result
 
 

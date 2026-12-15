@@ -29,7 +29,6 @@ from pathlib import Path
 from openai import OpenAI
 from pydantic import BaseModel, ConfigDict
 
-
 DEFAULT_MODEL = "gpt-6.1-sol"
 
 EVALUATION_PROMPT = """\
@@ -280,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         payload = json.loads(args.input_json.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
-            raise ValueError("The input JSON must contain an object")
+            raise TypeError("The input JSON must contain an object")
         evaluation = evaluate_image(
             image_url=payload["image_url"],
             general_text=payload["general_text"],
