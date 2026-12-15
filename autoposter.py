@@ -720,22 +720,23 @@ SELECT s.*
 
         # If no suitable items were found or the top-scoring item is below the acceptable score threshold: generate a new illustration(?)
         if (not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD) and generate:
-            # Retrieve the general source content and section content for prompting the generation of a new illustration.
+            if not isinstance(pid, int):
+                raise TypeError("pid is required to save a generated illustration.")
+            general_source_content = (await content.store().source_text(uid, pid)).text
+            # Retrieve the section content for prompting the generation of a new illustration.
             with conn.cursor(binary=True) as texts:
                 texts.execute("""
-SELECT s.text, t.content
-  FROM source s, poster p, section t
- WHERE s.kind = 'text'
-   AND t.which = %s
-   AND s.pid = p.pid
+SELECT t.content
+  FROM poster p, section t
+ WHERE t.which = %s
    AND t.pid = p.pid
    AND p.uid = %s
    AND p.pid = %s
 """, ({"methods": "materials and methods"}.get(section.casefold(), section.casefold()), uid, pid))
                 found = texts.fetchone()
-                if not found:
+                if not found or not general_source_content:
                     raise RuntimeError("Required source content not found.")
-                general_source_content, section_content = found
+                section_content, = found
 
                 # Generate a new illustration using the retrieved content and section aspect ratio.
                 async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
@@ -750,8 +751,6 @@ SELECT s.text, t.content
                     )
 
                 # Save the generated illustration to the content store and retrieve its source record.
-                if not isinstance(pid, int):
-                    raise TypeError("pid is required to save a generated illustration.")
                 saved = await content.store().add(uid, pid, "generated-illustration.svg", image)
                 cur.execute("SELECT * FROM source WHERE sid = %s AND pid = %s", (saved.sid, pid))
                 generated_source = cur.fetchone()

@@ -137,6 +137,21 @@ class VisionLegibilityTests(unittest.TestCase):
 
 
 class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_source_text_collects_pdf_and_docx_roots(self):
+        store = autoposter.content.SourceStore()
+        connection = AsyncMock()
+        connection.execute.return_value.fetchall.return_value = [
+            (1, "study.pdf", "PDF text", "application/pdf", True),
+            (2, "study.docx", "DOCX text", autoposter.content.FORMATS[".docx"][0], True),
+        ]
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)):
+            snapshot = await store.source_text(3, 9)
+
+        self.assertEqual(snapshot.text, "PDF text\n\nDOCX text")
+        query, params = connection.execute.call_args.args
+        self.assertIn("s.parent IS NULL", query)
+        self.assertEqual(params, (3, 9))
+
     async def test_generated_illustration_is_saved_and_replaces_candidates(self):
         generated = autoposter.SourceRow(
             sid=12, pid=9, kind="image", parent=None, text=None, description=None,
@@ -152,7 +167,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 cursor.fetchall.return_value = candidates
                 cursor.fetchone.return_value = saved_row
                 texts = MagicMock()
-                texts.fetchone.return_value = ("source text", "section text")
+                texts.fetchone.return_value = ("section text",)
                 connection = MagicMock()
                 connection.__enter__.return_value = connection
                 connection.cursor.side_effect = [
@@ -162,7 +177,10 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 page = Mock(evaluate=AsyncMock(return_value={
                     "aspect_ratio": 2, "width": 4, "height": 2,
                 }))
-                store = Mock(add=AsyncMock(return_value=SimpleNamespace(sid=12)))
+                store = Mock(
+                    add=AsyncMock(return_value=SimpleNamespace(sid=12)),
+                    source_text=AsyncMock(return_value=SimpleNamespace(text="PDF text\n\nDOCX text")),
+                )
                 client = MagicMock()
                 client.__aenter__.return_value = client
                 with (
@@ -173,7 +191,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(
                         autoposter.illustration, "generate_illustration",
                         new_callable=AsyncMock, return_value=(object(), b"png bytes"),
-                    ),
+                    ) as generate_illustration,
                 ):
                     if saved_row is None:
                         with self.assertRaisesRegex(RuntimeError, "source could not be found"):
@@ -182,10 +200,41 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                         result = await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
                         self.assertEqual(result, [(generated, 0.02)])
 
+                store.source_text.assert_awaited_once_with(3, 9)
+                self.assertEqual(generate_illustration.await_args.kwargs["general_source_content"], "PDF text\n\nDOCX text")
+                self.assertEqual(generate_illustration.await_args.kwargs["section_content"], "section text")
+                self.assertEqual(texts.execute.call_args.args[1], ("materials and methods", 3, 9))
                 store.add.assert_awaited_once_with(3, 9, "generated-illustration.svg", b"png bytes")
                 cursor.execute.assert_any_call(
                     "SELECT * FROM source WHERE sid = %s AND pid = %s", (12, 9),
                 )
+
+    async def test_generation_requires_source_text_and_section(self):
+        for source_text, section_row in (("", ("section text",)), ("source text", None)):
+            with self.subTest(source_text=source_text, section_row=section_row):
+                cursor = MagicMock()
+                cursor.fetchall.return_value = []
+                texts = MagicMock()
+                texts.fetchone.return_value = section_row
+                connection = MagicMock()
+                connection.__enter__.return_value = connection
+                connection.cursor.side_effect = [
+                    MagicMock(__enter__=Mock(return_value=cursor)),
+                    MagicMock(__enter__=Mock(return_value=texts)),
+                ]
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": 2, "width": 4, "height": 2,
+                }))
+                store = Mock(source_text=AsyncMock(return_value=SimpleNamespace(text=source_text)))
+                with (
+                    patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}),
+                    patch.object(autoposter.psycopg, "connect", return_value=connection),
+                    patch.object(autoposter.content, "store", return_value=store),
+                    patch.object(autoposter.illustration, "generate_illustration", new_callable=AsyncMock) as generate,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "Required source content not found"):
+                        await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
+                    generate.assert_not_awaited()
 
     async def test_upscaled_bytes_are_checked_and_search_moves_in_correct_direction(self):
         for width, height, section_width, section_height in (
