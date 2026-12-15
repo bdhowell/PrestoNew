@@ -772,15 +772,18 @@ SELECT t.content
             scale = max_scale
             best = None
             if item.source.kind == "svg":
-                data = await content.store().source_file(uid, item.source.sid)
-                if not data:
-                    raise ValueError("Source file not found.")
-                preview = await run_in_threadpool(
-                    upscaler._tool,
-                    ["rsvg-convert", "--width", "2048", "--height", "2048",
-                     "--keep-aspect-ratio", "--format", "png"],
-                    data[0], "install librsvg",
-                )
+                if generated_preview is not None:
+                    preview = generated_preview
+                else:
+                    data = await content.store().source_file(uid, item.source.sid)
+                    if not data:
+                        raise ValueError("Source file not found.")
+                    preview = await run_in_threadpool(
+                        upscaler._tool,
+                        ["rsvg-convert", "--width", "2048", "--height", "2048",
+                         "--keep-aspect-ratio", "--format", "png"],
+                        data[0], "install librsvg",
+                    )
             for _ in range(12):
                 if item.source.kind == "svg":
                     legible = await run_in_threadpool(
@@ -799,20 +802,6 @@ SELECT t.content
                 # Calculate the scaled dimensions of the image at the current scale
                 scaled_height = item.source.height * scale
                 scaled_width  = item.source.width  * scale
-
-                if generated_preview is not None:
-                    legible = await run_in_threadpool(
-                        is_legible_at_scale, item.source, scale, generated_preview,
-                    )
-                    if legible:
-                        best = (item.source, scale)
-                        upper = scale
-                    else:
-                        if scale == max_scale:
-                            break
-                        lower = scale
-                    scale = (lower + upper) / 2
-                    continue
 
                 # Is there an existing upscaled version that is the same size or larger than the scaled dimensions?
                 cur.execute("""
