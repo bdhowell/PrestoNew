@@ -72,6 +72,9 @@ GENERATED_IMAGE_INSET = float(os.environ.get('GENERATED_IMAGE_INSET', '32.0')) #
 UPSCALE_MAX_HEIGHT_RATIO = float(os.environ.get('UPSCALE_MAX_HEIGHT_RATIO', '2.0')) # maximum allowed height ratio for upscaling images
 SOURCE_TYPE = [ 'math_expression', 'math', 'table', 'chart', 'image', 'diagram', 'svg' ] # worst-to-best order
 SOURCE_TYPE_SCALE = FAVOR_VERTICAL + 1 # radix arithmetic for kind ranking based on source
+PIXEL_SOURCE_KINDS = frozenset({
+    "bmp", "gif", "image", "jpeg", "jpg", "png", "tif", "tiff", "webp",
+})
 
 _INLINE_CLOSING_TAG = re.compile(
     r"</(?:a|abbr|b|cite|code|em|i|mark|s|small|span|strong|sub|sup|u)\s*>",
@@ -666,7 +669,9 @@ async def find_suitable_graphic(
         cur.execute("""
 SELECT s.*
   FROM source s JOIN poster p USING (pid)
- WHERE s.kind IN ('svg', 'image', 'chart', 'table', 'diagram')
+ WHERE (s.kind IN ('svg', 'image', 'chart', 'table', 'diagram')
+       OR s.kind IN ('png', 'gif', 'jpg', 'jpeg', 'bmp', 'tif', 'tiff', 'webp')
+       OR s.mimetype LIKE 'image/%')
    AND s.pid = %s
    AND s.usable
    AND (s.kind = 'svg' OR s.complexity <= %s)
@@ -682,7 +687,9 @@ SELECT s.*
         # rank each graphic, favoring by kind and those that generally match the section's aspect ratio
         for source in cur.fetchall():
             # Determine the kind rank for the current graphic source based on its type.
-            kind_rank = SOURCE_TYPE.index(source.kind) * SOURCE_TYPE_SCALE if source.kind in SOURCE_TYPE else -1
+            source_kind = source.kind.casefold() if isinstance(source.kind, str) else ""
+            ranked_kind = "image" if source_kind in PIXEL_SOURCE_KINDS else source_kind
+            kind_rank = SOURCE_TYPE.index(ranked_kind) * SOURCE_TYPE_SCALE if ranked_kind in SOURCE_TYPE else -1
 
             if kind_rank == -1:
                 continue
@@ -763,12 +770,11 @@ SELECT t.content
                 generated_source = cur.fetchone()
                 if generated_source is None:
                     raise RuntimeError("Generated illustration source could not be found.")
+
+                # Create a list of the one, generated illustration
                 items = [RankedSource(source=generated_source, kind=0, favor=0, score=ACCEPTABLE_SCORE_THRESHOLD)]
 
-        # Sort candidate images by their score in descending order.
-        items.sort(key=lambda x: x.score, reverse=True)
-
-        # try top-scoring candidates
+        # try top-scoring candidate images (or image, if solo or generated)
         filtered = []
         for item in items:
             if not item.source.width or not item.source.height or item.source.width < 0 or item.source.height < 0:
@@ -779,7 +785,11 @@ SELECT t.content
             lower, upper = 0.0, max_scale
             scale = max_scale
             best = None
-            is_svg = item.source.kind == "svg"
+            source_mimetype = getattr(item.source, "mimetype", "") or ""
+            is_svg = (
+                item.source.kind == "svg"
+                or source_mimetype.casefold() == "image/svg+xml"
+            )
             preview: bytes = b""
             if is_svg:
                 if generated_preview is not None:

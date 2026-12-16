@@ -220,6 +220,42 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertIsNone(result)
 
+    async def test_png_gif_and_other_pixel_kinds_use_the_raster_upscaler(self):
+        for kind, mimetype in (
+            ("png", "image/png"),
+            ("gif", "image/gif"),
+            ("image", "image/webp"),
+        ):
+            with self.subTest(kind=kind, mimetype=mimetype):
+                source = SimpleNamespace(
+                    sid=7, kind=kind, mimetype=mimetype,
+                    width=100, height=100, complexity=0.2,
+                )
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [source]
+                cursor.fetchone.return_value = None
+                connection = MagicMock()
+                connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": 1, "width": 100, "height": 100,
+                }))
+                store = Mock(
+                    source_file=AsyncMock(return_value=(b"pixel image", mimetype)),
+                    add_upscaled=AsyncMock(return_value=SimpleNamespace(sid=8)),
+                )
+                upscaled = SimpleNamespace(png=b"raster png", size=(100, 100), scale=1)
+                with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
+                        patch.object(autoposter.psycopg, "connect", return_value=connection), \
+                        patch.object(autoposter.content, "store", return_value=store), \
+                        patch.object(autoposter.upscaler, "_tool") as render, \
+                        patch.object(autoposter.upscaler, "upscale", return_value=upscaled) as upscale, \
+                        patch.object(autoposter, "is_legible_at_scale", return_value=True):
+                    result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
+
+                render.assert_not_called()
+                upscale.assert_called()
+                self.assertIsNotNone(result)
+
     async def test_generated_illustration_is_saved_and_replaces_candidates(self):
         generated = autoposter.SourceRow(
             sid=12, pid=9, kind="svg", parent=None, text=None, description=None,
