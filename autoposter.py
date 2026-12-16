@@ -68,7 +68,7 @@ HORIZONTAL_ASPECT = 1.1
 VERTICAL_ASPECT = 0.9
 
 CSS_PIXELS_PER_INCH = float(os.environ.get('CSS_PIXELS_PER_INCH', '96.0'))
-GENERATED_IMAGE_INSET = float(os.environ.get('GENERATED_IMAGE_INSET', '32.0')) # pixels to inset from generated image dimensions
+GENERATED_IMAGE_INSET = float(os.environ.get('GENERATED_IMAGE_INSET', '32.0')) # CSS pixels to inset from generated image dimensions
 UPSCALE_MAX_HEIGHT_RATIO = float(os.environ.get('UPSCALE_MAX_HEIGHT_RATIO', '2.0')) # maximum allowed height ratio for upscaling images
 SOURCE_TYPE = [ 'math_expression', 'math', 'table', 'chart', 'image', 'diagram', 'svg' ] # worst-to-best order
 SOURCE_TYPE_SCALE = FAVOR_VERTICAL + 1 # radix arithmetic for kind ranking based on source
@@ -734,14 +734,22 @@ SELECT t.content
 
                 # Generate a new illustration using the retrieved content and section aspect ratio.
                 async with openai.AsyncOpenAI(timeout=120, max_retries=0) as client:
+                    width_pixels = illustration.output_pixels_from_screen_pixels(
+                        section_ar["width"] - GENERATED_IMAGE_INSET,
+                        CSS_PIXELS_PER_INCH,
+                    )
+                    height_pixels = illustration.output_pixels_from_screen_pixels(
+                        section_ar["height"] - GENERATED_IMAGE_INSET,
+                        CSS_PIXELS_PER_INCH,
+                    )
                     _, image = await illustration.generate_illustration(
                         client=client,
                         general_source_content=general_source_content,
                         section_name=section,
                         section_content=section_content,
                         style_reference=posters.Path("style_reference.png"),
-                        width_inches=section_ar["width"] - GENERATED_IMAGE_INSET,
-                        height_inches=section_ar["height"] - GENERATED_IMAGE_INSET,
+                        width_pixels=width_pixels,
+                        height_pixels=height_pixels,
                     )
 
                 # Save the generated illustration to the content store and retrieve its source record.

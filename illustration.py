@@ -25,7 +25,7 @@ IMAGE_QUALITY: ImageQuality = "high"
 IMAGE_COMPLEXITY = "high"
 IMAGE_OUTPUT_FORMAT = "svg"
 VIEWING_DISTANCE_M = (3 * 0.3048 + 1.0) / 2
-PIXELS_PER_INCH = 96
+SCREEN_PIXELS_PER_INCH = 96
 IMAGE_SIZE_STEP = 16
 MIN_IMAGE_PIXELS = 655_360
 MAX_IMAGE_PIXELS = 8_294_400
@@ -173,10 +173,22 @@ unnecessary decoration. Use a plain white background.
 """
 
 
-def choose_image_size(width: float, height: float) -> str:
-    if not all(math.isfinite(x) and x > 0 for x in (width, height)):
-        raise ValueError("Physical dimensions must be finite and positive.")
-    width, height = max(width, height / 3), max(height, width / 3)
+def output_pixels_from_screen_pixels(
+    screen_pixels: float,
+    screen_density: float = SCREEN_PIXELS_PER_INCH,
+) -> float:
+    if not all(
+        math.isfinite(value) and value > 0
+        for value in (screen_pixels, screen_density, PRINT_IMAGE_DENSITY)
+    ):
+        raise ValueError("Screen dimensions and image densities must be finite and positive.")
+    return screen_pixels * PRINT_IMAGE_DENSITY / screen_density
+
+
+def choose_image_size(width_pixels: float, height_pixels: float) -> str:
+    if not all(math.isfinite(x) and x > 0 for x in (width_pixels, height_pixels)):
+        raise ValueError("Output dimensions must be finite and positive.")
+    width, height = max(width_pixels, height_pixels / 3), max(height_pixels, width_pixels / 3)
     longest = max(width, height)
 
     def valid(w: int, h: int) -> bool:
@@ -186,16 +198,15 @@ def choose_image_size(width: float, height: float) -> str:
             and max(w, h) <= 3 * min(w, h)
         )
 
-    if longest <= MAX_IMAGE_EDGE / PIXELS_PER_INCH:
-        rounded_width = math.ceil(width * PIXELS_PER_INCH / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
-        rounded_height = math.ceil(height * PIXELS_PER_INCH / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
+    if longest <= MAX_IMAGE_EDGE:
+        rounded_width = math.ceil(width / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
+        rounded_height = math.ceil(height / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
         if valid(rounded_width, rounded_height):
             return f"{rounded_width}x{rounded_height}"
 
     width_ratio, height_ratio = width / longest, height / longest
     requested_steps = math.ceil(
-        min(longest, MAX_IMAGE_EDGE / PIXELS_PER_INCH)
-        * PIXELS_PER_INCH / IMAGE_SIZE_STEP
+        min(longest, MAX_IMAGE_EDGE) / IMAGE_SIZE_STEP
     )
     candidates = []
     for steps in range(1, MAX_IMAGE_EDGE // IMAGE_SIZE_STEP + 1):
@@ -211,7 +222,7 @@ def choose_image_size(width: float, height: float) -> str:
 
 
 def _extend_illustration_background(
-    image: bytes, size: str, width_inches: float, height_inches: float,
+    image: bytes, size: str, width_pixels: float, height_pixels: float,
 ) -> bytes:
     pixel_width, pixel_height = map(int, size.split("x"))
     try:
@@ -229,12 +240,12 @@ def _extend_illustration_background(
     except (ET.ParseError, DefusedXmlException, KeyError, ValueError) as error:
         raise ValueError("Cannot extend the background of an invalid SVG image.") from error
 
-    canvas_width, canvas_height = pixel_width * 0.75, pixel_height * 0.75
-    if width_inches > height_inches:
+    canvas_width, canvas_height = float(pixel_width), float(pixel_height)
+    if width_pixels > height_pixels:
         content_width = canvas_width
-        content_height = canvas_width * (height_inches / width_inches)
+        content_height = canvas_width * (height_pixels / width_pixels)
     else:
-        content_width = canvas_height * (width_inches / height_inches)
+        content_width = canvas_height * (width_pixels / height_pixels)
         content_height = canvas_height
     if content_width <= 0 or content_height <= 0:
         raise ValueError("Physical aspect ratio is too extreme to render.")
@@ -247,8 +258,8 @@ def _extend_illustration_background(
     crop_x = (canvas_width - content_width) / 2
     crop_y = (canvas_height - content_height) / 2
     canvas = ET.Element(f"{{{svg_namespace}}}svg", {
-        "width": f"{content_width:g}pt",
-        "height": f"{content_height:g}pt",
+        "width": f"{content_width:g}px",
+        "height": f"{content_height:g}px",
         "viewBox": f"{crop_x:g} {crop_y:g} {content_width:g} {content_height:g}",
     })
     ET.SubElement(canvas, f"{{{svg_namespace}}}rect", {
@@ -264,20 +275,20 @@ async def create_illustration_spec(
     general_source_content: str,
     section_name: str,
     section_content: str,
-    width_inches: float,
-    height_inches: float,
+    width_pixels: float,
+    height_pixels: float,
     *,
     model: str = REASONING_MODEL,
 ) -> IllustrationSpec:
-    size = choose_image_size(width_inches, height_inches)
+    size = choose_image_size(width_pixels, height_pixels)
     if not general_source_content.strip() or not section_content.strip():
         raise ValueError("Source and section content must not be empty.")
     payload = {
         "general_source_markdown": general_source_content,
         "section_name": section_name,
         "section_markdown": section_content,
-        "width_inches": width_inches,
-        "height_inches": height_inches,
+        "width_pixels": width_pixels,
+        "height_pixels": height_pixels,
         "viewing_distance_m": VIEWING_DISTANCE_M,
         "generation_size": size,
     }
@@ -556,8 +567,8 @@ async def render_illustration(
     client: AsyncOpenAI,
     specification: IllustrationSpec,
     style_reference: Path,
-    width_inches: float,
-    height_inches: float,
+    width_pixels: float,
+    height_pixels: float,
     *,
     model: str = IMAGE_MODEL,
     quality: ImageQuality = IMAGE_QUALITY,
@@ -569,22 +580,24 @@ async def render_illustration(
     if not specification.recommended or specification.graphic_type == "none":
         raise ValueError(specification.rationale)
     if specification.rendering_method == "chart":
+        width_inches = width_pixels / PRINT_IMAGE_DENSITY
+        height_inches = height_pixels / PRINT_IMAGE_DENSITY
         return await asyncio.to_thread(
             _render_chart, specification, width_inches, height_inches,
         )
-    size = choose_image_size(width_inches, height_inches)
+    size = choose_image_size(width_pixels, height_pixels)
     if specification.image_generation_prompt:
         prompt = (
             specification.image_generation_prompt
             + "\n\n" + RENDER_PROMPT
-            + f"\nTarget print area: {width_inches:g} x {height_inches:g} inches."
+            + f"\nTarget output size: {width_pixels:g} x {height_pixels:g} pixels."
             + f"\nViewing distance: {VIEWING_DISTANCE_M:.4f} meters."
             + f"\nCanvas: {size} pixels."
         )
     else:
         prompt = (
             RENDER_PROMPT
-            + f"\nTarget print area: {width_inches:g} x {height_inches:g} inches."
+            + f"\nTarget output size: {width_pixels:g} x {height_pixels:g} pixels."
             + f"\nViewing distance: {VIEWING_DISTANCE_M:.4f} meters."
             + f"\nCanvas: {size} pixels."
             + "\nIllustration specification:\n"
@@ -615,8 +628,8 @@ async def render_illustration(
     if not response.data or not response.data[0].b64_json:
         raise RuntimeError("Image API returned no image data.")
     image = base64.b64decode(response.data[0].b64_json, validate=True)
-    if min(width_inches, height_inches) / max(width_inches, height_inches) < 1 / 3:
-        return _extend_illustration_background(image, size, width_inches, height_inches)
+    if min(width_pixels, height_pixels) / max(width_pixels, height_pixels) < 1 / 3:
+        return _extend_illustration_background(image, size, width_pixels, height_pixels)
     return image
 
 
@@ -626,8 +639,8 @@ async def generate_illustration(
     section_name: str,
     section_content: str,
     style_reference: Path,
-    width_inches: float,
-    height_inches: float,
+    width_pixels: float,
+    height_pixels: float,
     *,
     reasoning_model: str = REASONING_MODEL,
     image_model: str = IMAGE_MODEL,
@@ -637,10 +650,10 @@ async def generate_illustration(
         raise ValueError(f"Unsupported image quality: {quality!r}")
     specification = await create_illustration_spec(
         client, general_source_content, section_name, section_content,
-        width_inches, height_inches, model=reasoning_model,
+        width_pixels, height_pixels, model=reasoning_model,
     )
     image = await render_illustration(
-        client, specification, style_reference, width_inches, height_inches,
+        client, specification, style_reference, width_pixels, height_pixels,
         model=image_model, quality=quality,
     )
     return specification, image

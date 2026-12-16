@@ -15,6 +15,7 @@ from illustration import (
     IMAGE_OUTPUT_FORMAT,
     choose_image_size,
     generate_illustration,
+    output_pixels_from_screen_pixels,
     render_illustration,
 )
 
@@ -38,6 +39,10 @@ def make_spec(**overrides):
 
 
 class IllustrationTests(IsolatedAsyncioTestCase):
+    def test_output_pixels_use_print_density_not_screen_density(self):
+        self.assertEqual(output_pixels_from_screen_pixels(960, 96), 1500)
+        self.assertEqual(output_pixels_from_screen_pixels(640, 96), 1000)
+
     def test_analysis_schema_has_only_closed_required_objects(self):
         schema = to_strict_json_schema(IllustrationSpec)
         objects = []
@@ -73,21 +78,21 @@ class IllustrationTests(IsolatedAsyncioTestCase):
 
     def test_choose_image_size(self):
         for width, height, expected in (
-            (10, 8, "960x768"),
-            (10.01, 8.01, "976x784"),
-            (1024 / 96, 640 / 96, "1024x640"),
-            (40, 22.5, "3840x2160"),
-            (30, 10, "2880x960"),
-            (10, 30, "960x2880"),
+            (960, 768, "960x768"),
+            (976, 784, "976x784"),
+            (1024, 640, "1024x640"),
+            (3840, 2160, "3840x2160"),
+            (2880, 960, "2880x960"),
+            (960, 2880, "960x2880"),
         ):
             with self.subTest(width=width, height=height):
                 self.assertEqual(choose_image_size(width, height), expected)
 
     def test_choose_image_size_scales_to_api_limits(self):
         for width, height in (
-            (6, 4), (4, 6), (0.01, 0.01),
-            (100, 60), (60, 100), (1e200, 1e200),
-            (10, 10 / 3), (10 / 3, 10),
+            (576, 384), (384, 576), (16, 16),
+            (100, 60), (60, 100), (3840, 3840),
+            (960, 320), (320, 960),
         ):
             with self.subTest(width=width, height=height):
                 pixel_width, pixel_height = map(int, choose_image_size(width, height).split("x"))
@@ -111,22 +116,10 @@ class IllustrationTests(IsolatedAsyncioTestCase):
 
     def test_choose_image_size_extends_short_edge_for_extreme_aspect_ratios(self):
         for width, height, expected in (
-            (30, 5, "2880x960"),
-            (5, 30, "960x2880"),
-            (300, 5, "3840x1280"),
-            (5, 300, "1280x3840"),
-            (100, 10, "3840x1280"),
-            (10, 100, "1280x3840"),
-            (3.5, 0.35, "1408x480"),
-            (0.35, 3.5, "480x1408"),
-            (24.5, 1, "2352x784"),
-            (1, 24.5, "784x2352"),
-            (24.50001, 1, "2368x800"),
-            (1, 24.50001, "800x2368"),
-            (30.01, 5, "2896x976"),
-            (5, 30.01, "976x2896"),
-            (3.01, 1, "1408x480"),
-            (1, 3.01, "480x1408"),
+            (2880, 480, "2880x960"),
+            (480, 2880, "960x2880"),
+            (3840, 640, "3840x1280"),
+            (640, 3840, "1280x3840"),
         ):
             with self.subTest(width=width, height=height):
                 self.assertEqual(choose_image_size(width, height), expected)
@@ -153,8 +146,8 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                 client,
                 spec,
                 style_reference,
-                6,
-                4,
+                576,
+                384,
             )
 
         self.assertEqual(result, svg)
@@ -180,7 +173,7 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                 with self.subTest(quality=quality):
                     _, result = await generate_illustration(
                         client, "source", "Results", "section", style_reference,
-                        10.01, 8.01, quality=quality,
+                        976, 784, quality=quality,
                     )
                     self.assertEqual(result, b"<svg/>")
                     self.assertEqual(client.images.edit.await_args.kwargs["quality"], quality)
@@ -195,7 +188,7 @@ class IllustrationTests(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported image quality"):
             await generate_illustration(
                 client, "source", "Results", "section", Path("unused.png"),
-                10, 8, quality="invalid",
+                960, 768, quality="invalid",
             )
         client.responses.parse.assert_not_called()
 
@@ -216,10 +209,10 @@ class IllustrationTests(IsolatedAsyncioTestCase):
             style_reference = Path(directory) / "style.png"
             style_reference.write_bytes(b"style")
             for width, height, size in (
-                (30, 5, "2880x960"),
-                (5, 30, "960x2880"),
-                (3.5, 0.35, "1408x480"),
-                (10, 100, "1280x3840"),
+                (2880, 480, "2880x960"),
+                (480, 2880, "960x2880"),
+                (1408, 140, "1408x480"),
+                (960, 9600, "1280x3840"),
             ):
                 with self.subTest(width=width, height=height):
                     _, result = await generate_illustration(
@@ -232,7 +225,7 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                     self.assertEqual(payload["generation_size"], size)
                     root = ElementTree.fromstring(result)
                     pixel_width, pixel_height = map(int, size.split("x"))
-                    canvas_width, canvas_height = pixel_width * 0.75, pixel_height * 0.75
+                    canvas_width, canvas_height = pixel_width, pixel_height
                     if width > height:
                         expected_width = canvas_width
                         expected_height = canvas_width * height / width
@@ -244,8 +237,8 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                     self.assertAlmostEqual(y, (canvas_height - expected_height) / 2)
                     self.assertAlmostEqual(crop_width, expected_width)
                     self.assertAlmostEqual(crop_height, expected_height)
-                    self.assertAlmostEqual(float(root.attrib["width"].removesuffix("pt")), expected_width)
-                    self.assertAlmostEqual(float(root.attrib["height"].removesuffix("pt")), expected_height)
+                    self.assertAlmostEqual(float(root.attrib["width"].removesuffix("px")), expected_width)
+                    self.assertAlmostEqual(float(root.attrib["height"].removesuffix("px")), expected_height)
                     self.assertAlmostEqual(crop_width / crop_height, width / height)
                     background, original = list(root)
                     self.assertEqual(background.tag, namespace + "rect")
@@ -270,7 +263,7 @@ class IllustrationTests(IsolatedAsyncioTestCase):
             style_reference = Path(directory) / "style.png"
             style_reference.write_bytes(b"style")
             with self.assertRaisesRegex(ValueError, "invalid SVG"):
-                await render_illustration(client, make_spec(), style_reference, 30, 5)
+                await render_illustration(client, make_spec(), style_reference, 2880, 480)
 
     async def test_render_matplotlib_charts_as_sized_svg(self):
         charts = (
@@ -338,12 +331,12 @@ class IllustrationTests(IsolatedAsyncioTestCase):
                     chart_specification=chart_specification,
                 )
                 result = await render_illustration(
-                    client, specification, Path("unused.png"), 6, 4,
+                    client, specification, Path("unused.png"), 576, 384,
                 )
                 svg = ElementTree.fromstring(result)
                 self.assertTrue(svg.tag.endswith("svg"))
-                self.assertEqual(svg.attrib["width"], "432pt")
-                self.assertEqual(svg.attrib["height"], "288pt")
+                self.assertEqual(svg.attrib["width"], "276.48pt")
+                self.assertEqual(svg.attrib["height"], "184.32pt")
 
         client.images.edit.assert_not_called()
 
@@ -359,5 +352,5 @@ class IllustrationTests(IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(ValueError, "match the categories length"):
             await render_illustration(
-                Mock(), specification, Path("unused.png"), 6, 4,
+                Mock(), specification, Path("unused.png"), 576, 384,
             )

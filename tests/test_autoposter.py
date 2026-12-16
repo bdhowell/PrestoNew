@@ -246,7 +246,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                     MagicMock(__enter__=Mock(return_value=texts)),
                 ]
                 page = Mock(evaluate=AsyncMock(return_value={
-                    "aspect_ratio": 2, "width": 4, "height": 2,
+                    "aspect_ratio": 2, "width": 1000, "height": 500,
                 }))
                 store = Mock(
                     add_generated_svg=AsyncMock(return_value=SimpleNamespace(sid=12)),

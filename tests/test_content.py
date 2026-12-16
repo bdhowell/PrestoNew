@@ -1504,7 +1504,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
         chart = illustration._render_chart(spec, 6, 4)
         vector = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200">'
                   b'<rect width="300" height="200" fill="red"/></svg>')
-        generated = illustration._extend_illustration_background(vector, "600x400", 6, 4)
+        generated = illustration._extend_illustration_background(vector, "600x400", 600, 400)
         for svg in (chart, generated):
             with self.subTest(format="chart" if svg == chart else "generated"):
                 width, height, preview = source_processing.generated_svg_preview(svg)
