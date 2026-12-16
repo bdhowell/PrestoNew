@@ -1,11 +1,21 @@
 import json
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+from fastapi import HTTPException
+from lxml import html as dom
 from playwright.async_api import async_playwright
 
 import autoposter
+import layout
+import magic
+import posters
+from POLO.poster_native_optimizer import NativeSettings
+from POLO.poster_optimizer import Options
+from POLO.poster_template_optimizer import SizeRange
+from tests.test_layout import DRAFT
 
 
 class LayoutAnalysisTests(unittest.IsolatedAsyncioTestCase):
@@ -79,7 +89,8 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
         page_context.__aenter__.return_value = page
         analysis = {"section_spacea": {}}
         graphic = {"sid": 7, "width": 500, "height": 250, "mimetype": "image/png", "kind": "image", "filename": "chart.png"}
-        store = Mock(get=AsyncMock(return_value={"id": 1}))
+        store = Mock(get=AsyncMock(return_value={"id": 1}),
+                     optimization_snapshot=AsyncMock(return_value="snapshot"))
         placement = {
             "placement_recommended": True,
             "text_with_graphic": "<p>Text</p> [[[G]]] <p>More</p>",
@@ -95,7 +106,9 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
                          return_value=placement),
             patch.object(autoposter, "insert_and_fit_graphic", new_callable=AsyncMock,
                          return_value=250) as insert_and_fit,
-            patch.object(autoposter, "autofit", new_callable=AsyncMock),
+            patch.object(autoposter, "_graphic_data_url", AsyncMock(return_value="data:image/png;base64,test")),
+            patch.object(autoposter, "_physical_scale", AsyncMock(return_value=.8)),
+            patch.object(autoposter, "autofit", AsyncMock(return_value={"feasible": True})),
         ):
             self.assertTrue(await autoposter.autoposter(1, uid=2))
 
@@ -112,6 +125,8 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(call.args[2], "<p>Text</p> [[[G]]] <p>More</p>")
             self.assertIs(call.args[3], graphic)
             self.assertEqual(call.args[4], 0.5)
+            self.assertEqual(call.kwargs["physical_scale"], .8)
+            self.assertEqual(call.kwargs["image_url"], "data:image/png;base64,test")
 
     async def test_insert_and_fit_graphic_inserts_source_at_minimum_legible_width(self):
         source = SimpleNamespace(
@@ -143,6 +158,7 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
             "type": "png",
             "filename": "chart.png",
             "minimum_width": 375,
+            "ratio": 2,
         })
 
     async def test_selected_graphic_is_passed_to_placement_and_reaches_autofit(self):
@@ -154,7 +170,8 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
                 analysis = {"section_spacea": {}}
                 graphic = {"description": "A diagram"}
                 candidates = [(graphic, 0.5)]
-                store = Mock(get=AsyncMock(return_value={"id": 1}))
+                store = Mock(get=AsyncMock(return_value={"id": 1}),
+                             optimization_snapshot=AsyncMock(return_value="snapshot"))
                 with (
                     patch.object(autoposter.posters, "store", return_value=store),
                     patch.object(autoposter, "_poster_page", return_value=page_context),
@@ -162,11 +179,11 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(autoposter, "wants_graphic", side_effect=[wants_results, wants_methods]),
                     patch.object(autoposter, "find_suitable_graphic", return_value=candidates) as find_graphic,
                     patch.object(autoposter, "find_insertion_point", new_callable=AsyncMock, return_value=None) as find_insertion,
-                    patch.object(autoposter, "autofit", new_callable=AsyncMock) as autofit,
+                    patch.object(autoposter, "autofit", AsyncMock(return_value={"feasible": True})) as autofit,
                 ):
                     self.assertTrue(await autoposter.autoposter(1, uid=2))
 
-                autofit.assert_awaited_once_with(1, uid=2)
+                autofit.assert_awaited_once_with(1, page, uid=2, snapshot="snapshot")
                 expected_sections = [
                     section for section, wanted in (("Results", wants_results), ("Methods", wants_methods))
                     if wanted
@@ -179,6 +196,179 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
                     [call.args for call in find_insertion.await_args_list],
                     [(page, section, graphic) for section in expected_sections],
                 )
+
+
+class OptimizationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.store = AsyncMock()
+        self.store.get.return_value = replace(DRAFT, template="arena")
+        self.store.content.return_value = (
+            [("title", "Test"), ("results", "<p>Scientific results.</p>"),
+             ("introduction", "<h2>Original heading</h2><p>Original introduction.</p>")], [],
+        )
+        self.store.section_aliases.return_value = {}
+        self.store.optimization_snapshot.return_value = "snapshot"
+        self.store.save_optimization.return_value = True
+        self.sources = AsyncMock()
+        self.sources.graphic_sources.return_value = []
+        for target, value in ((posters, self.store), (autoposter.content, self.sources)):
+            mocked = patch.object(target, "store", return_value=value)
+            mocked.start()
+            self.addCleanup(mocked.stop)
+        balance = patch.object(layout, "balance_header_widths", AsyncMock(return_value={}))
+        balance.start()
+        self.addCleanup(balance.stop)
+        render = layout.layout
+
+        async def offline_render(*args, **kwargs):
+            document = dom.document_fromstring(await render(*args, **kwargs))
+            for link in document.xpath('//link[starts-with(@href, "https://")]'):
+                link.getparent().remove(link)
+            return dom.tostring(document, encoding="unicode", method="html")
+
+        mocked = patch.object(layout, "layout", side_effect=offline_render)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+
+    async def settings(self, page, *, minimum_occupancy=None, images=None):
+        sizes = await page.evaluate("""() => {
+            const scale = new DOMMatrixReadOnly(getComputedStyle(document.getElementById('poster-content')).transform).a;
+            return ['layout', 'title', 'authors'].map(id =>
+                parseFloat(getComputedStyle(document.getElementById(id)).fontSize) * scale);
+        }""")
+        limits = [SizeRange(size, size, size, 1, 1) for size in sizes]
+        return NativeSettings(*limits, images=images or {}, minimum_occupancy=minimum_occupancy)
+
+    async def test_real_search_saves_replayable_native_settings_for_all_templates(self):
+        for template in posters.TEMPLATES:
+            with self.subTest(template=template):
+                self.store.get.return_value = replace(DRAFT, template=template)
+                async with magic._poster_page(11, uid=7, optimizer_preview=True) as page:
+                    settings = await self.settings(page)
+                    result = await autoposter.autofit(
+                        11, page, uid=7, settings=settings,
+                        options=Options(max_evaluations=30, max_coupled_pairs=0),
+                    )
+                    expected = await page.evaluate("""() => Object.fromEntries(
+                        [...document.querySelectorAll('#layout .pane, #layout .section, #layout .section-parent')]
+                            .map(element => [element.id, [element.offsetWidth, element.offsetHeight]]))""")
+                self.assertTrue(result["feasible"], result["violations"])
+                self.assertTrue(result["saved"])
+                self.assertLessEqual(result["evaluations"], 30)
+                kwargs = self.store.save_optimization.await_args.kwargs
+                self.assertIsInstance(kwargs["sizing"], posters.LayoutSizing)
+                self.assertIsInstance(kwargs["geometry"], posters.LayoutGeometry)
+                self.assertEqual(self.store.save_optimization.await_args.args, (7, 11, template, "snapshot"))
+                self.assertNotIn("introduction", kwargs["sections"])
+                self.store.get.return_value = replace(
+                    DRAFT, template=template, layout_settings={template: kwargs["sizing"].model_dump()},
+                    layout_geometry={template: kwargs["geometry"].model_dump()},
+                    font_sizing=kwargs["fonts"].model_dump(),
+                )
+                async with magic._poster_page(11, uid=7, optimizer_preview=True) as replay:
+                    actual = await replay.evaluate("""() => Object.fromEntries(
+                        [...document.querySelectorAll('#layout .pane, #layout .section, #layout .section-parent')]
+                            .map(element => [element.id, [element.offsetWidth, element.offsetHeight]]))""")
+                self.assertEqual(actual, expected)
+
+    async def test_infeasible_occupancy_returns_violations_without_saving(self):
+        result = await autoposter.autofit(
+            11, uid=7, options=Options(max_evaluations=10),
+        )
+        self.assertFalse(result["feasible"])
+        self.assertFalse(result["saved"])
+        self.assertIsNone(result["patch"])
+        self.assertTrue(result["violations"])
+        self.store.save_optimization.assert_not_awaited()
+
+    async def test_inserted_graphic_reaches_real_search_and_canonical_save(self):
+        graphic = SimpleNamespace(
+            sid=7, width=200, height=100, kind="image", mimetype="image/svg+xml",
+            filename="chart.svg", type="svg",
+        )
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="blue"/></svg>'
+        self.sources.graphic_source.return_value = (svg, "image/svg+xml")
+        self.sources.graphic_sources.return_value = [graphic]
+        fit = autoposter.autofit
+
+        async def optimize(pid, page, **kwargs):
+            settings = await self.settings(
+                page, images={"results/sid:7": SizeRange(100, 160, 800, 32, 1)},
+            )
+            return await fit(pid, page, settings=settings, options=Options(max_evaluations=30), **kwargs)
+
+        with (
+            patch.object(autoposter, "find_suitable_graphic", AsyncMock(return_value=[(graphic, .5)])),
+            patch.object(autoposter, "wants_graphic", side_effect=[True, False]),
+            patch.object(autoposter, "find_insertion_point", AsyncMock(return_value={
+                "placement_recommended": True,
+                "text_with_graphic": "<p>Scientific results.</p> [[[G]]]",
+            })),
+            patch.object(autoposter, "autofit", side_effect=optimize),
+        ):
+            self.assertTrue(await autoposter.autoposter(11, uid=7))
+        saved = self.store.save_optimization.await_args.kwargs["sections"]["results"]
+        self.assertIn("Scientific results.", saved)
+        self.assertIn('data-sid="7"', saved)
+        self.assertIn('src="/layout/source?sid=7"', saved)
+        self.assertNotIn("data:image", saved)
+        self.assertNotIn("[[[G]]]", saved)
+
+    async def test_default_limits_use_physical_legibility_not_current_display_width(self):
+        evaluator = Mock(discover=Mock(return_value={
+            "scale": .8, "sections": ["results", "information"],
+            "fonts": {key: {"base": 32} for key in ("body_font", "title_font", "author_font")},
+            "graphics": [
+                {"id": "results/sid:7", "width": 20, "ratio": 2, "fixed": False},
+                {"id": "information/qr", "width": 120, "fixed": True},
+            ],
+        }))
+        self.sources.graphic_source.return_value = (b"image", "image/png")
+        with patch.object(
+            autoposter, "is_legible_at_scale",
+            side_effect=lambda source, scale, data: source.width * scale >= 150,
+        ):
+            settings = await autoposter._optimization_settings(evaluator, uid=7, pid=11)
+        self.assertGreaterEqual(settings.images["results/sid:7"].minimum, 150)
+        self.assertLess(settings.images["results/sid:7"].minimum, 151)
+        self.assertEqual(settings.images["information/qr"].minimum, 120)
+        self.assertEqual(settings.minimum_occupancy, .60)
+
+    async def test_stale_preview_and_stale_commit_are_rejected(self):
+        for stale_before_search in (True, False):
+            with self.subTest(stale_before_search=stale_before_search):
+                self.store.optimization_snapshot.return_value = "changed" if stale_before_search else "snapshot"
+                self.store.save_optimization.return_value = False
+                async with magic._poster_page(11, uid=7, optimizer_preview=True) as page:
+                    settings = await self.settings(page)
+                    with self.assertRaises(HTTPException) as error:
+                        await autoposter.autofit(
+                            11, page, uid=7, snapshot="snapshot", settings=settings,
+                            options=Options(max_evaluations=10),
+                        )
+                self.assertEqual(error.exception.status_code, 409)
+
+    async def test_existing_editor_is_not_mutated(self):
+        page = Mock(evaluate=AsyncMock(return_value=False))
+        with self.assertRaisesRegex(ValueError, "isolated optimizer preview"):
+            await autoposter.autofit(11, page, uid=7)
+        self.store.save_optimization.assert_not_awaited()
+
+    def test_graphic_patch_preserves_canonical_text_and_placement(self):
+        sections = {"results": '<p>Keep this.</p><span class="graphic" data-sid="7" data-type="png" data-placement="left" data-width="50"><img src="/layout/source?sid=7"></span>'}
+        updated = autoposter._optimized_sections(
+            sections, {"graphics": [{"section": "results", "sid": "7", "width": 200, "height": 100}]},
+            {"results": "results"}, None,
+        )
+        self.assertIn("Keep this.", updated["results"])
+        self.assertIn('data-placement="left"', updated["results"])
+        self.assertIn('data-width="200"', updated["results"])
+        self.assertIn('data-height="100"', updated["results"])
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            autoposter._optimized_sections(
+                sections, {"graphics": [{"section": "results", "sid": "8", "width": 200, "height": 100}]},
+                {"results": "results"}, None,
+            )
 
 
 class VisionLegibilityTests(unittest.TestCase):

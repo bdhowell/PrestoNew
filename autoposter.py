@@ -2,18 +2,25 @@
 Autoposter module for analyzing page layout and determining suitable graphics.
 """
 
+import asyncio
+import base64
 import json
+import logging
+import math
 import os
 import re
+import time
 from collections import namedtuple
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
-from typing import cast
+from typing import Any, cast
 
 import openai
 import psycopg
+from fastapi import HTTPException
+from lxml import html as dom
 from openai.types.responses import ResponseInputContentParam, ResponseInputParam
 from psycopg.rows import class_row
 from starlette.concurrency import run_in_threadpool
@@ -26,6 +33,11 @@ import source_processing
 import upscaler
 import visionlegibility
 from magic import CSS_PX_PER_INCH, Page, _poster_page
+from POLO.poster_native_optimizer import NativeEvaluator, NativeSettings
+from POLO.poster_optimizer import Options, PosterOptimizer
+from POLO.poster_template_optimizer import DEFAULT_PRIORITIES, SizeRange
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -53,6 +65,12 @@ class SourceRow:
     usable: bool
     search_vector: str | None
     embedding: list[float] | None
+
+
+@dataclass(frozen=True)
+class _PhysicalGraphic:
+    width: float
+    height: float
 
 
 FAVOR_SQUARE = 0
@@ -553,6 +571,10 @@ async def insert_and_fit_graphic(
     text_with_graphic: str,
     graphic,
     legible_scale: float,
+    *,
+    image_url: str | None = None,
+    physical_scale: float = 1.0,
+    math_expressions: list[str] | None = None,
 ) -> int | None:
     """Insert a graphic at its marker, then grow it until the section overflows."""
     sid = graphic.get("sid") if isinstance(graphic, dict) else getattr(graphic, "sid", None)
@@ -569,19 +591,24 @@ async def insert_and_fit_graphic(
     graphic_type = content.graphic_type(mimetype or "", kind or "", filename or "")
     if graphic_type is None:
         raise ValueError("A supported graphic type is required.")
+    if graphic_type == "math" and not math_expressions:
+        raise ValueError("Math expressions are required to insert an equation graphic.")
 
     section_key = {
         "methods": "materials and methods",
         "further information": "additional information",
     }.get(section.casefold(), section.casefold())
-    minimum_width = max(1, round(source_width * legible_scale))
+    if not math.isfinite(physical_scale) or physical_scale <= 0:
+        raise ValueError("The poster physical scale must be positive.")
+    minimum_width = max(1, math.ceil(source_width * legible_scale / physical_scale))
     return await page.evaluate(
-        """(data) => {
+        """async (data) => {
             const section = document.querySelector(`.content[data-section="${data.section_key}"]`);
             if (!section) return null;
 
             const graphic = document.createElement("span");
             graphic.className = "graphic";
+            graphic.dataset.autoposterInserted = "true";
             graphic.contentEditable = "false";
             graphic.draggable = true;
             graphic.dataset.sid = String(data.sid);
@@ -591,20 +618,30 @@ async def insert_and_fit_graphic(
             graphic.style.width = `${data.minimum_width}px`;
 
             if (data.type === "math") {
-                const math = document.createElement("span");
-                math.className = "graphic-math";
-                graphic.append(math);
+                for (const expression of data.math_expressions) {
+                    const math = document.createElement("span");
+                    math.className = "graphic-math";
+                    math.textContent = expression;
+                    graphic.append(math);
+                }
             } else {
                 const image = document.createElement("img");
-                image.src = `/layout/source?sid=${data.sid}`;
+                image.src = data.image_url || `/layout/source?sid=${data.sid}`;
                 image.alt = data.filename || "Poster graphic";
                 image.draggable = false;
                 graphic.append(image);
             }
 
             section.innerHTML = data.text.replace("[[[G]]]", graphic.outerHTML);
-            const inserted = section.querySelector(".graphic");
+            const inserted = section.querySelector(".graphic[data-autoposter-inserted]");
             if (!inserted) return null;
+            delete inserted.dataset.autoposterInserted;
+            if (data.type === "math") {
+                await MathJax.startup.promise;
+                if (!await mathJaxSource.typeset(section)) throw new Error("Equation could not be rendered.");
+            } else {
+                await inserted.querySelector("img").decode();
+            }
 
             const overflows = () => {
                 const bounds = section.getBoundingClientRect();
@@ -623,6 +660,11 @@ async def insert_and_fit_graphic(
                 width = Math.max(1, Math.round(width));
                 inserted.dataset.width = String(width);
                 inserted.style.width = `${width}px`;
+                if (data.type !== "math") {
+                    const height = Math.max(1, Math.round(width / data.ratio));
+                    inserted.dataset.height = String(height);
+                    inserted.style.height = `${height}px`;
+                }
                 return width;
             };
 
@@ -651,6 +693,9 @@ async def insert_and_fit_graphic(
             "type": graphic_type,
             "filename": filename,
             "minimum_width": minimum_width,
+            "ratio": source_width / source_height,
+            **({"image_url": image_url} if image_url is not None else {}),
+            **({"math_expressions": math_expressions} if math_expressions is not None else {}),
         },
     )
 
@@ -699,7 +744,7 @@ def favor_square(aspect_ratio: float):
     return 1
 
 
-def is_legible_at_scale(source: SourceRow, scale: float, image: bytes) -> bool:
+def is_legible_at_scale(source: SourceRow | _PhysicalGraphic, scale: float, image: bytes) -> bool:
     if source.width is None or source.height is None:
         raise ValueError("Source dimensions are required for legibility testing.")
     width_inches = source.width * scale / CSS_PX_PER_INCH
@@ -989,8 +1034,16 @@ ORDER BY width DESC
 
     return filtered or None
 
-    
+def balance_layout(layout, section: str):
+    pass
+
 def adjust_critical_section(layout, section: str):
+    # Adjust the layout for the specified critical section based on its content and importance
+    # Example: If the section is 'Results', ensure that any figures or tables are properly placed and scaled as large as possible.
+    # Once a minimum scaling for an image has been found, store that in the database and set it as the lower limit for future adjustments.
+    # Any inserted image must be evaluated for legibility and appropriately scaled to fit the layout.
+    # Only one graphic should be inserted per critical section to avoid clutter and maintain clarity, although the user can override this if necessary.
+
     pass
 
 
@@ -1013,25 +1066,235 @@ async def find_space(layout, section: str):
 
 
 
-async def autofit(pid: int, page: Page | None = None, *, uid: int):
-    # poster = await posters.store().get(uid, pid)
+class _OptimizerPage:
+    """Run async Playwright on its owning loop while POLO searches in a worker."""
 
-    async with (nullcontext(page) if page is not None else _poster_page(pid, uid=uid)) as context:
-        layout_analysis = await analyze_layout(context)
-        for critical_section in STANDARD_CRITICAL_SECTIONS:
-            adjust_critical_section(context, critical_section)
-        for regular_section in ['Introduction', 'Discussion', 'Conclusion']:
-            adjust_regular_section(context, regular_section)
-        for optional_section in ['Abstract', 'Acknowledgements', 'Literature Cited', 'Further Information']:
-            adjust_optional_section(context, optional_section)
-        return layout_analysis
+    def __init__(self, page: Page):
+        self.page = page
+        self.loop = asyncio.get_running_loop()
+        self.deadline = time.monotonic() + 120
+
+    def evaluate(self, expression: str, arg: Any = None) -> Any:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Poster optimization exceeded its 120-second deadline.")
+        future = asyncio.run_coroutine_threadsafe(self.page.evaluate(expression, arg), self.loop)
+        try:
+            return future.result(timeout=remaining)
+        except TimeoutError:
+            future.cancel()
+            raise
+
+
+_active_optimizations: set[int] = set()
+
+
+@asynccontextmanager
+async def _optimization_run(pid: int):
+    if pid in _active_optimizations:
+        raise HTTPException(409, "This poster is already being optimized.")
+    _active_optimizations.add(pid)
+    try:
+        yield
+    finally:
+        _active_optimizations.remove(pid)
+
+
+async def _physical_scale(page: Page) -> float:
+    return await page.evaluate("""() =>
+        new DOMMatrixReadOnly(getComputedStyle(document.getElementById('poster-content')).transform).a
+    """)
+
+
+async def _graphic_data_url(uid: int, pid: int, graphic) -> str:
+    sid = graphic.get("sid") if isinstance(graphic, dict) else graphic.sid
+    if type(sid) is not int or sid <= 0:
+        raise ValueError("A graphic source ID is required.")
+    asset = await content.store().graphic_source(uid, pid, sid)
+    if asset is None:
+        raise ValueError(f"Graphic source {sid} is unavailable.")
+    return f"data:{asset[1]};base64,{base64.b64encode(asset[0]).decode('ascii')}"
+
+
+async def _graphic_preview_data(page: Page, uid: int, pid: int, graphic) -> dict:
+    def value(key):
+        return graphic.get(key) if isinstance(graphic, dict) else getattr(graphic, key, "")
+
+    if content.graphic_type(value("mimetype") or "", value("kind") or "", value("filename") or "") != "math":
+        return {"image_url": await _graphic_data_url(uid, pid, graphic)}
+    sources = await content.store().graphic_sources(uid, pid)
+    source = next((source for source in sources if source.sid == value("sid")), None)
+    if source is None or not source.math_expressions:
+        raise ValueError("The selected equation graphic has no canonical expressions.")
+    if not await page.evaluate("() => Boolean(window.MathJax?.typesetPromise)"):
+        await page.add_script_tag(url="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js")
+    return {"math_expressions": [rf"\[{expression}\]" for expression in source.math_expressions]}
+
+
+async def _optimization_settings(evaluator: NativeEvaluator, *, uid: int, pid: int):
+    description = await run_in_threadpool(evaluator.discover)
+    images = {}
+    for image in description["graphics"]:
+        width = image["width"]
+        if image["fixed"]:
+            images[image["id"]] = SizeRange(width, width, width, 1, 1)
+            continue
+        match = re.fullmatch(r".+/sid:([1-9][0-9]*)", image["id"])
+        if match is None:
+            raise ValueError(f"Graphic {image['id']} has no canonical source identity.")
+        asset = await content.store().graphic_source(uid, pid, int(match[1]))
+        if asset is None:
+            raise ValueError(f"Graphic source {match[1]} is unavailable.")
+        maximum = min(10000, 10000 * image["ratio"]) * description["scale"]
+        source = _PhysicalGraphic(maximum, maximum / image["ratio"])
+        if not await run_in_threadpool(is_legible_at_scale, source, 1.0, asset[0]):
+            raise ValueError(f"Graphic {image['id']} is not legible at its maximum size.")
+        low, high = 0.0, maximum
+        for _ in range(14):
+            if high - low <= 1:
+                break
+            middle = (low + high) / 2
+            if await run_in_threadpool(is_legible_at_scale, source, middle / maximum, asset[0]):
+                high = middle
+            else:
+                low = middle
+        images[image["id"]] = SizeRange(high, min(maximum, high * 1.25), maximum, 32, 1)
+
+    def font_range(key):
+        base = description["fonts"][key]["base"]
+        return SizeRange(base * .75, base * 1.10, base * 1.25, base * .04, base * .01)
+
+    priorities = dict(DEFAULT_PRIORITIES)
+    for section in description["sections"]:
+        if section not in priorities:
+            priorities[section] = max(priorities.values()) + 1
+    if "information" in description["sections"]:
+        priorities["information"] = max(priorities.values()) + 1
+    return NativeSettings(
+        font_range("body_font"), font_range("title_font"), font_range("author_font"),
+        images=images, priorities=priorities,
+    )
+
+
+async def _preview_sections(page: Page) -> dict[str, str]:
+    return await page.evaluate("""() => Object.fromEntries(
+        [...document.querySelectorAll('#layout .content[data-section]')].map(element => [
+            element.dataset.section,
+            window.mathJaxSource ? mathJaxSource.serialize(element) : element.innerHTML
+        ]))""")
+
+
+def _optimized_sections(
+    sections: dict[str, str], patch: dict, section_names: dict[str, str], sources,
+    *, changed: set[str] | None = None,
+) -> dict[str, str]:
+    documents = {}
+    for graphic in patch["graphics"]:
+        which = section_names[graphic["section"]]
+        if which not in documents:
+            documents[which] = dom.fragment_fromstring(sections[which], create_parent="div")
+        matches = documents[which].xpath(
+            './/*[contains(concat(" ", normalize-space(@class), " "), " graphic ") '
+            'and @data-sid=$sid]', sid=graphic["sid"],
+        )
+        if len(matches) != 1:
+            raise ValueError("An optimized graphic must match exactly one canonical graphic.")
+        node = matches[0]
+        for dimension in ("width", "height"):
+            value = graphic[dimension]
+            if type(value) is not int or not 1 <= value <= 10000:
+                raise ValueError("An optimized graphic dimension is invalid.")
+            node.set(f"data-{dimension}", str(value))
+        node.set("style", f"width:{graphic['width']}px;height:{graphic['height']}px")
+    updated = dict(sections)
+    for which, document in documents.items():
+        updated[which] = (document.text or "") + "".join(
+            dom.tostring(child, encoding="unicode", method="html") for child in document
+        )
+    return {
+        which: graphics.clean_section(value, sources=sources, section=which)
+        for which, value in updated.items() if which in documents or which in (changed or set())
+    }
+
+
+async def autofit(
+    pid: int, page: Page | None = None, *, uid: int,
+    settings: NativeSettings | None = None, options: Options | None = None,
+    snapshot: str | None = None,
+):
+    """Optimize an isolated preview and atomically persist a feasible native patch."""
+    store = posters.store()
+    snapshot = snapshot or await store.optimization_snapshot(uid, pid)
+    if snapshot is None:
+        raise HTTPException(409, "This poster cannot be optimized or can no longer be edited.")
+    async with _optimization_run(pid), (
+        nullcontext(page) if page is not None else _poster_page(pid, uid=uid, optimizer_preview=True)
+    ) as context:
+        if not await context.evaluate("""() => document.body.dataset.optimizerPreview === 'true'
+            && document.body.dataset.printRender === 'true'"""):
+            raise ValueError("Optimization requires an isolated optimizer preview.")
+        sections = await _preview_sections(context)
+        original, _ = await store.content(uid, pid)
+        original = dict(original)
+        metadata = await context.evaluate("""() => ({
+            template: document.getElementById('layout').dataset.template,
+            geometry: JSON.parse(document.getElementById('layout').dataset.initialGeometry),
+            baseline: window.posterOptimizationContent,
+            sections: Object.fromEntries([...document.querySelectorAll('#layout .section')]
+                .map(section => [section.id, section.querySelector('.content').dataset.section]))
+        })""")
+        if await store.optimization_snapshot(uid, pid) != snapshot:
+            raise HTTPException(409, "The poster changed before optimization. Retry with a fresh layout.")
+        if metadata.get("baseline") is None:
+            raise ValueError("Optimizer preview has no original content snapshot.")
+        changed = {which for which, value in sections.items() if value != metadata["baseline"].get(which)}
+        canonical = dict(original)
+        canonical.update({which: sections[which] for which in changed})
+        evaluator = NativeEvaluator(_OptimizerPage(context))
+        settings = settings or await _optimization_settings(evaluator, uid=uid, pid=pid)
+
+        def search():
+            problem = evaluator.build_problem(settings)
+            result = PosterOptimizer(options or Options(max_evaluations=350, max_coupled_pairs=24)).optimize(problem)
+            evaluator(result.values)
+            return {
+                "feasible": result.feasible, "score": result.score,
+                "violations": dict(result.violations),
+                "section_utilities": dict(result.section_utilities),
+                "priority_weights": dict(result.priority_weights),
+                "evaluations": result.evaluations, "termination": result.termination,
+                "patch": evaluator.export_layout() if result.feasible else None,
+            }
+
+        result = await run_in_threadpool(search)
+        result["saved"] = False
+        if not result["feasible"]:
+            logger.warning("No feasible optimization for poster %s: %s", pid, result["violations"])
+            return result
+        patch = result["patch"]
+        sources = await content.store().graphic_sources(uid, pid)
+        updated = _optimized_sections(canonical, patch, metadata["sections"], sources, changed=changed)
+        saved = await store.save_optimization(
+            uid, pid, metadata["template"], snapshot,
+            sizing=posters.LayoutSizing.model_validate(patch["sizing"]),
+            fonts=posters.FontSizing.model_validate(patch["font_sizing"]),
+            geometry=posters.LayoutGeometry.model_validate(metadata["geometry"]),
+            sections={which: value for which, value in updated.items() if value != original.get(which, "")},
+        )
+        if not saved:
+            raise HTTPException(409, "The poster changed during optimization. No optimization was saved.")
+        result["saved"] = True
+        return result
 
 async def autoposter(pid: int, *, uid: int):
     poster = await posters.store().get(uid, pid)
     if not poster:
         return False
 
-    async with _poster_page(pid, uid=uid) as page:
+    snapshot = await posters.store().optimization_snapshot(uid, pid)
+    if snapshot is None:
+        raise HTTPException(409, "This poster can no longer be edited.")
+    async with _poster_page(pid, uid=uid, optimizer_preview=True) as page:
         layout_analysis = await analyze_layout(page)
         layout_analysis["_uid"] = uid
         layout_analysis["_pid"] = pid
@@ -1048,6 +1311,8 @@ async def autoposter(pid: int, *, uid: int):
                             ip["text_with_graphic"],
                             suitable_graphic[0][0],
                             suitable_graphic[0][1],
+                            physical_scale=await _physical_scale(page),
+                            **await _graphic_preview_data(page, uid, pid, suitable_graphic[0][0]),
                         )
                     else:
                         # Could not find a suitable insertion point
@@ -1070,7 +1335,9 @@ async def autoposter(pid: int, *, uid: int):
                             ip["text_with_graphic"],
                             suitable_graphic[0][0],
                             suitable_graphic[0][1],
+                            physical_scale=await _physical_scale(page),
+                            **await _graphic_preview_data(page, uid, pid, suitable_graphic[0][0]),
                         )
-    await autofit(pid, uid=uid)
+        result = await autofit(pid, page, uid=uid, snapshot=snapshot)
 
-    return True
+    return result["feasible"]

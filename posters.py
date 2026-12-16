@@ -791,6 +791,81 @@ class PosterStore:
         self.invalidate(uid, pid)
         return saved
 
+    _OPTIMIZATION_SNAPSHOT = """
+        SELECT md5(jsonb_build_object(
+            'poster', to_jsonb(p),
+            'sections', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.which)
+                         FROM section s WHERE s.pid = p.pid),
+            'authors', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.aid)
+                        FROM authors a WHERE a.pid = p.pid),
+            'sources', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.sid)
+                        FROM source s WHERE s.pid = p.pid)
+        )::text)
+        FROM poster p WHERE p.pid = %s AND poster_access(p.uid, p.pid, %s, TRUE)
+        AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)
+    """
+
+    async def optimization_snapshot(self, uid: int, pid: int) -> str | None:
+        connection = await self._connect()
+        async with connection:
+            cursor = await connection.execute(self._OPTIMIZATION_SNAPSHOT, (pid, uid))
+            row = await cursor.fetchone()
+        return row[0] if row else None
+
+    async def save_optimization(
+        self, uid: int, pid: int, template: str, snapshot: str, *,
+        sizing: LayoutSizing, fonts: FontSizing, geometry: LayoutGeometry,
+        sections: dict[str, str],
+    ) -> bool:
+        """Commit an already sanitized result only against its exact input state."""
+        if template not in TEMPLATES:
+            raise ValueError("Unknown poster template")
+        sizing = LayoutSizing.model_validate(sizing.model_dump())
+        fonts = FontSizing.model_validate(fonts.model_dump())
+        geometry = LayoutGeometry.model_validate(geometry.model_dump())
+        connection = await self._connect()
+        async with connection:
+            cursor = await connection.execute(
+                "SELECT pid FROM poster p WHERE p.pid = %s "
+                "AND poster_access(p.uid, p.pid, %s, TRUE) "
+                "AND coalesce(p.template, 'arena') = %s FOR UPDATE", (pid, uid, template),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            for table in ("section", "authors", "source", "userposter"):
+                await connection.execute(
+                    sql.SQL("SELECT 1 FROM {} WHERE pid = %s FOR UPDATE").format(
+                        sql.Identifier(table),
+                    ), (pid,),
+                )
+            cursor = await connection.execute(self._OPTIMIZATION_SNAPSHOT, (pid, uid))
+            row = await cursor.fetchone()
+            if row is None or row[0] != snapshot:
+                return False
+            for which, value in sections.items():
+                await connection.execute(
+                    "INSERT INTO section (pid, which, content, updated, embedding) "
+                    "VALUES (%s, %s::section_which, %s, now(), NULL) "
+                    "ON CONFLICT (pid, which) DO UPDATE SET content = excluded.content, "
+                    "updated = excluded.updated, embedding = NULL",
+                    (pid, which, value),
+                )
+            await connection.execute(
+                "UPDATE poster SET attributes = "
+                "jsonb_set(jsonb_set(coalesce(attributes, '{}'::jsonb), "
+                "'{layout-resizing}', coalesce(attributes->'layout-resizing', '{}'::jsonb) "
+                "|| %s::jsonb, TRUE), '{layout-geometry}', "
+                "coalesce(attributes->'layout-geometry', '{}'::jsonb) || %s::jsonb, TRUE) "
+                "|| %s::jsonb, updated = now(), embedding = NULL WHERE pid = %s",
+                (
+                    Jsonb({template: sizing.model_dump()}),
+                    Jsonb({template: geometry.model_dump()}),
+                    Jsonb({"font-sizing": fonts.model_dump()}), pid,
+                ),
+            )
+        self.invalidate(uid, pid)
+        return True
+
     async def set_dimensions(
         self, uid: int, pid: int, width: float, height: float, units: str,
         template: str | None = None,

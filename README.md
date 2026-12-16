@@ -144,6 +144,25 @@ including shared and purchased posters, saved font sizes, and pane sizing.
 
 ### Poster auto-fit
 
+`autoposter.autofit(pid, uid=uid)` runs the POLO native layout optimizer on an
+isolated, authorized print preview. It searches pane sizing, supported section
+boundaries, fonts, and graphic dimensions, without rewriting scientific text or
+changing graphic placement. Feasible results are saved atomically; changed,
+purchased, or noneditable posters are rejected. Infeasible results include
+violations and have no patch or saved changes.
+
+`autoposter.autoposter(pid, uid=uid)` first inserts suitable Results/Methods
+graphics on that same preview, then optimizes and saves them with the layout.
+It returns whether a feasible poster was saved.
+
+The default policy uses 60% minimum section occupancy and POLO's 75-125% font
+range. Graphic minimum widths are measured with the existing vision-legibility
+check at physical print size; fixed QR codes and equations retain their sizes.
+Calls may supply `NativeSettings` and `Options` for explicit limits and budgets.
+Searches default to 350 evaluations and a 120-second preview deadline. This
+server-side integration does not enable automatic optimization after editor
+changes; reload the editor after a successful optimization to adopt saved state.
+
 For HTML inspection, open `/layout/edit?suppress=true` (or `suppress=yes`) to
 disable layout profiling, its warnings, and auto-fit until the page is reloaded
 without that parameter. Content editing and saving remain available.

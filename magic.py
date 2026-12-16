@@ -291,16 +291,24 @@ async def _profile_page(page: Page) -> dict:
 
 
 @asynccontextmanager
-async def _poster_page(pid: int, *, uid: int) -> AsyncGenerator[Page]:
+async def _poster_page(
+    pid: int, *, uid: int, optimizer_preview: bool = False,
+) -> AsyncGenerator[Page]:
     poster = await posters.store().get(uid, pid)
     if poster is None:
         raise HTTPException(404, "Poster not found")
     if poster.width is None or poster.height is None:
         raise HTTPException(409, "Set poster dimensions before profiling it.")
     template = poster.template if poster.template in posters.TEMPLATES else "arena"
-    rendered = await layout.layout(template, pid, uid=uid)
+    rendered = await layout.layout(template, pid, uid=uid, read_only=optimizer_preview)
     rendered = await graphics.embed_sources(rendered, uid, pid)
     document = dom.document_fromstring(rendered)
+    if optimizer_preview:
+        body = document.find("body")
+        if body is None:
+            raise ValueError("Optimizer preview has no body.")
+        body.set("data-optimizer-preview", "true")
+        body.set("data-print-render", "true")
     for script in document.xpath("//script"):
         script.getparent().remove(script)
     for link in document.xpath("//link"):
@@ -319,7 +327,11 @@ async def _poster_page(pid: int, *, uid: int) -> AsyncGenerator[Page]:
 
     async def assets_only(route: Route) -> None:
         url = urlsplit(route.request.url)
-        if url.scheme == "https" and url.hostname in ("fonts.googleapis.com", "fonts.gstatic.com"):
+        if url.scheme == "https" and (
+            url.hostname in ("fonts.googleapis.com", "fonts.gstatic.com")
+            or (optimizer_preview and url.hostname == "cdn.jsdelivr.net"
+                and url.path.startswith("/npm/mathjax@3.2.2/es5/"))
+        ):
             await route.continue_()
         else:
             await route.abort()
@@ -348,7 +360,33 @@ async def _poster_page(pid: int, *, uid: int) -> AsyncGenerator[Page]:
                 await page.add_script_tag(path=str(ROOT / "static/javascript" / name))
             await page.evaluate("() => window.posterGeometryReady")
             await page.add_script_tag(path=str(ROOT / "static/javascript/layout-resize.js"))
-            await page.wait_for_selector(".resize-overlay", state="attached")
+            await page.evaluate("() => window.posterSizingReady")
+            if optimizer_preview:
+                await page.add_script_tag(path=str(ROOT / "static/javascript/mathjax.js"))
+                if document.xpath('//*[contains(@class, "graphic-math")]') or re.search(
+                    r"\\[([]|\$\$", document.text_content(),
+                ):
+                    await page.add_script_tag(
+                        url="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js",
+                    )
+                    await page.evaluate("""async () => {
+                        await MathJax.startup.promise;
+                        if (!await mathJaxSource.typeset(document.getElementById('poster-content'))) {
+                            throw new Error('Poster equations could not be rendered.');
+                        }
+                    }""")
+                await page.evaluate("""() => {
+                    const layout = document.getElementById('layout');
+                    if (layout.dataset.initialGeometry === 'null') {
+                        throw new Error('Optimizer preview requires initial geometry.');
+                    }
+                    window.posterOptimizationContent = Object.fromEntries(
+                        [...layout.querySelectorAll('.content[data-section]')].map(element => [
+                            element.dataset.section, mathJaxSource.serialize(element)
+                        ]));
+                }""")
+            else:
+                await page.wait_for_selector(".resize-overlay", state="attached")
             yield page
         finally:
             await browser.close()

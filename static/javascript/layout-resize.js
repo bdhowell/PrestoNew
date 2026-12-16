@@ -129,12 +129,16 @@ window.posterSizingReady = (async () => {
             const shares = sizing.sections[row.element.id];
             if (shares) {
                 // Keep the 20%-of-layout minimum after a font or layout-size change.
-                const total = row.items.reduce((sum, item) => sum + bounds(item).width, 0);
-                const minimum = bounds(layout).width * 0.2 / total;
+                const rowStyle = getComputedStyle(row.element);
+                const total = row.element.clientWidth - Number.parseFloat(rowStyle.paddingLeft)
+                    - Number.parseFloat(rowStyle.paddingRight)
+                    - (Number.parseFloat(rowStyle.columnGap) || 0) * (row.items.length - 1);
+                const minimum = Math.min(1 / shares.length,
+                    layout.clientWidth * 0.2 / Math.max(1, total));
                 const excess = shares.reduce((sum, share) => sum + Math.max(0, share - minimum), 0);
                 const available = 1 - minimum * shares.length;
                 const adjusted = shares.map(share =>
-                    minimum + (excess > 0 ? Math.max(0, share - minimum) * available / excess : 0));
+                    minimum + (excess > 0 ? Math.max(0, share - minimum) * available / excess : available / shares.length));
                 setShares(row, adjusted);
             }
         }
@@ -373,6 +377,38 @@ window.posterSizingReady = (async () => {
                     `${(value * 100).toFixed(2)}% ${handle.kind === "bottom" ? "upwards" : "inwards"} from the initial position`);
             }
         }
+    }
+
+    if (document.body.dataset.optimizerPreview === "true"
+        && document.body.dataset.printRender === "true") {
+        apply();
+        const baseline = structuredClone(sizing);
+        const nodes = [...layout.querySelectorAll(".section, .section-parent")];
+        const styles = nodes.map(node => [node, node.style.flex, node.style.minWidth, node.style.minHeight]);
+        window.posterNativeSizing = {
+            describe() {
+                return {
+                    sizing: structuredClone(baseline),
+                    columns: panes.length,
+                    bottom: Boolean(bottom),
+                    splits: splitHandles.filter(h => children(h.first.parentElement).length === 2)
+                        .map(h => ({id: h.id, legacy: legacySplit(h.id), initial: current(h)})),
+                    rows: rows.map(row => {
+                        const widths = row.items.map(item => bounds(item).width);
+                        const total = widths.reduce((a, b) => a + b, 0);
+                        return {id: row.element.id, shares: widths.map(w => w / total)};
+                    }),
+                };
+            },
+            apply(candidate) {
+                for (const [node, flex, minWidth, minHeight] of styles) {
+                    Object.assign(node.style, {flex, minWidth, minHeight});
+                }
+                for (const key of Object.keys(sizing)) delete sizing[key];
+                Object.assign(sizing, structuredClone(candidate));
+                apply();
+            },
+        };
     }
 
     if (document.body.dataset.printRender === "true" || document.body.dataset.purchased === "true"
