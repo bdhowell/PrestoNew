@@ -1061,8 +1061,8 @@ async def autoposter(pid: int, *, uid: int):
 
         if wants_graphic(layout_analysis, 'methods'):
             suitable_graphic = await find_suitable_graphic(layout_analysis, 'Methods')
-            if suitable_graphic:
-                if ip := await find_insertion_point(page, 'Methods', suitable_graphic[0][0]):
+            if suitable_graphic: # NOQA: SIM102
+                if ip := await find_insertion_point(page, 'Methods', suitable_graphic[0][0]): # NOQA: SIM102
                     if ip["placement_recommended"]:
                         await insert_and_fit_graphic(
                             page,
