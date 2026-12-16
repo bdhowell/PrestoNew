@@ -779,7 +779,9 @@ SELECT t.content
             lower, upper = 0.0, max_scale
             scale = max_scale
             best = None
-            if item.source.kind == "svg":
+            is_svg = item.source.kind == "svg"
+            preview: bytes = b""
+            if is_svg:
                 if generated_preview is not None:
                     preview = generated_preview
                 else:
@@ -793,7 +795,7 @@ SELECT t.content
                         data[0], "install librsvg",
                     )
             for _ in range(12):
-                if item.source.kind == "svg":
+                if is_svg:
                     legible = await run_in_threadpool(
                         is_legible_at_scale, item.source, scale, preview
                     )
@@ -826,6 +828,9 @@ SELECT *
                         raise ValueError("Source file not found.")
                     image = data[0]
                     showing = existing
+                    legible = await run_in_threadpool(
+                        is_legible_at_scale, item.source, scale, image
+                    )
                 else:
                     # Use Scott's up-scaler
                     data = await content.store().source_file(uid, item.source.sid)
@@ -842,13 +847,9 @@ SELECT *
                         strict=False,
                     )
                     image = upscaled.png
-
-                # Check if the image is legible at the current scale
-                legible = await run_in_threadpool(
-                    is_legible_at_scale, item.source, scale, image
-                )
-
-                if not existing:
+                    legible = await run_in_threadpool(
+                        is_legible_at_scale, item.source, scale, image
+                    )
                     showing = await content.store().add_upscaled(
                         uid, item.source.sid, data[0], image,
                         upscaled.size, upscaled.scale,
