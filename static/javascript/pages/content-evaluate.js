@@ -269,6 +269,7 @@
                 estimateRemaining(processingTime / completed / 1000 * (total - completed));
             }
         } else if (event.type === "error") {
+            next.hidden = event.can_continue !== true;
             throw new Error(event.detail);
         } else if (event.type === "complete") {
             stopCountdown();

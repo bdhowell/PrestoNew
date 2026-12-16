@@ -546,7 +546,8 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                     logger.exception("Could not optimize poster %s after graphic evaluation", pid)
                     yield json.dumps({
                         "type": "error",
-                        "detail": "Your poster could not be optimized. Please try again.",
+                        "detail": "Your poster could not be optimized. Please try again, or use Continue to Poster to edit it.",
+                        "can_continue": True,
                     }) + "\n"
                     return
                 yield json.dumps({"type": "optimized", "feasible": feasible}) + "\n"

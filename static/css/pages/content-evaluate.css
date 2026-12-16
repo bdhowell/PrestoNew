@@ -20,9 +20,17 @@ body[data-page="content-evaluate"] > main > h1,
     overflow-wrap: anywhere;
 }
 
-.evaluation-actions button,
-#retry-evaluation {
+.evaluation-actions {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: clamp(1.5rem, 5vw, 4rem);
+}
+
+.evaluation-actions button {
     box-sizing: border-box;
+    flex: 0 1 14rem;
+    min-width: 0;
     max-width: 100%;
     overflow-wrap: anywhere;
 }
@@ -84,8 +92,7 @@ body[data-page="content-evaluate"] > main > h1,
         font-size: 1.35rem;
     }
 
-    .evaluation-actions button,
-    #retry-evaluation {
+    .evaluation-actions button {
         padding-inline: 0.35rem;
     }
 }

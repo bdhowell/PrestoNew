@@ -158,7 +158,8 @@ graphics on that same preview, then optimizes and saves them with the layout.
 It returns whether a feasible poster was saved.
 The Evaluate phase calls it after graphic assessments finish and before Review
 is offered, including when graphics are already evaluated or no graphics exist.
-Optimization errors offer a retry; an infeasible result leaves the saved poster
+Optimization errors offer both a retry and Continue to Poster for manual editing;
+an infeasible result leaves the saved poster
 unchanged and displays a warning before Review.
 Wikkit addresses the user by name and announces the major spell **Imagio Ipsum
 altiore** during this optimization.

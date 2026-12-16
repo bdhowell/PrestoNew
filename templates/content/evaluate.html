@@ -24,7 +24,9 @@
         <div id="evaluation-details" aria-label="Graphic evaluation details"></div>
     </div>
 </article>
-<button id="retry-evaluation" type="button" hidden>Try again</button>
-<p class="evaluation-actions"><button id="continue-review" type="button" data-sends="ok" hidden>Continue to Poster</button></p>
+<div class="evaluation-actions">
+    <button id="retry-evaluation" type="button" hidden>Try Again</button>
+    <button id="continue-review" type="button" data-sends="ok" hidden>Continue to Poster</button>
+</div>
 <script id="evaluation-poster" type="application/json">{{ {"pid": pid} | tojson }}</script>
 {% endblock %}

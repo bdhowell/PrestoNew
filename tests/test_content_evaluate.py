@@ -24,8 +24,10 @@ EVALUATION_MARKUP = """
             <div id="evaluation-details"></div>
         </div>
     </article>
-    <button id="retry-evaluation" hidden>Try again</button>
-    <p class="evaluation-actions"><button id="continue-review" data-sends="ok" hidden>Continue to Poster</button></p>
+    <div class="evaluation-actions">
+        <button id="retry-evaluation" hidden>Try Again</button>
+        <button id="continue-review" data-sends="ok" hidden>Continue to Poster</button>
+    </div>
     </main>
 """
 
@@ -608,6 +610,48 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.locator("#retry-evaluation").wait_for(state="visible")
         self.assertTrue(await self.page.locator("#continue-review").is_hidden())
         self.assertEqual(await self.page.evaluate("commands"), [])
+
+    async def test_optimization_error_offers_retry_and_continue_with_template_origin(self) -> None:
+        await self.page.route("https://evaluate.test/**", lambda route: route.fulfill(body="Review"))
+        await self.page.goto("https://evaluate.test/content/evaluate?from=template")
+        await self.load_page([
+            {"type": "optimizing"},
+            {"type": "error", "can_continue": True,
+             "detail": "Your poster could not be optimized. Please try again, or use Continue to Poster to edit it."},
+        ])
+        await self.page.locator("#retry-evaluation").wait_for(state="visible")
+        self.assertTrue(await self.page.locator("#continue-review").is_visible())
+        self.assertIn("could not be optimized", await self.page.locator("#evaluation-status").inner_text())
+        self.assertIn("Continue to Poster", await self.page.evaluate("messages.join(' ')"))
+        self.assertEqual(await self.page.evaluate("commands"), [])
+        await self.page.locator("#continue-review").click()
+        await self.page.wait_for_url("https://evaluate.test/content/review?from=template")
+
+    async def test_retry_and_continue_are_symmetrically_spaced_on_one_row(self) -> None:
+        await self.load_page([
+            {"type": "error", "can_continue": True, "detail": "Your poster could not be optimized."},
+        ])
+        await self.page.locator("#retry-evaluation").wait_for(state="visible")
+        for width in (1280, 390, 320):
+            with self.subTest(width=width):
+                await self.page.set_viewport_size({"width": width, "height": 800})
+                boxes = await self.page.locator(".evaluation-actions").evaluate("""actions => {
+                    const row = actions.getBoundingClientRect();
+                    const [left, right] = [...actions.children].map(button => button.getBoundingClientRect());
+                    return {
+                        leftY: left.y + left.height / 2, rightY: right.y + right.height / 2,
+                        leftWidth: left.width, rightWidth: right.width,
+                        leftOffset: row.x + row.width / 2 - (left.x + left.width / 2),
+                        rightOffset: right.x + right.width / 2 - (row.x + row.width / 2),
+                        gap: right.left - left.right,
+                        fits: left.left >= row.left && right.right <= row.right,
+                    };
+                }""")
+                self.assertAlmostEqual(boxes["leftY"], boxes["rightY"], delta=1)
+                self.assertAlmostEqual(boxes["leftWidth"], boxes["rightWidth"], delta=1)
+                self.assertAlmostEqual(boxes["leftOffset"], boxes["rightOffset"], delta=1)
+                self.assertGreaterEqual(boxes["gap"], 24)
+                self.assertTrue(boxes["fits"])
 
     async def test_real_wikkit_button_waits_for_success_and_opens_review(self) -> None:
         await self.page.route("https://evaluate.test/**", lambda route: route.fulfill(body="Review"))

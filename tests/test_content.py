@@ -439,13 +439,15 @@ class ContentRouteTests(unittest.TestCase):
         self.uid = None
         self.assertEqual(self.client.post("/content/evaluate/11", json={}).status_code, 401)
 
-    def test_optimization_failure_does_not_finish_evaluation_or_offer_review(self):
+    def test_optimization_failure_offers_retry_or_continue_to_editing(self):
         self.optimize.side_effect = ValueError("Invalid source")
         with self.assertLogs("routers.content", "ERROR"):
             response = self.client.post("/content/evaluate/11", json={})
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual([event["type"] for event in events], ["start", "optimizing", "error"])
         self.assertIn("could not be optimized", events[-1]["detail"])
+        self.assertIn("Continue to Poster", events[-1]["detail"])
+        self.assertTrue(events[-1]["can_continue"])
 
     def test_infeasible_optimization_is_reported_before_review(self):
         self.optimize.return_value = False
