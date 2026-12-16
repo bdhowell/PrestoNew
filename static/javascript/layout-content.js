@@ -417,6 +417,14 @@
             }
             const version = statusVersion;
             status.textContent = "Optimizing poster layout...";
+            const name = document.createElement("span");
+            name.textContent = document.body.dataset.userName || "Friend";
+            await window.wikkit.say(
+                `<p>${name.innerHTML}, I&rsquo;m casting a spell: <strong>Imagio cantio perspicuitas</strong> `
+                + "to ensure your poster is effective and engaging.</p>"
+                + "<p>This spell may take several minutes, so please be patient. "
+                + "Please don&rsquo;t close the browser window while I work.</p>",
+            );
             const response = await fetch(`/magic/${layout.dataset.pid}/optimize`, {
                 method: "POST", credentials: "same-origin",
                 headers: {"Content-Type": "application/json"},

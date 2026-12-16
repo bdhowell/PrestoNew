@@ -221,6 +221,14 @@
             stopCountdown();
             progress.hidden = true;
             status.textContent = "Optimizing your poster layout...";
+            const name = document.createElement("span");
+            name.textContent = document.body.dataset.userName || "Friend";
+            await window.wikkit.say(
+                `<p>${name.innerHTML}, I&rsquo;m casting a major spell: <strong>Imagio Ipsum altiore</strong> `
+                + "to ensure your poster is effective and engaging.</p>"
+                + "<p>This spell may take several minutes, so please be patient. "
+                + "Please don&rsquo;t close the browser window while I work.</p>",
+            );
         } else if (event.type === "optimized") {
             if (!event.feasible) {
                 optimizationWarning = "<p>No feasible optimized layout was found. Your saved poster is unchanged; you can review and adjust it.</p>";

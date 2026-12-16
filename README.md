@@ -160,6 +160,8 @@ The Evaluate phase calls it after graphic assessments finish and before Review
 is offered, including when graphics are already evaluated or no graphics exist.
 Optimization errors offer a retry; an infeasible result leaves the saved poster
 unchanged and displays a warning before Review.
+Wikkit addresses the user by name and announces the major spell **Imagio Ipsum
+altiore** during this optimization.
 
 The default policy uses 60% minimum section occupancy and POLO's 75-125% font
 range. Graphic minimum widths are measured with the existing vision-legibility
@@ -172,6 +174,10 @@ revisions, and prevents editing during optimization. Pending or failed sizing
 and font saves must finish first. A successful optimization reloads the editor
 to adopt the saved layout; failures and infeasible results leave editing
 available without reloading. Ordinary editor changes do not trigger POLO.
+Before toolbar optimization, Wikkit addresses the user by name and announces
+**Imagio cantio perspicuitas** instead. Both announcements explain that the spell
+ensures an effective, engaging poster, may take several minutes, and asks the
+user to be patient and keep the browser window open while Wikkit works.
 
 For HTML inspection, open `/layout/edit?suppress=true` (or `suppress=yes`) to
 disable layout profiling, its warnings, and auto-fit until the page is reloaded

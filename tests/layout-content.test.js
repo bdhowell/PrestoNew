@@ -15,7 +15,8 @@ function deferred() {
     return {promise, resolve};
 }
 
-function harness({pendingFit = false, suppress = false, feasible = true, unsavedSizing = false} = {}) {
+function harness({pendingFit = false, suppress = false, feasible = true, unsavedSizing = false,
+    userName = "Friend", announcement = Promise.resolve()} = {}) {
     const events = {};
     const windowEvents = {};
     const timers = new Map();
@@ -23,8 +24,9 @@ function harness({pendingFit = false, suppress = false, feasible = true, unsaved
     const fits = [];
     const requests = [];
     const errors = [];
+    const messages = [];
     const status = {textContent: ""};
-    const body = {inert: false};
+    const body = {inert: false, dataset: {userName}};
     let click;
     let reloads = 0;
     const button = {
@@ -43,12 +45,19 @@ function harness({pendingFit = false, suppress = false, feasible = true, unsaved
         addEventListener: (name, handler) => { windowEvents[name] = handler; },
         location: {search: suppress ? "?suppress=true" : "", reload: () => { reloads++; }},
         posterResizeHasUnsavedChanges: () => unsavedSizing,
+        wikkit: {say: message => { messages.push(message); return announcement; }},
     };
     let timerId = 0;
     vm.runInNewContext(source, {
         window,
         document: {
             body,
+            createElement: () => ({
+                textContent: "",
+                get innerHTML() {
+                    return this.textContent.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+                },
+            }),
             getElementById: id => id === "layout" ? layout
                 : id === "auto-fit" ? button
                 : id === "methods" ? section : id === "content-save-status" ? status : null,
@@ -86,7 +95,7 @@ function harness({pendingFit = false, suppress = false, feasible = true, unsaved
         },
     });
     return {
-        window, saves, fits, requests, errors, timers, body, button, status,
+        window, saves, fits, requests, errors, timers, body, button, status, messages,
         clickAutoFit: () => click?.(),
         get reloads() { return reloads; },
         beforeUnload() {
@@ -142,6 +151,23 @@ test("infeasible Auto-fit does not reload and restores editing", async () => {
     assert.equal(h.beforeUnload().defaultPrevented, false);
 });
 
+test("toolbar announces its distinct personalized spell before calling autofit", async () => {
+    const announcement = deferred();
+    const h = harness({userName: "Alex <Morgan>", announcement: announcement.promise});
+    const optimization = h.clickAutoFit();
+    await settle();
+    assert.equal(h.messages.length, 1);
+    assert.match(h.messages[0], /Alex &lt;Morgan&gt;, I&rsquo;m casting a spell: <strong>Imagio cantio perspicuitas<\/strong>/);
+    assert.match(h.messages[0], /effective and engaging/);
+    assert.match(h.messages[0], /several minutes, so please be patient/);
+    assert.match(h.messages[0], /don&rsquo;t close the browser window while I work/);
+    assert.doesNotMatch(h.messages[0], /Imagio Ipsum altiore/);
+    assert.equal(h.requests.filter(request => request.url.endsWith("/optimize")).length, 0);
+    announcement.resolve();
+    await optimization;
+    assert.equal(h.requests.filter(request => request.url.endsWith("/optimize")).length, 1);
+});
+
 test("Auto-fit refuses unsaved sizing and preserves applied text when cancelling the queue", async () => {
     const h = harness({pendingFit: true, unsavedSizing: true});
     await h.window.queueFitProfile({overflowing_sections: ["methods"]});
@@ -153,6 +179,7 @@ test("Auto-fit refuses unsaved sizing and preserves applied text when cancelling
     assert.equal(cancels[0].body.cancel_only, true);
     assert.equal(h.reloads, 0);
     assert.match(h.status.textContent, /Wait for layout and font changes/);
+    assert.equal(h.messages.filter(message => message.includes("Imagio")).length, 0);
     h.fits[0].resolve({ok: true, json: async () => ({ok: true, sizings: {}})});
     await settle();
 });
