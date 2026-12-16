@@ -73,6 +73,78 @@ class LayoutAnalysisTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AutoposterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recommended_placements_are_inserted_and_fitted(self):
+        page = Mock()
+        page_context = MagicMock()
+        page_context.__aenter__.return_value = page
+        analysis = {"section_spacea": {}}
+        graphic = {"sid": 7, "width": 500, "height": 250, "mimetype": "image/png", "kind": "image", "filename": "chart.png"}
+        store = Mock(get=AsyncMock(return_value={"id": 1}))
+        placement = {
+            "placement_recommended": True,
+            "text_with_graphic": "<p>Text</p> [[[G]]] <p>More</p>",
+        }
+        with (
+            patch.object(autoposter.posters, "store", return_value=store),
+            patch.object(autoposter, "_poster_page", return_value=page_context),
+            patch.object(autoposter, "analyze_layout", new_callable=AsyncMock, return_value=analysis),
+            patch.object(autoposter, "wants_graphic", return_value=True),
+            patch.object(autoposter, "find_suitable_graphic", new_callable=AsyncMock,
+                         return_value=[(graphic, 0.5)]) as find_graphic,
+            patch.object(autoposter, "find_insertion_point", new_callable=AsyncMock,
+                         return_value=placement),
+            patch.object(autoposter, "insert_and_fit_graphic", new_callable=AsyncMock,
+                         return_value=250) as insert_and_fit,
+            patch.object(autoposter, "autofit", new_callable=AsyncMock),
+        ):
+            self.assertTrue(await autoposter.autoposter(1, uid=2))
+
+        self.assertEqual(
+            [call.args[1] for call in find_graphic.await_args_list],
+            ["Results", "Methods"],
+        )
+        self.assertEqual(
+            [call.args[1] for call in insert_and_fit.await_args_list],
+            ["Results", "Methods"],
+        )
+        for call in insert_and_fit.await_args_list:
+            self.assertIs(call.args[0], page)
+            self.assertEqual(call.args[2], "<p>Text</p> [[[G]]] <p>More</p>")
+            self.assertIs(call.args[3], graphic)
+            self.assertEqual(call.args[4], 0.5)
+
+    async def test_insert_and_fit_graphic_inserts_source_at_minimum_legible_width(self):
+        source = SimpleNamespace(
+            sid=7,
+            kind="image",
+            mimetype="image/png",
+            filename="chart.png",
+            width=500,
+            height=250,
+        )
+        page = Mock(evaluate=AsyncMock(return_value=375))
+
+        width = await autoposter.insert_and_fit_graphic(
+            page,
+            "Results",
+            "<p>Text</p> [[[G]]] <p>More</p>",
+            source,
+            0.75,
+        )
+
+        self.assertEqual(width, 375)
+        script, data = page.evaluate.await_args.args
+        self.assertIn("section.innerHTML", script)
+        self.assertIn("section.scrollWidth", script)
+        self.assertEqual(data, {
+            "section_key": "results",
+            "text": "<p>Text</p> [[[G]]] <p>More</p>",
+            "sid": 7,
+            "type": "png",
+            "filename": "chart.png",
+            "minimum_width": 375,
+        })
+
     async def test_selected_graphic_is_passed_to_placement_and_reaches_autofit(self):
         for wants_results, wants_methods in ((False, False), (False, True), (True, False), (True, True)):
             with self.subTest(wants_results=wants_results, wants_methods=wants_methods):

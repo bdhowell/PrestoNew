@@ -546,6 +546,115 @@ Return JSON only.
     result["text_with_graphic"] = text_with_graphic
     return result
 
+
+async def insert_and_fit_graphic(
+    page: Page,
+    section: str,
+    text_with_graphic: str,
+    graphic,
+    legible_scale: float,
+) -> int | None:
+    """Insert a graphic at its marker, then grow it until the section overflows."""
+    sid = graphic.get("sid") if isinstance(graphic, dict) else getattr(graphic, "sid", None)
+    source_width = graphic.get("width") if isinstance(graphic, dict) else getattr(graphic, "width", None)
+    source_height = graphic.get("height") if isinstance(graphic, dict) else getattr(graphic, "height", None)
+    mimetype = graphic.get("mimetype", "") if isinstance(graphic, dict) else getattr(graphic, "mimetype", "")
+    kind = graphic.get("kind", "") if isinstance(graphic, dict) else getattr(graphic, "kind", "")
+    filename = graphic.get("filename", "") if isinstance(graphic, dict) else getattr(graphic, "filename", "")
+    if not sid or not source_width or not source_height:
+        raise ValueError("A graphic source with dimensions is required.")
+    if not isinstance(legible_scale, (int, float)) or legible_scale <= 0:
+        raise ValueError("The graphic legible scale must be positive.")
+
+    graphic_type = content.graphic_type(mimetype or "", kind or "", filename or "")
+    if graphic_type is None:
+        raise ValueError("A supported graphic type is required.")
+
+    section_key = {
+        "methods": "materials and methods",
+        "further information": "additional information",
+    }.get(section.casefold(), section.casefold())
+    minimum_width = max(1, round(source_width * legible_scale))
+    return await page.evaluate(
+        """(data) => {
+            const section = document.querySelector(`.content[data-section="${data.section_key}"]`);
+            if (!section) return null;
+
+            const graphic = document.createElement("span");
+            graphic.className = "graphic";
+            graphic.contentEditable = "false";
+            graphic.draggable = true;
+            graphic.dataset.sid = String(data.sid);
+            graphic.dataset.type = data.type;
+            graphic.dataset.placement = "center";
+            graphic.dataset.width = String(data.minimum_width);
+            graphic.style.width = `${data.minimum_width}px`;
+
+            if (data.type === "math") {
+                const math = document.createElement("span");
+                math.className = "graphic-math";
+                graphic.append(math);
+            } else {
+                const image = document.createElement("img");
+                image.src = `/layout/source?sid=${data.sid}`;
+                image.alt = data.filename || "Poster graphic";
+                image.draggable = false;
+                graphic.append(image);
+            }
+
+            section.innerHTML = data.text.replace("[[[G]]]", graphic.outerHTML);
+            const inserted = section.querySelector(".graphic");
+            if (!inserted) return null;
+
+            const overflows = () => {
+                const bounds = section.getBoundingClientRect();
+                const eps = 0.75;
+                const rect = inserted.getBoundingClientRect();
+                const outside = rect.left < bounds.left - eps
+                    || rect.top < bounds.top - eps
+                    || rect.right > bounds.right + eps
+                    || rect.bottom > bounds.bottom + eps;
+                return outside
+                    || section.scrollWidth > section.clientWidth + 1
+                    || section.scrollHeight > section.clientHeight + 1;
+            };
+
+            const setWidth = width => {
+                width = Math.max(1, Math.round(width));
+                inserted.dataset.width = String(width);
+                inserted.style.width = `${width}px`;
+                return width;
+            };
+
+            let low = setWidth(data.minimum_width);
+            if (overflows()) return low;
+
+            let high = Math.max(low, Math.floor(Math.min(section.clientWidth, 10000)));
+            let previous = low;
+            for (let index = 0; index < 12; index++) {
+                const midpoint = Math.round((low + high) / 2);
+                if (midpoint === previous) break;
+                setWidth(midpoint);
+                if (overflows()) {
+                    high = midpoint;
+                } else {
+                    previous = midpoint;
+                    low = midpoint;
+                }
+            }
+            return setWidth(previous);
+        }""",
+        {
+            "section_key": section_key,
+            "text": text_with_graphic,
+            "sid": sid,
+            "type": graphic_type,
+            "filename": filename,
+            "minimum_width": minimum_width,
+        },
+    )
+
+
 def toggle_br_explosion(layout):
     # if layout['attributes']['explodebr'] is True then invert it.
     if 'explodebr' in layout['body'].get('class', ''):
@@ -829,7 +938,9 @@ SELECT *
   FROM source
  WHERE width >= %s
    AND height >= %s
-   AND parent = %s""", (scaled_width, scaled_height, item.source.sid))
+   AND parent = %s
+ORDER BY width DESC
+""", (scaled_width, scaled_height, item.source.sid))
                 existing = cur.fetchone()
 
                 if existing:
@@ -931,10 +1042,13 @@ async def autoposter(pid: int, *, uid: int):
             if suitable_graphic:
                 if ip := await find_insertion_point(page, 'Results', suitable_graphic[0][0]):
                     if ip["placement_recommended"]:
-                        
-                        # INSERT THE GRAPHIC HERE
-                        # SIZE THE GRAPHIC ACCORDING TO THE EXISTING LIMITS
-                        pass
+                        await insert_and_fit_graphic(
+                            page,
+                            "Results",
+                            ip["text_with_graphic"],
+                            suitable_graphic[0][0],
+                            suitable_graphic[0][1],
+                        )
                     else:
                         # Could not find a suitable insertion point
                         pass
@@ -948,7 +1062,15 @@ async def autoposter(pid: int, *, uid: int):
         if wants_graphic(layout_analysis, 'methods'):
             suitable_graphic = await find_suitable_graphic(layout_analysis, 'Methods')
             if suitable_graphic:
-                await find_insertion_point(page, 'Methods', suitable_graphic[0][0])
+                if ip := await find_insertion_point(page, 'Methods', suitable_graphic[0][0]):
+                    if ip["placement_recommended"]:
+                        await insert_and_fit_graphic(
+                            page,
+                            "Methods",
+                            ip["text_with_graphic"],
+                            suitable_graphic[0][0],
+                            suitable_graphic[0][1],
+                        )
     await autofit(pid, uid=uid)
 
     return True
