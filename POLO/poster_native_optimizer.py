@@ -11,11 +11,34 @@ from math import ceil, floor
 from pathlib import Path
 from typing import Any
 
-from poster_optimizer import (
-    ImageSpec, Kind, Options, Parameter, PosterMeasurement, PosterOptimizer,
-    PosterProblem, SectionSpec, SyncPage, Values,
-)
-from poster_template_optimizer import DEFAULT_PRIORITIES, SizeRange
+if __package__:
+    from .poster_optimizer import (
+        ImageSpec,
+        Kind,
+        Options,
+        Parameter,
+        PosterMeasurement,
+        PosterOptimizer,
+        PosterProblem,
+        SectionSpec,
+        SyncPage,
+        Values,
+    )
+    from .poster_template_optimizer import DEFAULT_PRIORITIES, SizeRange
+else:
+    from poster_optimizer import (
+        ImageSpec,
+        Kind,
+        Options,
+        Parameter,
+        PosterMeasurement,
+        PosterOptimizer,
+        PosterProblem,
+        SectionSpec,
+        SyncPage,
+        Values,
+    )
+    from poster_template_optimizer import DEFAULT_PRIORITIES, SizeRange
 
 
 @dataclass(frozen=True)

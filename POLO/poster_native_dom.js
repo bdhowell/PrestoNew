@@ -85,7 +85,7 @@
             if (!( `row/${row.id}/0` in values)) continue;
             const cuts=[0,...row.shares.slice(0,-1).map((_,i)=>values[`row/${row.id}/${i}`]),1];
             const shares=cuts.slice(1).map((v,i)=>v-cuts[i]);
-            violations['row/'+row.id]=shares.reduce((sum,x)=>sum+Math.max(0,.001-x),0);
+            violations['row/'+row.id]=shares.reduce((sum,x)=>sum+Math.max(0,.2-x),0);
             const safe=shares.map(x=>Math.max(.001,x));
             const total=safe.reduce((a,b)=>a+b,0);
             sizing.sections[row.id]=safe.map(x=>x/total);

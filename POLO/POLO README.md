@@ -2,6 +2,40 @@
 
 This package supersedes the v2 integration. The Python optimization algorithm is retained (with optional quantization to match persisted values); the new native adapter **reuses the application's existing layout-geometry.js and layout-resize.js** instead of applying independent Grid and Flexbox geometry. The original v2 generic adapter remains for regression tests and standalone use. Do not install both editor event bridges.
 
+## Application integration
+
+The application now exposes `autoposter.autofit(pid, uid=uid)` as the server-side
+entry point. `autoposter.autoposter(pid, uid=uid)` inserts selected graphics and
+optimizes the same preview, so inserted content is not lost on a fresh render.
+The adapter is importable as `POLO.poster_native_optimizer`; standalone imports
+remain supported.
+
+Async Playwright remains on its owning event loop. POLO's synchronous search
+runs in a worker, forwarding evaluations to that loop. The renderer explicitly
+marks an isolated read-only print preview and exposes native sizing only there.
+Ordinary profiles and live editors do not receive the optimization bridge.
+
+Default limits use the native 75-125% font range, 60% minimum occupancy,
+vision-validated minimum physical graphic widths, and unchanged fixed
+QR/equation sizes. Missing assets and illegible sources fail explicitly.
+Default budgets are 350 evaluations and a 120-second preview deadline; a second
+in-process optimization of the same poster is rejected.
+
+Feasible results include `saved: true`. Infeasible results have `saved: false`,
+`patch: null`, and constraint violations. Before committing, `PosterStore`
+locks the poster and its input records, rechecks editability and purchase state,
+and compares a fingerprint of poster settings, canonical sections, authors and
+source records. Settings, initial geometry and sanitized graphic content are
+written in one transaction. Stale jobs fail with HTTP 409 and save nothing.
+Untouched canonical section text is retained rather than serialized from the
+rendered DOM.
+
+The optional automatic editor-event bridge below is not enabled by this
+integration. After a successful server-side call, reload the editor to adopt
+its saved private sizing/font state. The original standalone fixture tests
+require assets not included in this folder. Application integration coverage is
+in `tests/test_autoposter.py`, with transaction tests in `tests/test_posters.py`.
+
 ## What the new files do
 
 | File | Purpose |

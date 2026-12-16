@@ -12,10 +12,36 @@ from math import isfinite
 from pathlib import Path
 from typing import Any
 
-from poster_optimizer import (
-    ImageSpec, Kind, OptimizationResult, Options, Parameter, PosterMeasurement,
-    PosterOptimizer, PosterProblem, PosterSession, SectionSpec, SyncPage, Values,
-)
+if __package__:
+    from .poster_optimizer import (
+        ImageSpec,
+        Kind,
+        OptimizationResult,
+        Options,
+        Parameter,
+        PosterMeasurement,
+        PosterOptimizer,
+        PosterProblem,
+        PosterSession,
+        SectionSpec,
+        SyncPage,
+        Values,
+    )
+else:
+    from poster_optimizer import (
+        ImageSpec,
+        Kind,
+        OptimizationResult,
+        Options,
+        Parameter,
+        PosterMeasurement,
+        PosterOptimizer,
+        PosterProblem,
+        PosterSession,
+        SectionSpec,
+        SyncPage,
+        Values,
+    )
 
 # Only the endpoints of the ordering were specified; supply your actual ranking.
 DEFAULT_PRIORITIES = {
