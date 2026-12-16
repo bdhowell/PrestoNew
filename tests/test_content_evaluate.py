@@ -526,12 +526,18 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
         self.assertIn('data-sends="ok">Continue to Poster</button>', await self.page.evaluate("messages.join(' ')"))
 
-    async def test_no_graphics_message_redirects_to_conference_query(self) -> None:
+    async def test_no_graphics_offers_review_after_optimization(self) -> None:
         await self.load_page([{"type": "start", "total": 0, "uploaded": 0, "extracted": 0},
+                              {"type": "optimizing"}, {"type": "optimized", "feasible": False},
                               {"type": "empty"}])
+        await self.page.locator("#continue-review").wait_for(state="visible")
         self.assertIn("I didn&rsquo;t find any graphics", await self.page.evaluate("messages.join(' ')"))
+        self.assertIn("No feasible optimized layout", await self.page.evaluate("messages.join(' ')"))
+        self.assertEqual(await self.page.evaluate("commands"), [])
+        await self.page.evaluate("answerWikkit()")
+        await self.page.wait_for_function("commands.length === 1")
         self.assertEqual(await self.page.evaluate("commands"), [
-            {"does": "redirect", "payload": "/conferences/query"},
+            {"does": "redirect", "payload": "/content/review"},
         ])
 
     async def test_interrupted_stream_automatically_resumes(self) -> None:

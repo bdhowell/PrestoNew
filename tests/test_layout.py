@@ -731,6 +731,24 @@ class LayoutRouteTests(unittest.TestCase):
             document.xpath("//head/style/text()")[0],
         )
 
+    def test_template_preview_syllabifies_labels_without_changing_editor_headings(self) -> None:
+        preview = html.fromstring(self.client.get("/layout/template-preview/central").text)
+        editor = html.fromstring(self.client.get("/layout/edit").text)
+        for section in ("introduction", "methods", "results", "conclusions",
+                        "citations", "acknowledgements", "information"):
+            with self.subTest(section=section):
+                label = preview.get_element_by_id(section).find('.//div[@class="header"]').text
+                original = editor.get_element_by_id(section).find('.//div[@class="header"]').text
+                self.assertIn("\u00ad", label)
+                self.assertEqual(label.replace("\u00ad", ""), original)
+                self.assertNotIn("\u00ad", original)
+        self.store.section_aliases.return_value = {"results": "Custom findings"}
+        preview = html.fromstring(self.client.get("/layout/template-preview/central").text)
+        self.assertEqual(
+            preview.get_element_by_id("results").find('.//div[@class="header"]').text,
+            "Custom findings",
+        )
+
     def test_template_page_cancel_ignores_external_referer(self) -> None:
         document = html.fromstring(self.client.get(
             "/layout/template", headers={"referer": "https://attacker.test/layout/dimensions"},

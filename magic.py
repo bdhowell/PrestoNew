@@ -1186,6 +1186,22 @@ async def poster_auto_fit(request: Request, response: Response, pid: int) -> dic
     return result
 
 
+@router.post("/{pid}/optimize")
+async def optimize_poster(request: Request, response: Response, pid: int) -> dict:
+    from autoposter import autofit
+
+    uid = layout.uid_for(request)
+    await layout.read_json(request)
+    await layout.owned(request, pid, draft=True)
+    try:
+        result = await autofit(pid, uid=uid)
+    except (*layout.STORAGE_ERRORS, PlaywrightError, RuntimeError, ValueError, TimeoutError):
+        logger.exception("Could not optimize poster %s", pid)
+        raise HTTPException(503, "Your poster could not be optimized. Please try again.") from None
+    response.headers.update(layout.PRIVATE)
+    return {"ok": True, **result}
+
+
 async def _cancellable_fit(
     pid: int, sections: list[str] | None, *, uid: int, run_id: uuid.UUID,
 ) -> dict:

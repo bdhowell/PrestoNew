@@ -49,6 +49,9 @@ class ContentRouteTests(unittest.TestCase):
         self.sources.add.return_value = ITEM
         self.sources.completion.return_value = (0, 0)
         self.sources.evaluation_sources.return_value = []
+        mocked = patch.object(routes.autoposter, "autoposter", AsyncMock(return_value=True))
+        self.optimize = mocked.start()
+        self.addCleanup(mocked.stop)
         for target, value in (("posters.store", self.posters), ("content.store", self.sources)):
             mocked = patch(target, return_value=value)
             mocked.start()
@@ -388,7 +391,7 @@ class ContentRouteTests(unittest.TestCase):
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual(
             [event["type"] for event in events],
-            ["start", "progress", "result", "progress", "result", "complete"],
+            ["start", "progress", "result", "progress", "result", "optimizing", "optimized", "complete"],
         )
         self.assertEqual(events[0], {
             "type": "start", "total": 2, "uploaded": 1, "extracted": 1,
@@ -418,13 +421,15 @@ class ContentRouteTests(unittest.TestCase):
         )
         openai_client.assert_called_once_with()
         client.close.assert_called_once_with()
+        self.optimize.assert_awaited_once_with(11, uid=7)
 
     def test_graphic_evaluation_is_owner_checked_and_reports_empty_sources(self) -> None:
         self.sources.evaluation_sources.return_value = []
         response = self.client.post("/content/evaluate/11", json={})
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([event["type"] for event in events], ["start", "empty"])
+        self.assertEqual([event["type"] for event in events], ["start", "optimizing", "optimized", "empty"])
+        self.optimize.assert_awaited_once_with(11, uid=7)
         self.assertEqual(events[0]["total"], 0)
         self.assertEqual(self.client.post("/content/evaluate/12", json={}).status_code, 409)
         self.assertEqual(self.client.post(
@@ -433,6 +438,21 @@ class ContentRouteTests(unittest.TestCase):
         self.assertEqual(self.client.post("/content/evaluate/11", content="").status_code, 415)
         self.uid = None
         self.assertEqual(self.client.post("/content/evaluate/11", json={}).status_code, 401)
+
+    def test_optimization_failure_does_not_finish_evaluation_or_offer_review(self):
+        self.optimize.side_effect = ValueError("Invalid source")
+        with self.assertLogs("routers.content", "ERROR"):
+            response = self.client.post("/content/evaluate/11", json={})
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual([event["type"] for event in events], ["start", "optimizing", "error"])
+        self.assertIn("could not be optimized", events[-1]["detail"])
+
+    def test_infeasible_optimization_is_reported_before_review(self):
+        self.optimize.return_value = False
+        response = self.client.post("/content/evaluate/11", json={})
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual(events[-2], {"type": "optimized", "feasible": False})
+        self.assertEqual(events[-1]["type"], "empty")
 
     def test_prefilter_counts_only_pending_images_that_pass_both_thresholds(self) -> None:
         saved = {
@@ -532,7 +552,8 @@ class ContentRouteTests(unittest.TestCase):
         ), patch.object(routes.openai, "OpenAI") as openai_client:
             response = self.client.post("/content/evaluate/11", json={})
         events = [json.loads(line) for line in response.text.splitlines()]
-        self.assertEqual([event["type"] for event in events], ["start", "already-evaluated"])
+        self.assertEqual([event["type"] for event in events], ["start", "optimizing", "optimized", "already-evaluated"])
+        self.optimize.assert_awaited_once_with(11, uid=7)
         openai_client.assert_not_called()
         self.sources.graphic_source.assert_awaited_once_with(7, 11, 1)
         self.sources.save_graphic_evaluation.assert_not_awaited()
@@ -557,7 +578,7 @@ class ContentRouteTests(unittest.TestCase):
                 patch.object(routes.openai, "OpenAI") as client:
             response = self.client.post("/content/evaluate/11", json={})
         events = [json.loads(line) for line in response.text.splitlines()]
-        self.assertEqual([event["type"] for event in events], ["start", "result", "complete"])
+        self.assertEqual([event["type"] for event in events], ["start", "result", "optimizing", "optimized", "complete"])
         self.assertTrue(events[1]["complexity"]["too_complex"])
         self.assertIsNone(events[1]["evaluation"])
         client.assert_not_called()
@@ -583,7 +604,7 @@ class ContentRouteTests(unittest.TestCase):
         }), patch.object(routes.openai, "OpenAI") as client:
             response = self.client.post("/content/evaluate/11", json={})
         events = [json.loads(line) for line in response.text.splitlines()]
-        self.assertEqual([event["type"] for event in events], ["start", "result", "complete"])
+        self.assertEqual([event["type"] for event in events], ["start", "result", "optimizing", "optimized", "complete"])
         self.assertTrue(events[1]["legibility"]["below_threshold"])
         self.assertIsNone(events[1]["evaluation"])
         client.assert_not_called()
@@ -601,6 +622,7 @@ class ContentRouteTests(unittest.TestCase):
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual(events[-1]["type"], "error")
         self.sources.save_graphic_evaluation.assert_not_awaited()
+        self.optimize.assert_not_awaited()
 
     def test_new_complex_graphic_is_not_evaluated_or_saved(self) -> None:
         self.sources.evaluation_sources.return_value = [
@@ -619,7 +641,7 @@ class ContentRouteTests(unittest.TestCase):
             response = self.client.post("/content/evaluate/11", json={})
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual([event["type"] for event in events],
-                         ["start", "result", "complete"])
+                         ["start", "result", "optimizing", "optimized", "complete"])
         self.assertEqual(events[0]["total"], 0)
         self.assertTrue(events[1]["complexity"]["too_complex"])
         self.assertIsNone(events[1]["evaluation"])
@@ -719,7 +741,7 @@ class ContentRouteTests(unittest.TestCase):
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual(
             [event["type"] for event in events],
-            ["start", "progress", "result", "complete"],
+            ["start", "progress", "result", "optimizing", "optimized", "complete"],
         )
         self.assertEqual(events[2]["evaluation"]["image_analysis"]["classification"], "chart")
         evaluate.assert_called_once()
@@ -761,7 +783,7 @@ class ContentRouteTests(unittest.TestCase):
             response = self.client.post("/content/evaluate/11", json={})
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual([event["type"] for event in events], [
-            "start", "result", "progress", "result", "complete",
+            "start", "result", "progress", "result", "optimizing", "optimized", "complete",
         ])
         self.assertEqual(events[1]["source"]["sid"], 1)
         self.assertEqual(events[3]["source"]["sid"], 2)
@@ -832,7 +854,7 @@ class ContentRouteTests(unittest.TestCase):
             response = self.client.post("/content/evaluate/11", json={})
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual([event["type"] for event in events], [
-            "start", "result", "progress", "result", "complete",
+            "start", "result", "progress", "result", "optimizing", "optimized", "complete",
         ])
         self.assertEqual([call.args for call in self.sources.graphic_source.await_args_list],
                          [(7, 11, 1), (7, 11, 2)])

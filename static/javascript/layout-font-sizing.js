@@ -16,6 +16,8 @@
     let failed = false;
     let dragging = false;
 
+    window.posterFontSizingHasUnsavedChanges = () => dirty.size > 0 || saving || failed;
+
     function update() {
         const label = target.selectedOptions[0].textContent;
         slider.value = String(Math.round(sizing[target.value] * 100));

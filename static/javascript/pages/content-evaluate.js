@@ -19,6 +19,7 @@
     let leaving = false;
     let terminalEventReceived = false;
     let completionMessage = null;
+    let optimizationWarning = "";
     let controller = null;
     let timer = null;
     let deadline = 0;
@@ -216,6 +217,14 @@
                     + `${event.total === 1 ? "it" : "them"}.</p>`,
                 );
             }
+        } else if (event.type === "optimizing") {
+            stopCountdown();
+            progress.hidden = true;
+            status.textContent = "Optimizing your poster layout...";
+        } else if (event.type === "optimized") {
+            if (!event.feasible) {
+                optimizationWarning = "<p>No feasible optimized layout was found. Your saved poster is unchanged; you can review and adjust it.</p>";
+            }
         } else if (event.type === "already-evaluated") {
             stopCountdown();
             terminalEventReceived = true;
@@ -224,11 +233,8 @@
         } else if (event.type === "empty") {
             stopCountdown();
             terminalEventReceived = true;
-            await window.wikkit.say(
-                "<p>Well, that was quick! I didn&rsquo;t find any graphics to evaluate. "
-                    + "We&rsquo;re going to need some, but we&rsquo;ll get around to graphics shortly.</p>",
-            );
-            window.wikkit.execute({does: "redirect", payload: "/conferences/query"});
+            status.textContent = "Poster preparation complete.";
+            completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate. You can now review your poster.</p>";
         } else if (event.type === "progress") {
             processing = {index: event.current, started: performance.now()};
             status.textContent = `I am reviewing image ${event.current} of ${event.total}.`;
@@ -289,6 +295,7 @@
         next.hidden = true;
         terminalEventReceived = false;
         completionMessage = null;
+        optimizationWarning = "";
         controller = new AbortController();
         status.textContent = "Checking graphics for legibility and complexity.";
         try {
@@ -328,7 +335,7 @@
             }
             if (completionMessage !== null) {
                 next.hidden = false;
-                void promptForReview(completionMessage);
+                void promptForReview(completionMessage + optimizationWarning);
             }
         } catch (error) {
             stopCountdown();

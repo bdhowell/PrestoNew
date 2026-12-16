@@ -30,9 +30,13 @@ written in one transaction. Stale jobs fail with HTTP 409 and save nothing.
 Untouched canonical section text is retained rather than serialized from the
 rendered DOM.
 
-The optional automatic editor-event bridge below is not enabled by this
-integration. After a successful server-side call, reload the editor to adopt
-its saved private sizing/font state. The original standalone fixture tests
+Evaluate calls `autoposter()` after graphic evaluation and before offering
+Review. The toolbar Auto-fit button calls `autofit()` through
+`POST /magic/{pid}/optimize`, locks local editing during the search, and reloads
+on a successful save to adopt private sizing/font state. Section-specific
+text fitting remains separate. Errors and infeasible results are displayed
+without reloading. The optional automatic editor-event bridge below is not
+enabled; ordinary edits do not trigger optimization. The original standalone fixture tests
 require assets not included in this folder. Application integration coverage is
 in `tests/test_autoposter.py`, with transaction tests in `tests/test_posters.py`.
 

@@ -14,6 +14,8 @@
     const posterHeader = themeForm.querySelector("input[name='colored_poster_header']");
     const sectionHeaders = themeForm.querySelector("input[name='colored_section_headers']");
     let savingTheme = false;
+    let savingFonts = false;
+    window.posterAppearanceIsSaving = () => savingTheme || savingFonts;
 
     const updateThemeExamples = () => {
         const color = themeForm.querySelector("input[name='color']:checked")?.value;
@@ -132,6 +134,7 @@
             if (saving || !form.reportValidity()) return;
             const value = new FormData(form).get(setting);
             saving = true;
+            savingFonts = true;
             window.cancelFitQueue?.();
             options.disabled = cancel.disabled = apply.disabled = true;
             status.textContent = `Saving ${label}...`;
@@ -160,6 +163,7 @@
                 status.textContent = `${error.message} Please try again.`;
             } finally {
                 saving = false;
+                savingFonts = false;
                 options.disabled = cancel.disabled = apply.disabled = false;
             }
         });

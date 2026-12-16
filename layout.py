@@ -457,6 +457,29 @@ async def template_preview(request: Request, template: str) -> Response:
         raise HTTPException(503, "Your template preview could not be loaded.") from None
 
     document = dom.document_fromstring(rendered)
+    syllables = {
+        "Abstract": "Ab-stract",
+        "Introduction": "In-tro-duc-tion",
+        "Materials": "Ma-te-ri-als",
+        "Methods": "Meth-ods",
+        "Results": "Re-sults",
+        "Conclusion": "Con-clu-sion",
+        "Conclusions": "Con-clu-sions",
+        "Literature": "Lit-er-a-ture",
+        "Cited": "Cit-ed",
+        "Acknowledgements": "Ac-knowl-edge-ments",
+        "Additional": "Ad-di-tion-al",
+        "Information": "In-for-ma-tion",
+    }
+    for heading in document.xpath(
+        '//*[@id="layout"]//*[contains(concat(" ", normalize-space(@class), " "), " section ")]'
+        '/*[contains(concat(" ", normalize-space(@class), " "), " header ")]'
+    ):
+        heading.text = re.sub(
+            r"[A-Za-z]+",
+            lambda word: syllables.get(word[0], word[0]).replace("-", "\u00ad"),
+            heading.text or "",
+        )
     preview_scripts = {
         "/static/javascript/layout-zoom.js",
         "/static/javascript/layout-authors.js",
@@ -472,7 +495,17 @@ async def template_preview(request: Request, template: str) -> Response:
     if head is None:
         raise RuntimeError("Rendered template preview has no document head.")
     style = etree.SubElement(head, "style")
-    style.text = "body > .basic-menu, #controls { display: none !important; }"
+    style.text = """
+        body > .basic-menu, #controls { display: none !important; }
+        .layout .section > .header {
+            font-size: 2.4em;
+            line-height: 1.15;
+            white-space: normal;
+            word-break: normal;
+            overflow-wrap: break-word;
+            hyphens: manual;
+        }
+    """
     return HTMLResponse(
         etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>"),
         headers=PRIVATE,

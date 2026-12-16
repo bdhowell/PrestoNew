@@ -1,5 +1,5 @@
-import hashlib
 import asyncio
+import hashlib
 import os
 import unittest
 import uuid
@@ -8,15 +8,16 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from playwright.async_api import async_playwright
-import psycopg
 from psycopg import sql
 from starlette.requests import HTTPConnection
 
-import magic
+import autoposter
 import editing
+import magic
 import posters
 from tests.test_layout import DRAFT
 
@@ -477,6 +478,36 @@ class AutoFitRouteTests(unittest.TestCase):
         with self.assertLogs("magic", "ERROR"):
             self.assertEqual(self.client.post("/magic/11/auto-fit", json={}).status_code, 503)
 
+    def test_optimizer_endpoint_calls_native_autofit_and_preserves_infeasibility(self):
+        for feasible in (True, False):
+            with self.subTest(feasible=feasible), patch.object(
+                autoposter, "autofit", AsyncMock(return_value={
+                    "feasible": feasible, "saved": feasible,
+                    "patch": {} if feasible else None, "violations": {},
+                }),
+            ) as optimize:
+                response = self.client.post("/magic/11/optimize", json={})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["cache-control"], "private, no-store")
+                self.assertEqual(response.json()["feasible"], feasible)
+                optimize.assert_awaited_once_with(11, uid=7)
+                self.fit.assert_not_awaited()
+
+    def test_optimizer_requires_json_editable_draft_and_reports_failures(self):
+        with patch.object(autoposter, "autofit", AsyncMock()) as optimize:
+            self.uid = None
+            self.assertEqual(self.client.post("/magic/11/optimize", json={}).status_code, 401)
+            self.uid = 7
+            self.assertEqual(self.client.post("/magic/11/optimize", content="{}").status_code, 415)
+            with patch.object(magic.layout, "owned", AsyncMock(side_effect=HTTPException(409, "Purchased"))):
+                self.assertEqual(self.client.post("/magic/11/optimize", json={}).status_code, 409)
+            optimize.assert_not_awaited()
+            optimize.side_effect = ValueError("Invalid asset")
+            with self.assertLogs("magic", "ERROR"):
+                self.assertEqual(self.client.post("/magic/11/optimize", json={}).status_code, 503)
+            optimize.side_effect = HTTPException(409, "Stale")
+            self.assertEqual(self.client.post("/magic/11/optimize", json={}).status_code, 409)
+
 
 class AutoFitBrowserTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -546,14 +577,14 @@ class AutoFitBrowserTests(unittest.IsolatedAsyncioTestCase):
         }""")
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-content.js"))
 
-    async def test_toolbar_applies_a_suggestion_after_saving_pending_edits(self):
+    async def test_section_fit_applies_a_suggestion_after_saving_pending_edits(self):
         await self.page.locator(".content").evaluate("""element => {
             element.innerHTML = "<p>Edited text</p>";
             window.autoFitResult.command.payload.expected.results = element.innerHTML;
             element.dispatchEvent(new Event("input", {bubbles:true}));
         }""")
         await self.page.evaluate("window.queueFitProfile({overflowing_sections:['results']})")
-        await self.page.locator("#auto-fit").click()
+        await self.page.evaluate("window.autoFitPoster(['results'])")
         await self.page.wait_for_function("document.querySelector('.content').textContent === 'Short text'")
         requests = await self.page.evaluate("requests")
         self.assertEqual([request["url"] for request in requests[:4]], [
@@ -591,7 +622,7 @@ class AutoFitBrowserTests(unittest.IsolatedAsyncioTestCase):
             window.storedOriginal = stored;
         }""")
         await self.page.evaluate("window.queueFitProfile({overflowing_sections:['results']})")
-        await self.page.locator("#auto-fit").click()
+        await self.page.evaluate("window.autoFitPoster(['results'])")
         await self.page.wait_for_function("document.querySelector('.content').textContent === 'Short text'")
         self.assertEqual(
             await self.page.evaluate("requests.find(request => request.url.endsWith('/apply')).body.expected"),
@@ -985,7 +1016,7 @@ class AutoFitQueueBrowserTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(await self.page.evaluate("prompts.length"), 2)
 
-    async def test_toolbar_reprofiles_and_applies_remaining_requested_sections(self):
+    async def test_bulk_text_fit_reprofiles_and_applies_remaining_requested_sections(self):
         await self.page.evaluate("""() => {
             window.profileOverflow = ["results", "introduction"];
             window.clearProfileAfterApply = true;
@@ -994,7 +1025,7 @@ class AutoFitQueueBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.wait_for_function(
             "requests.filter(request => request.url.endsWith('/auto-fit')).length === 2",
         )
-        await self.page.locator("#auto-fit").click()
+        await self.page.evaluate("window.autoFitPoster()")
         await self.page.wait_for_function(
             "document.querySelector('#introduction .content').textContent === 'introduction fitted'",
         )

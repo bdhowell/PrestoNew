@@ -128,6 +128,8 @@ and orientation, including square sizes, and offers Return to Poster on the page
 and in Wikkit. A successful change returns to the editor; the setup flow continues
 to content upload. On the template page, select a design and use Continue or
 Return to save it and proceed.
+Template preview section labels are enlarged and use discretionary soft hyphens
+to wrap at syllable boundaries in narrow sections; saved poster headings are unchanged.
 
 The editor balances authors across the available header lines when the layout or
 author font size changes.
@@ -154,14 +156,22 @@ violations and have no patch or saved changes.
 `autoposter.autoposter(pid, uid=uid)` first inserts suitable Results/Methods
 graphics on that same preview, then optimizes and saves them with the layout.
 It returns whether a feasible poster was saved.
+The Evaluate phase calls it after graphic assessments finish and before Review
+is offered, including when graphics are already evaluated or no graphics exist.
+Optimization errors offer a retry; an infeasible result leaves the saved poster
+unchanged and displays a warning before Review.
 
 The default policy uses 60% minimum section occupancy and POLO's 75-125% font
 range. Graphic minimum widths are measured with the existing vision-legibility
 check at physical print size; fixed QR codes and equations retain their sizes.
 Calls may supply `NativeSettings` and `Options` for explicit limits and budgets.
-Searches default to 350 evaluations and a 120-second preview deadline. This
-server-side integration does not enable automatic optimization after editor
-changes; reload the editor after a successful optimization to adopt saved state.
+Searches default to 350 evaluations and a 120-second preview deadline.
+The toolbar Auto-fit button calls `autofit` through `POST /magic/{pid}/optimize`.
+It saves pending text, cancels background text-fit work without undoing applied
+revisions, and prevents editing during optimization. Pending or failed sizing
+and font saves must finish first. A successful optimization reloads the editor
+to adopt the saved layout; failures and infeasible results leave editing
+available without reloading. Ordinary editor changes do not trigger POLO.
 
 For HTML inspection, open `/layout/edit?suppress=true` (or `suppress=yes`) to
 disable layout profiling, its warnings, and auto-fit until the page is reloaded
@@ -172,8 +182,8 @@ and caches suggestions without changing the poster. The section context menu
 applies a ready suggestion or moves a pending section to the front of the queue.
 Background suggestions do not trigger a leave-page warning; unsaved text or
 text saves still in progress do.
-The Auto-fit button requests the queued suggestions. If a section has changed
-since its suggestion was made, the editor asks before overwriting it.
+The section context menu requests these text-fit suggestions. If a section has
+changed since its suggestion was made, the editor asks before overwriting it.
 Literature Cited, Acknowledgements, and Additional Information are still checked
 for overflow, but are never queued for auto-fit. Their Auto-fit, Resize graphics,
 and Adjust text content actions ask the author to adjust the section manually.
@@ -189,7 +199,7 @@ queue are undone newest-first before profiling and building a new queue. The
 editor asks separately before undoing an application whose section has since
 been edited. Declining preserves that section. Purchased posters cannot be changed.
 
-Auto-fit uses `gpt-4o-mini` for shortening and clarity evaluation
+Section text fitting uses `gpt-4o-mini` for shortening and clarity evaluation
 (`OPENAI_API_KEY` required). It measures each candidate in Playwright and accepts
 only non-overflowing revisions with a `good` or `excellent` clarity rating and no more
 than `AUTOFIT_MINIMUM_WORD_PERCENTAGE` percent unused vertical space (default 15,

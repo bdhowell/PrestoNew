@@ -1034,37 +1034,6 @@ ORDER BY width DESC
 
     return filtered or None
 
-def balance_layout(layout, section: str):
-    pass
-
-def adjust_critical_section(layout, section: str):
-    # Adjust the layout for the specified critical section based on its content and importance
-    # Example: If the section is 'Results', ensure that any figures or tables are properly placed and scaled as large as possible.
-    # Once a minimum scaling for an image has been found, store that in the database and set it as the lower limit for future adjustments.
-    # Any inserted image must be evaluated for legibility and appropriately scaled to fit the layout.
-    # Only one graphic should be inserted per critical section to avoid clutter and maintain clarity, although the user can override this if necessary.
-
-    pass
-
-
-def adjust_regular_section(layout, section: str):
-    pass
-
-
-
-def adjust_optional_section(layout, section: str):
-    pass
-
-
-
-
-                # CAN THE SECTION'S CONTENT BE FURTHER SUMMARIZED BECAUSE OF THE IMAGE'S CONTRIBUTION TO UNDERSTANDING?
-                # IF SO, USE THE FURTHER SUMMARIZED CONTENT IN SECTION
-
-async def find_space(layout, section: str):
-    return None
-
-
 
 class _OptimizerPage:
     """Run async Playwright on its owning loop while POLO searches in a worker."""

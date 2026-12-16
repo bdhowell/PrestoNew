@@ -15,7 +15,7 @@ function deferred() {
     return {promise, resolve};
 }
 
-function harness({pendingFit = false, suppress = false} = {}) {
+function harness({pendingFit = false, suppress = false, feasible = true, unsavedSizing = false} = {}) {
     const events = {};
     const windowEvents = {};
     const timers = new Map();
@@ -24,6 +24,13 @@ function harness({pendingFit = false, suppress = false} = {}) {
     const requests = [];
     const errors = [];
     const status = {textContent: ""};
+    const body = {inert: false};
+    let click;
+    let reloads = 0;
+    const button = {
+        disabled: false,
+        addEventListener: (name, handler) => { if (name === "click") click = handler; },
+    };
     const section = {querySelector: () => editor, hasAttribute: () => false};
     const editor = {
         dataset: {section: "methods"},
@@ -34,13 +41,16 @@ function harness({pendingFit = false, suppress = false} = {}) {
     const layout = {dataset: {pid: "1"}};
     const window = {
         addEventListener: (name, handler) => { windowEvents[name] = handler; },
-        location: {search: suppress ? "?suppress=true" : ""},
+        location: {search: suppress ? "?suppress=true" : "", reload: () => { reloads++; }},
+        posterResizeHasUnsavedChanges: () => unsavedSizing,
     };
     let timerId = 0;
     vm.runInNewContext(source, {
         window,
         document: {
+            body,
             getElementById: id => id === "layout" ? layout
+                : id === "auto-fit" ? button
                 : id === "methods" ? section : id === "content-save-status" ? status : null,
             querySelectorAll: () => [editor],
             dispatchEvent() {},
@@ -67,13 +77,18 @@ function harness({pendingFit = false, suppress = false} = {}) {
                 fits.push(response);
                 return response.promise;
             }
+            if (url === "/magic/1/optimize") {
+                return {ok: true, json: async () => ({ok: true, feasible, saved: feasible})};
+            }
             return {ok: true, json: async () => url.endsWith("/start")
                 ? {ok: true, run_id: "run-1"}
                 : {ok: true, conflicts: {}, command: {payload: {revisions: {}}}}};
         },
     });
     return {
-        window, saves, fits, requests, errors, timers,
+        window, saves, fits, requests, errors, timers, body, button, status,
+        clickAutoFit: () => click?.(),
+        get reloads() { return reloads; },
         beforeUnload() {
             const event = {
                 defaultPrevented: false,
@@ -99,6 +114,48 @@ function harness({pendingFit = false, suppress = false} = {}) {
         },
     };
 }
+
+test("Auto-fit button saves text then optimizes once and reloads canonical layout", async () => {
+    const h = harness();
+    h.input("Edited text");
+    const optimization = h.clickAutoFit();
+    h.clickAutoFit();
+    assert.equal(h.body.inert, true);
+    assert.equal(h.button.disabled, true);
+    assert.equal(h.beforeUnload().defaultPrevented, true);
+    await settle();
+    h.saveResponse(0);
+    await optimization;
+    assert.deepEqual(h.requests.map(request => request.url), ["/layout/content", "/magic/1/optimize"]);
+    assert.equal(h.reloads, 1);
+    assert.equal(h.body.inert, false);
+    assert.equal(h.button.disabled, false);
+});
+
+test("infeasible Auto-fit does not reload and restores editing", async () => {
+    const h = harness({feasible: false});
+    await h.clickAutoFit();
+    assert.equal(h.reloads, 0);
+    assert.match(h.status.textContent, /No feasible optimized layout/);
+    assert.equal(h.errors.length, 1);
+    assert.equal(h.body.inert, false);
+    assert.equal(h.beforeUnload().defaultPrevented, false);
+});
+
+test("Auto-fit refuses unsaved sizing and preserves applied text when cancelling the queue", async () => {
+    const h = harness({pendingFit: true, unsavedSizing: true});
+    await h.window.queueFitProfile({overflowing_sections: ["methods"]});
+    await settle();
+    await h.clickAutoFit();
+    assert.equal(h.requests.filter(request => request.url.endsWith("/optimize")).length, 0);
+    const cancels = h.requests.filter(request => request.url.endsWith("/cancel"));
+    assert.equal(cancels.length, 1);
+    assert.equal(cancels[0].body.cancel_only, true);
+    assert.equal(h.reloads, 0);
+    assert.match(h.status.textContent, /Wait for layout and font changes/);
+    h.fits[0].resolve({ok: true, json: async () => ({ok: true, sizings: {}})});
+    await settle();
+});
 
 test("background auto-fit does not prompt when leaving a saved poster", async () => {
     const h = harness({pendingFit: true});

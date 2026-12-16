@@ -23,8 +23,10 @@ from fastapi.responses import (
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
 from markupsafe import Markup
+from playwright.async_api import Error as PlaywrightError
 from starlette.concurrency import run_in_threadpool
 
+import autoposter
 import common
 import content
 import editing
@@ -534,7 +536,23 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
             if client is not None:
                 client.close()
 
-    return StreamingResponse(events(), media_type="application/x-ndjson")
+    async def optimized_events():
+        async for event in events():
+            if json.loads(event)["type"] in ("empty", "already-evaluated", "complete"):
+                yield json.dumps({"type": "optimizing"}) + "\n"
+                try:
+                    feasible = await autoposter.autoposter(pid, uid=uid)
+                except (*STORAGE_ERRORS, PlaywrightError, RuntimeError, ValueError, TimeoutError, HTTPException):
+                    logger.exception("Could not optimize poster %s after graphic evaluation", pid)
+                    yield json.dumps({
+                        "type": "error",
+                        "detail": "Your poster could not be optimized. Please try again.",
+                    }) + "\n"
+                    return
+                yield json.dumps({"type": "optimized", "feasible": feasible}) + "\n"
+            yield event
+
+    return StreamingResponse(optimized_events(), media_type="application/x-ndjson")
 
 
 REVIEW_SECTIONS = (

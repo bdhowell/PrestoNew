@@ -26,7 +26,10 @@ window.posterSizingReady = (async () => {
     let pending = false;
     let saving = false;
     let dirty = false;
+    let failed = false;
     let timer = null;
+
+    window.posterResizeHasUnsavedChanges = () => dirty || saving || failed;
 
     const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
     const bounds = element => element.getBoundingClientRect();
@@ -43,6 +46,7 @@ window.posterSizingReady = (async () => {
     async function save() {
         if (saving || !dirty) return;
         saving = true;
+        failed = false;
         dirty = false;
         const value = JSON.stringify(sizing);
         status.textContent = "Saving layout sizing...";
@@ -64,6 +68,7 @@ window.posterSizingReady = (async () => {
             document.dispatchEvent(new Event("poster-layout-updated"));
             if (!dirty) status.textContent = "Layout sizing saved.";
         } catch (error) {
+            failed = true;
             notify(error);
             // Retain the latest positions without an unbounded automatic retry loop.
             saving = false;

@@ -13,6 +13,7 @@
     let starting = null;
     let cancellation = Promise.resolve();
     let cancellationTail = cancellation;
+    let optimizing = false;
     const suggestions = new Map();
     const requested = new Set();
     const bulkRequested = new Set();
@@ -130,7 +131,7 @@
     window.flushPosterContent = flush;
 
     window.addEventListener("beforeunload", event => {
-        if ([...states.values()].some(state => state.dirty || state.saving)) {
+        if (optimizing || [...states.values()].some(state => state.dirty || state.saving)) {
             event.preventDefault();
             event.returnValue = "";
         }
@@ -344,11 +345,12 @@
     }
 
     window.queueFitProfile = async function queueFitProfile(profile) {
+        if (optimizing) return;
         const epoch = generation;
         await cancellation;
         if (epoch !== generation) return;
         await flush();
-        if (epoch !== generation) return;
+        if (optimizing || epoch !== generation) return;
         const sections = [...new Set([...profile.overflowing_sections, ...(profile.sparse_sections ?? [])].map(name => {
             const section = document.getElementById(name === "conclusion" ? "conclusions" : name);
             if (section?.hasAttribute("data-manual-adjustment")) return null;
@@ -397,5 +399,49 @@
         }
     };
 
-    document.getElementById("auto-fit")?.addEventListener("click", () => window.autoFitPoster());
+    window.optimizePosterLayout = async function optimizePosterLayout() {
+        if (optimizing) return;
+        const button = document.getElementById("auto-fit");
+        const wasInert = document.body.inert;
+        optimizing = true;
+        button.disabled = true;
+        document.body.inert = true;
+        try {
+            await window.cancelFitQueue({preserveApplied: true});
+            await flush();
+            await window.posterGeometryReady;
+            if (window.posterResizeHasUnsavedChanges?.()
+                || window.posterFontSizingHasUnsavedChanges?.()
+                || window.posterAppearanceIsSaving?.()) {
+                throw new Error("Wait for layout and font changes to save before using Auto-fit.");
+            }
+            const version = statusVersion;
+            status.textContent = "Optimizing poster layout...";
+            const response = await fetch(`/magic/${layout.dataset.pid}/optimize`, {
+                method: "POST", credentials: "same-origin",
+                headers: {"Content-Type": "application/json"},
+                body: "{}",
+            });
+            const result = await response.json();
+            if (!response.ok || result.ok !== true) {
+                throw new Error(result.detail || "Your poster could not be optimized.");
+            }
+            if (!result.feasible || !result.saved) {
+                throw new Error("No feasible optimized layout was found. Your poster is unchanged.");
+            }
+            if (statusVersion !== version) {
+                throw new Error("Your local text changed during optimization. Save or copy your edits before reloading.");
+            }
+            optimizing = false;
+            window.location.reload();
+        } catch (error) {
+            report(error);
+        } finally {
+            optimizing = false;
+            button.disabled = false;
+            document.body.inert = wasInert;
+        }
+    };
+
+    document.getElementById("auto-fit")?.addEventListener("click", () => window.optimizePosterLayout());
 })();
