@@ -18,7 +18,7 @@ flowchart LR
     Upload --> Extract["/content/extract"]
     Extract --> Analyze["/content/elucidate"]
     Analyze --> Evaluate["/content/evaluate"]
-    Evaluate --> Optimize["autoposter(): insert graphics + optimize"]
+    Evaluate --> Optimize["/content/optimize: insert graphics + optimize"]
     Optimize --> Review["/content/review"]
     Review --> Editor["/layout/edit"]
     Editor --> Purchase["/account/purchase"]
@@ -93,7 +93,9 @@ parameter and response details.
 | POST | `/content/extracted` | Check extraction results and continue. |
 | GET, POST | `/content/elucidate` | Show and run source-content analysis. |
 | GET | `/content/evaluate` | Show graphic-evaluation progress. |
-| POST | `/content/evaluate/{pid}` | Evaluate graphics, then call `autoposter()` before allowing Review. |
+| POST | `/content/evaluate/{pid}` | Evaluate graphics and stream assessments; does not optimize the poster. |
+| GET | `/content/optimize` | Show Wikkit's optimization announcement, live steps, remaining work and final details. |
+| POST | `/content/optimize/{pid}` | Stream `autoposter()` milestones and feasibility diagnostics before Review; failures permit retry or manual editing. |
 | GET | `/content/review` | Review generated poster sections and graphics. |
 | GET | `/content/{sid}/thumbnail` | Return a source graphic thumbnail. |
 | GET | `/content/{sid}/image` | Return a source graphic image. |

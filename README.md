@@ -156,13 +156,20 @@ violations and have no patch or saved changes.
 `autoposter.autoposter(pid, uid=uid)` first inserts suitable Results/Methods
 graphics on that same preview, then optimizes and saves them with the layout.
 It returns whether a feasible poster was saved.
-The Evaluate phase calls it after graphic assessments finish and before Review
-is offered, including when graphics are already evaluated or no graphics exist.
+After graphic assessments finish, Evaluate offers Continue to Optimization,
+including when graphics are already evaluated or no graphics exist.
+The dedicated `/content/optimize` page calls `autoposter()` through the
+NDJSON endpoint `POST /content/optimize/{pid}`, then offers Review.
 Optimization errors offer both a retry and Continue to Poster for manual editing;
 an infeasible result leaves the saved poster
 unchanged and displays a warning before Review.
 Wikkit addresses the user by name and announces the major spell **Imagio Ipsum
-altiore** during this optimization.
+altiore** on the optimization page. Live milestones describe preview preparation,
+graphic selection, legibility checks, layout search, and validation/saving, with
+a summary of the steps still to come. The final details show unmet constraints,
+the number of layouts evaluated, and why the search stopped; errors identify
+the failed stage and an actionable reason when available. Interrupted optimization
+is not automatically restarted. Navigation preserves `from=template`.
 
 The default policy uses 60% minimum section occupancy and POLO's 75-125% font
 range. Graphic minimum widths are measured with the existing vision-legibility

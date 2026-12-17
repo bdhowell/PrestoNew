@@ -1,10 +1,12 @@
 """Upload, extract and analyze source files for an owner-checked draft."""
 
+import asyncio
 import base64
 import json
 import logging
 import os
 import re
+from contextlib import suppress
 from dataclasses import asdict
 from html import escape
 from pathlib import Path
@@ -536,24 +538,75 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
             if client is not None:
                 client.close()
 
-    async def optimized_events():
-        async for event in events():
-            if json.loads(event)["type"] in ("empty", "already-evaluated", "complete"):
-                yield json.dumps({"type": "optimizing"}) + "\n"
-                try:
-                    feasible = await autoposter.autoposter(pid, uid=uid)
-                except (*STORAGE_ERRORS, PlaywrightError, RuntimeError, ValueError, TimeoutError, HTTPException):
-                    logger.exception("Could not optimize poster %s after graphic evaluation", pid)
-                    yield json.dumps({
-                        "type": "error",
-                        "detail": "Your poster could not be optimized. Please try again, or use Continue to Poster to edit it.",
-                        "can_continue": True,
-                    }) + "\n"
-                    return
-                yield json.dumps({"type": "optimized", "feasible": feasible}) + "\n"
-            yield event
+    return StreamingResponse(events(), media_type="application/x-ndjson")
 
-    return StreamingResponse(optimized_events(), media_type="application/x-ndjson")
+
+@router.get("/optimize")
+async def optimize_page(request: Request) -> Response:
+    if getattr(request.state, "user_id", None) is None:
+        return RedirectResponse("/account/signin", status_code=303)
+    try:
+        _, pid = await selected_draft(request)
+        await common.resume(request)
+    except STORAGE_ERRORS:
+        logger.exception("Could not load poster for optimization")
+        raise HTTPException(503, "Your poster could not be loaded. Please try again.") from None
+    return render_page(request, "content/optimize.html", "content-optimize", pid=pid)
+
+
+@router.post("/optimize/{pid}")
+async def optimize_poster(request: Request, pid: int) -> StreamingResponse:
+    await read_json(request)
+    uid, selected_pid = await selected_draft(request)
+    if pid != selected_pid:
+        raise HTTPException(409, "The selected poster changed. Reload before optimizing.")
+
+    async def events():
+        queue: asyncio.Queue[dict | None] = asyncio.Queue()
+        stage = "preview"
+
+        async def report(event: dict) -> None:
+            nonlocal stage
+            if event["type"] == "progress":
+                stage = event["stage"]
+            await queue.put(event)
+
+        async def optimize() -> None:
+            try:
+                await autoposter.autoposter(pid, uid=uid, on_event=report)
+            except (*STORAGE_ERRORS, PlaywrightError, RuntimeError, ValueError, TimeoutError, HTTPException) as error:
+                logger.exception("Could not optimize poster %s", pid)
+                if isinstance(error, HTTPException):
+                    reason = str(error.detail)
+                elif isinstance(error, TimeoutError):
+                    reason = "The optimization time limit was reached."
+                elif isinstance(error, ValueError):
+                    reason = str(error)
+                elif isinstance(error, PlaywrightError):
+                    reason = "The isolated poster preview could not be rendered or measured."
+                elif isinstance(error, RuntimeError):
+                    reason = "The optimizer could not complete its layout checks."
+                else:
+                    reason = "A storage or external service required for optimization was unavailable."
+                await report({
+                    "type": "error", "stage": stage,
+                    "detail": "Your poster could not be optimized. Try again, or continue to edit your poster.",
+                    "reason": reason,
+                })
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(optimize())
+        try:
+            while (event := await queue.get()) is not None:
+                yield json.dumps(event) + "\n"
+            await task
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")
 
 
 REVIEW_SECTIONS = (

@@ -1,0 +1,31 @@
+#optimization-steps li {
+    margin-block: 0.75rem;
+}
+
+#optimization-steps [aria-current="step"] {
+    font-weight: bold;
+    color: #56459c;
+}
+
+#optimization-details {
+    margin-block: 1.5rem;
+    padding: 1rem;
+    border: 1px solid #8e85c2;
+    border-radius: 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+#optimization-details[hidden],
+#retry-optimization[hidden] {
+    display: none;
+}
+
+@media (max-width: 40rem) {
+    body[data-page="content-optimize"]:has(> #chatbot:not(.chat-hidden)) {
+        --wikkit-panel-space: min(12rem, 50vw);
+    }
+
+    body[data-page="content-optimize"]:has(> #chatbot:not(.chat-hidden)) > main {
+        padding-inline: 0.25rem;
+    }
+}

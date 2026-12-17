@@ -19,7 +19,6 @@
     let leaving = false;
     let terminalEventReceived = false;
     let completionMessage = null;
-    let optimizationWarning = "";
     let controller = null;
     let timer = null;
     let deadline = 0;
@@ -217,22 +216,6 @@
                     + `${event.total === 1 ? "it" : "them"}.</p>`,
                 );
             }
-        } else if (event.type === "optimizing") {
-            stopCountdown();
-            progress.hidden = true;
-            status.textContent = "Optimizing your poster layout...";
-            const name = document.createElement("span");
-            name.textContent = document.body.dataset.userName || "Friend";
-            await window.wikkit.say(
-                `<p>${name.innerHTML}, I&rsquo;m casting a major spell: <strong>Imagio Ipsum altiore</strong> `
-                + "to ensure your poster is effective and engaging.</p>"
-                + "<p>This spell may take several minutes, so please be patient. "
-                + "Please don&rsquo;t close the browser window while I work.</p>",
-            );
-        } else if (event.type === "optimized") {
-            if (!event.feasible) {
-                optimizationWarning = "<p>No feasible optimized layout was found. Your saved poster is unchanged; you can review and adjust it.</p>";
-            }
         } else if (event.type === "already-evaluated") {
             stopCountdown();
             terminalEventReceived = true;
@@ -242,7 +225,7 @@
             stopCountdown();
             terminalEventReceived = true;
             status.textContent = "Poster preparation complete.";
-            completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate. You can now review your poster.</p>";
+            completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate. Next, I&rsquo;ll prepare and optimize your poster.</p>";
         } else if (event.type === "progress") {
             processing = {index: event.current, started: performance.now()};
             status.textContent = `I am reviewing image ${event.current} of ${event.total}.`;
@@ -269,7 +252,6 @@
                 estimateRemaining(processingTime / completed / 1000 * (total - completed));
             }
         } else if (event.type === "error") {
-            next.hidden = event.can_continue !== true;
             throw new Error(event.detail);
         } else if (event.type === "complete") {
             stopCountdown();
@@ -283,16 +265,16 @@
         }
     }
 
-    async function promptForReview(message) {
+    async function promptForOptimization(message) {
         try {
-            await window.wikkit.say(message + '<button data-sends="ok">Continue to Poster</button>');
+            await window.wikkit.say(message + '<button data-sends="ok">Continue to Optimization</button>');
             if (leaving) return;
             await window.wikkit.requestResponse();
-            if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin("/content/review")});
+            if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin("/content/optimize")});
         } catch (error) {
             if (!leaving) {
-                console.error("Wikkit could not continue to poster review", error);
-                status.textContent = "Graphic review complete. Use Continue to Poster below.";
+                console.error("Wikkit could not continue to poster optimization", error);
+                status.textContent = "Graphic review complete. Use Continue to Optimization below.";
             }
         }
     }
@@ -304,7 +286,6 @@
         next.hidden = true;
         terminalEventReceived = false;
         completionMessage = null;
-        optimizationWarning = "";
         controller = new AbortController();
         status.textContent = "Checking graphics for legibility and complexity.";
         try {
@@ -344,7 +325,7 @@
             }
             if (completionMessage !== null) {
                 next.hidden = false;
-                void promptForReview(completionMessage + optimizationWarning);
+                void promptForOptimization(completionMessage);
             }
         } catch (error) {
             stopCountdown();
@@ -380,7 +361,7 @@
     }
 
     retry.addEventListener("click", () => evaluate());
-    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin("/content/review")));
+    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin("/content/optimize")));
     window.addEventListener("pagehide", () => {
         leaving = true;
         stopCountdown();

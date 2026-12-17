@@ -30,8 +30,15 @@ written in one transaction. Stale jobs fail with HTTP 409 and save nothing.
 Untouched canonical section text is retained rather than serialized from the
 rendered DOM.
 
-Evaluate calls `autoposter()` after graphic evaluation and before offering
-Review. The toolbar Auto-fit button calls `autofit()` through
+Evaluate leads to `/content/optimize`, whose streaming
+`POST /content/optimize/{pid}` calls `autoposter()` before offering Review.
+The optional async `on_event` callback reports actual preview, graphic-selection,
+legibility, search and save milestones; `autoposter()` also reports final
+feasibility, save status, violations, evaluations and termination without exposing
+the native patch. Its boolean return value is unchanged. Wikkit's major-spell
+announcement, remaining steps and failure details appear on this dedicated page.
+Both retry and manual editing remain available after failure.
+The toolbar Auto-fit button calls `autofit()` through
 `POST /magic/{pid}/optimize`, locks local editing during the search, and reloads
 on a successful save to adopt private sizing/font state. Section-specific
 text fitting remains separate. Errors and infeasible results are displayed

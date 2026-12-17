@@ -23,7 +23,7 @@ function node() {
     };
 }
 
-async function evaluate(suitableCount, {optimize = false, userName = "Friend"} = {}) {
+async function evaluate(suitableCount) {
     const nodes = {
         "#evaluation-poster": {...node(), textContent: '{"pid":1}'},
         "#evaluation-status": node(),
@@ -53,7 +53,6 @@ async function evaluate(suitableCount, {optimize = false, userName = "Friend"} =
             },
         };
     });
-    if (optimize) events.push({type: "optimizing"}, {type: "optimized", feasible: true});
     events.push({type: "complete"});
     const bytes = new TextEncoder().encode(events.map(event => JSON.stringify(event)).join("\n") + "\n");
     let read = false;
@@ -61,7 +60,6 @@ async function evaluate(suitableCount, {optimize = false, userName = "Friend"} =
     const errors = [];
     const context = vm.createContext({
         document: {
-            body: {dataset: {userName}},
             querySelector: selector => nodes[selector], createElement: node,
         },
         window: {
@@ -113,14 +111,10 @@ test("numberToWords returns text for counts above 20 and supports spelling them 
     assert.equal(context.numberToWords(21, false), "twenty one");
 });
 
-test("autoposter announces only its major spell with an escaped personal greeting and wait instructions", async () => {
-    const {messages, errors} = await evaluate(0, {optimize: true, userName: "Alex <Morgan>"});
+test("evaluation offers optimization without announcing its spell on the evaluation page", async () => {
+    const {messages, errors} = await evaluate(0);
     assert.deepEqual(errors, []);
     const spells = messages.filter(message => message.includes("Imagio"));
-    assert.equal(spells.length, 1);
-    assert.match(spells[0], /Alex &lt;Morgan&gt;, I&rsquo;m casting a major spell: <strong>Imagio Ipsum altiore<\/strong>/);
-    assert.match(spells[0], /effective and engaging/);
-    assert.match(spells[0], /several minutes, so please be patient/);
-    assert.match(spells[0], /don&rsquo;t close the browser window while I work/);
-    assert.ok(messages.indexOf(spells[0]) < messages.length - 1);
+    assert.equal(spells.length, 0);
+    assert.ok(messages.some(message => message.includes("Continue to Optimization")));
 });

@@ -11,6 +11,7 @@ import os
 import re
 import time
 from collections import namedtuple
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from html import unescape
@@ -38,6 +39,7 @@ from POLO.poster_optimizer import Options, PosterOptimizer
 from POLO.poster_template_optimizer import DEFAULT_PRIORITIES, SizeRange
 
 logger = logging.getLogger(__name__)
+OptimizationEvents = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 @dataclass
@@ -1190,6 +1192,7 @@ async def autofit(
     pid: int, page: Page | None = None, *, uid: int,
     settings: NativeSettings | None = None, options: Options | None = None,
     snapshot: str | None = None,
+    on_event: OptimizationEvents | None = None,
 ):
     """Optimize an isolated preview and atomically persist a feasible native patch."""
     store = posters.store()
@@ -1220,6 +1223,8 @@ async def autofit(
         canonical = dict(original)
         canonical.update({which: sections[which] for which in changed})
         evaluator = NativeEvaluator(_OptimizerPage(context))
+        if on_event is not None:
+            await on_event({"type": "progress", "stage": "legibility"})
         settings = settings or await _optimization_settings(evaluator, uid=uid, pid=pid)
 
         def search():
@@ -1235,12 +1240,16 @@ async def autofit(
                 "patch": evaluator.export_layout() if result.feasible else None,
             }
 
+        if on_event is not None:
+            await on_event({"type": "progress", "stage": "search"})
         result = await run_in_threadpool(search)
         result["saved"] = False
         if not result["feasible"]:
             logger.warning("No feasible optimization for poster %s: %s", pid, result["violations"])
             return result
         patch = result["patch"]
+        if on_event is not None:
+            await on_event({"type": "progress", "stage": "save"})
         sources = await content.store().graphic_sources(uid, pid)
         updated = _optimized_sections(canonical, patch, metadata["sections"], sources, changed=changed)
         saved = await store.save_optimization(
@@ -1255,15 +1264,19 @@ async def autofit(
         result["saved"] = True
         return result
 
-async def autoposter(pid: int, *, uid: int):
+async def autoposter(pid: int, *, uid: int, on_event: OptimizationEvents | None = None):
+    if on_event is not None:
+        await on_event({"type": "progress", "stage": "preview"})
     poster = await posters.store().get(uid, pid)
     if not poster:
-        return False
+        raise HTTPException(404, "Poster not found.")
 
     snapshot = await posters.store().optimization_snapshot(uid, pid)
     if snapshot is None:
         raise HTTPException(409, "This poster can no longer be edited.")
     async with _poster_page(pid, uid=uid, optimizer_preview=True) as page:
+        if on_event is not None:
+            await on_event({"type": "progress", "stage": "graphics"})
         layout_analysis = await analyze_layout(page)
         layout_analysis["_uid"] = uid
         layout_analysis["_pid"] = pid
@@ -1307,6 +1320,11 @@ async def autoposter(pid: int, *, uid: int):
                             physical_scale=await _physical_scale(page),
                             **await _graphic_preview_data(page, uid, pid, suitable_graphic[0][0]),
                         )
-        result = await autofit(pid, page, uid=uid, snapshot=snapshot)
+        result = await autofit(pid, page, uid=uid, snapshot=snapshot, on_event=on_event)
 
+    if on_event is not None:
+        await on_event({
+            "type": "complete",
+            **{key: result[key] for key in ("feasible", "saved", "violations", "evaluations", "termination")},
+        })
     return result["feasible"]

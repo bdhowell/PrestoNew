@@ -1,0 +1,25 @@
+{% extends "page.html" %}
+{% block title %}Optimizing your poster - {{ app_name() }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/pages/content-evaluate.css">{% endblock %}
+{% block content %}
+<h1>Optimizing your poster</h1>
+<p id="optimization-status" role="status" aria-live="polite">Preparing your poster for optimization.</p>
+<ol id="optimization-steps" aria-label="Optimization steps">
+    <li data-stage="preview">Prepare an isolated poster preview.</li>
+    <li data-stage="graphics">Select and place suitable Results and Methods graphics.</li>
+    <li data-stage="legibility">Check graphic legibility and font-size limits.</li>
+    <li data-stage="search">Compare layouts, balancing fit, readability, and whitespace.</li>
+    <li data-stage="save">Validate and save a feasible layout.</li>
+</ol>
+<p id="optimization-remaining" aria-live="polite"></p>
+<section id="optimization-details" aria-labelledby="optimization-details-heading" hidden>
+    <h2 id="optimization-details-heading">Optimization details</h2>
+    <p id="optimization-outcome"></p>
+    <ul id="optimization-reasons"></ul>
+</section>
+<div class="evaluation-actions">
+    <button id="retry-optimization" type="button" hidden>Try Again</button>
+    <button id="continue-review" type="button" hidden>Continue to Poster</button>
+</div>
+<script id="optimization-poster" type="application/json">{{ {"pid": pid} | tojson }}</script>
+{% endblock %}

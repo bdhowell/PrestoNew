@@ -183,7 +183,7 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     self.assertTrue(await autoposter.autoposter(1, uid=2))
 
-                autofit.assert_awaited_once_with(1, page, uid=2, snapshot="snapshot")
+                autofit.assert_awaited_once_with(1, page, uid=2, snapshot="snapshot", on_event=None)
                 expected_sections = [
                     section for section, wanted in (("Results", wants_results), ("Methods", wants_methods))
                     if wanted
@@ -272,14 +272,19 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(actual, expected)
 
     async def test_infeasible_occupancy_returns_violations_without_saving(self):
+        on_event = AsyncMock()
         result = await autoposter.autofit(
-            11, uid=7, options=Options(max_evaluations=10),
+            11, uid=7, options=Options(max_evaluations=10), on_event=on_event,
         )
         self.assertFalse(result["feasible"])
         self.assertFalse(result["saved"])
         self.assertIsNone(result["patch"])
         self.assertTrue(result["violations"])
         self.store.save_optimization.assert_not_awaited()
+        self.assertEqual(
+            [call.args[0]["stage"] for call in on_event.await_args_list],
+            ["legibility", "search"],
+        )
 
     async def test_inserted_graphic_reaches_real_search_and_canonical_save(self):
         graphic = SimpleNamespace(
@@ -290,6 +295,7 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
         self.sources.graphic_source.return_value = (svg, "image/svg+xml")
         self.sources.graphic_sources.return_value = [graphic]
         fit = autoposter.autofit
+        on_event = AsyncMock()
 
         async def optimize(pid, page, **kwargs):
             settings = await self.settings(
@@ -306,7 +312,13 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
             })),
             patch.object(autoposter, "autofit", side_effect=optimize),
         ):
-            self.assertTrue(await autoposter.autoposter(11, uid=7))
+            self.assertTrue(await autoposter.autoposter(11, uid=7, on_event=on_event))
+        events = [call.args[0] for call in on_event.await_args_list]
+        self.assertEqual([event["stage"] for event in events[:-1]],
+                         ["preview", "graphics", "legibility", "search", "save"])
+        self.assertEqual(events[-1]["type"], "complete")
+        self.assertTrue(events[-1]["saved"])
+        self.assertNotIn("patch", events[-1])
         saved = self.store.save_optimization.await_args.kwargs["sections"]["results"]
         self.assertIn("Scientific results.", saved)
         self.assertIn('data-sid="7"', saved)
