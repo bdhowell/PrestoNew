@@ -122,7 +122,7 @@ class PosterOptimizationPageTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreaterEqual(boxes["gap"], 24)
                 self.assertTrue(boxes["fits"])
         await self.page.locator("#continue-review").click()
-        await self.page.wait_for_url("https://optimize.test/content/review?from=template")
+        await self.page.wait_for_url("https://optimize.test/layout/edit?from=template")
 
     async def test_error_details_are_safe_and_retry_clears_previous_outcome(self) -> None:
         await self.load_page([

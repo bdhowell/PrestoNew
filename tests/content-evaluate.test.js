@@ -15,6 +15,8 @@ function node() {
         },
         hidden: false,
         append(...children) { this.children.push(...children); },
+        prepend(...children) { this.children.unshift(...children); },
+        remove() {},
         replaceChildren(...children) { this.children = children; },
         addEventListener() {},
         setAttribute() {},
@@ -111,10 +113,10 @@ test("numberToWords returns text for counts above 20 and supports spelling them 
     assert.equal(context.numberToWords(21, false), "twenty one");
 });
 
-test("evaluation offers optimization without announcing its spell on the evaluation page", async () => {
+test("evaluation offers review without announcing the optimization spell", async () => {
     const {messages, errors} = await evaluate(0);
     assert.deepEqual(errors, []);
     const spells = messages.filter(message => message.includes("Imagio"));
     assert.equal(spells.length, 0);
-    assert.ok(messages.some(message => message.includes("Continue to Optimization")));
+    assert.ok(messages.some(message => message.includes("Continue to Review")));
 });

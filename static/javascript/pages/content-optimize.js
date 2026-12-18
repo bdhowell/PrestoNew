@@ -58,7 +58,7 @@
         next.hidden = false;
         retry.hidden = saved;
         outcome.textContent = saved
-            ? "A feasible layout was saved. Continue to review and edit your poster."
+            ? "A feasible layout was saved. Continue to edit your poster layout."
             : event.type === "error"
                 ? "No successful optimization result was confirmed. You can try again or continue to inspect and edit your saved poster."
                 : "No optimized layout was saved. You can try again or continue to edit your poster manually.";
@@ -79,7 +79,7 @@
             addReason(`${event.evaluations} layouts evaluated. ${endings[event.termination] || event.termination}.`);
         }
         await window.wikkit.say(saved
-            ? "<p>I&rsquo;ve finished optimizing your poster. Use Continue to Poster to review and edit it.</p>"
+            ? "<p>I&rsquo;ve finished optimizing your poster. Use Continue to Poster to edit its layout.</p>"
             : "<p>I couldn&rsquo;t optimize your poster. The details are below. "
                 + "You can use Try Again, or Continue to Poster to edit it manually.</p>");
     }
@@ -152,7 +152,7 @@
     }
 
     retry.addEventListener("click", () => optimize());
-    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin("/content/review")));
+    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin("/layout/edit")));
     window.addEventListener("beforeunload", event => {
         if (running && !resultReceived) {
             event.preventDefault();

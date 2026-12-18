@@ -7,14 +7,11 @@
     const progress = document.querySelector("#evaluation-progress");
     const meter = document.querySelector("#evaluation-progress-meter");
     const remaining = document.querySelector("#evaluation-remaining");
-    const summary = document.querySelector("#evaluation-summary");
-    const panes = document.querySelector("#evaluation-panes");
-    const preview = document.querySelector("#evaluation-preview");
-    const divider = document.querySelector("#evaluation-divider");
-    const details = document.querySelector("#evaluation-details");
     const retry = document.querySelector("#retry-evaluation");
     const next = document.querySelector("#continue-review");
     const results = new Map();
+    const panels = new Map();
+    let panelSequence = 0;
     let running = false;
     let leaving = false;
     let terminalEventReceived = false;
@@ -26,7 +23,6 @@
     let completed = 0;
     let processing = null;
     let processingTime = 0;
-    let resizePointer = null;
     class EvaluationInterruptedError extends Error {}
     function rethrowConnectionError(error) {
         if (error instanceof TypeError) {
@@ -36,44 +32,47 @@
     }
     const ratings = ["none", "weakly", "somewhat", "significantly", "highly", "definitively"];
 
-    function resizePanes(value) {
-        const share = Math.max(20, Math.min(80, value));
-        panes.style.setProperty("--preview-size", `${share}fr`);
-        panes.style.setProperty("--details-size", `${100 - share}fr`);
-        divider.setAttribute("aria-valuenow", String(Math.round(share)));
-        divider.setAttribute("aria-valuetext", `Graphic ${Math.round(share)}%, details ${100 - Math.round(share)}%`);
-    }
+    function setupResizing(panes, divider) {
+        let resizePointer = null;
+        function resizePanes(value) {
+            const share = Math.max(20, Math.min(80, value));
+            panes.style.setProperty("--preview-size", `${share}fr`);
+            panes.style.setProperty("--details-size", `${100 - share}fr`);
+            divider.setAttribute("aria-valuenow", String(Math.round(share)));
+            divider.setAttribute("aria-valuetext", `Graphic ${Math.round(share)}%, details ${100 - Math.round(share)}%`);
+        }
 
-    divider.addEventListener("pointerdown", event => {
-        if (event.button !== 0 || resizePointer !== null) return;
-        resizePointer = event.pointerId;
-        divider.setPointerCapture(event.pointerId);
-        divider.focus();
-        event.preventDefault();
-    });
-    divider.addEventListener("pointermove", event => {
-        if (resizePointer !== event.pointerId) return;
-        const height = panes.clientHeight - divider.offsetHeight;
-        const offset = event.clientY - panes.getBoundingClientRect().top - panes.clientTop
-            - divider.offsetHeight / 2;
-        resizePanes(offset / height * 100);
-    });
-    function finishResize(event) {
-        if (resizePointer !== event.pointerId) return;
-        resizePointer = null;
-        if (divider.hasPointerCapture(event.pointerId)) divider.releasePointerCapture(event.pointerId);
+        divider.addEventListener("pointerdown", event => {
+            if (event.button !== 0 || resizePointer !== null) return;
+            resizePointer = event.pointerId;
+            divider.setPointerCapture(event.pointerId);
+            divider.focus();
+            event.preventDefault();
+        });
+        divider.addEventListener("pointermove", event => {
+            if (resizePointer !== event.pointerId) return;
+            const height = panes.clientHeight - divider.offsetHeight;
+            const offset = event.clientY - panes.getBoundingClientRect().top - panes.clientTop
+                - divider.offsetHeight / 2;
+            resizePanes(offset / height * 100);
+        });
+        function finishResize(event) {
+            if (resizePointer !== event.pointerId) return;
+            resizePointer = null;
+            if (divider.hasPointerCapture(event.pointerId)) divider.releasePointerCapture(event.pointerId);
+        }
+        divider.addEventListener("pointerup", finishResize);
+        divider.addEventListener("pointercancel", finishResize);
+        divider.addEventListener("lostpointercapture", finishResize);
+        divider.addEventListener("keydown", event => {
+            if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+            const current = Number(divider.getAttribute("aria-valuenow"));
+            const step = event.shiftKey ? 10 : 1;
+            resizePanes(event.key === "Home" ? 20 : event.key === "End" ? 80
+                : current + (event.key === "ArrowUp" ? -step : step));
+            event.preventDefault();
+        });
     }
-    divider.addEventListener("pointerup", finishResize);
-    divider.addEventListener("pointercancel", finishResize);
-    divider.addEventListener("lostpointercapture", finishResize);
-    divider.addEventListener("keydown", event => {
-        if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-        const current = Number(divider.getAttribute("aria-valuenow"));
-        const step = event.shiftKey ? 10 : 1;
-        resizePanes(event.key === "Home" ? 20 : event.key === "End" ? 80
-            : current + (event.key === "ArrowUp" ? -step : step));
-        event.preventDefault();
-    });
 
     function updateCountdown() {
         const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
@@ -129,10 +128,34 @@
     function render(item) {
         const isSuitable = suitable(item.evaluation, item.complexity, item.legibility);
         const evaluation = item.evaluation;
+        const panel = element("article", "", "graphic-evaluation");
+        const summary = element("div", "", "evaluation-metrics");
+        const panes = element("div", "", "evaluation-panes");
+        const preview = element("div", "", "evaluation-preview");
+        const divider = element("div", "", "evaluation-divider");
+        const details = element("div", "", "evaluation-details");
+        const panelId = ++panelSequence;
+        preview.id = `evaluation-preview-${panelId}`;
+        details.id = `evaluation-details-${panelId}`;
+        summary.setAttribute("aria-label", "Graphic evaluation summary");
+        preview.setAttribute("aria-label", "Evaluated graphic");
+        details.setAttribute("aria-label", "Graphic evaluation details");
+        divider.setAttribute("role", "separator");
+        divider.setAttribute("tabindex", "0");
+        divider.setAttribute("aria-orientation", "horizontal");
+        divider.setAttribute("aria-label", "Resize graphic and details");
+        divider.setAttribute("aria-controls", `${preview.id} ${details.id}`);
+        divider.setAttribute("aria-valuemin", "20");
+        divider.setAttribute("aria-valuemax", "80");
+        divider.setAttribute("aria-valuenow", "50");
+        divider.title = "Drag or use arrow keys to resize the graphic and details";
+        setupResizing(panes, divider);
+        panes.append(preview, divider, details);
+        panel.append(summary, panes);
+        panels.get(item.source.sid)?.remove();
+        panels.set(item.source.sid, panel);
+        output.prepend(panel);
         output.hidden = false;
-        summary.replaceChildren();
-        preview.replaceChildren();
-        details.replaceChildren();
         output.scrollTop = 0;
         output.scrollLeft = 0;
         summary.append(element(
@@ -225,7 +248,7 @@
             stopCountdown();
             terminalEventReceived = true;
             status.textContent = "Poster preparation complete.";
-            completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate. Next, I&rsquo;ll prepare and optimize your poster.</p>";
+            completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate. Next, you can review your poster sections.</p>";
         } else if (event.type === "progress") {
             processing = {index: event.current, started: performance.now()};
             status.textContent = `I am reviewing image ${event.current} of ${event.total}.`;
@@ -265,16 +288,16 @@
         }
     }
 
-    async function promptForOptimization(message) {
+    async function promptForReview(message) {
         try {
-            await window.wikkit.say(message + '<button data-sends="ok">Continue to Optimization</button>');
+            await window.wikkit.say(message + '<button data-sends="ok">Continue to Review</button>');
             if (leaving) return;
             await window.wikkit.requestResponse();
-            if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin("/content/optimize")});
+            if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin("/content/review")});
         } catch (error) {
             if (!leaving) {
-                console.error("Wikkit could not continue to poster optimization", error);
-                status.textContent = "Graphic review complete. Use Continue to Optimization below.";
+                console.error("Wikkit could not continue to poster review", error);
+                status.textContent = "Graphic review complete. Use Continue to Review below.";
             }
         }
     }
@@ -325,7 +348,7 @@
             }
             if (completionMessage !== null) {
                 next.hidden = false;
-                void promptForOptimization(completionMessage);
+                void promptForReview(completionMessage);
             }
         } catch (error) {
             stopCountdown();
@@ -361,7 +384,7 @@
     }
 
     retry.addEventListener("click", () => evaluate());
-    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin("/content/optimize")));
+    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin("/content/review")));
     window.addEventListener("pagehide", () => {
         leaving = true;
         stopCountdown();

@@ -28,6 +28,8 @@
         const scale = physicalScale();
         if (!(scale > 0)) throw Error('Invalid physical poster scale');
         const description = await window.posterOptimizerDOM.discover();
+        const posterBounds = canvas.getBoundingClientRect();
+        if (!(posterBounds.width > 0 && posterBounds.height > 0)) throw Error('Invalid physical poster dimensions');
         const native = window.posterNativeSizing.describe();
         const elements = new Map();
         for (const section of layout.querySelectorAll('.section')) {
@@ -65,7 +67,8 @@
         }));
         state = {scale, native, elements, graphics, fontInfo, authorWidths:new Map(), last:null};
         return {sections:description.sections, signature:description.signature, native, graphics,
-            fonts:fontInfo, scale, safe_dpi:Number(layout.dataset.graphicsSafeDpi)||null};
+            fonts:fontInfo, scale, poster_width:posterBounds.width, poster_height:posterBounds.height,
+            safe_dpi:Number(layout.dataset.graphicsSafeDpi)||null};
     }
     function apply(values) {
         checkPreview();

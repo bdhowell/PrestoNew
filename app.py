@@ -1,8 +1,9 @@
 """PrestoPresentations FastAPI application."""
 
+import logging
 import mimetypes
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,6 +14,10 @@ from fastapi.staticfiles import StaticFiles
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(levelname)s: %(name)s: %(message)s",
+)
 
 import editing
 import layout
@@ -35,7 +40,7 @@ from sessions import RedisSessionMiddleware, configured_session_store
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     SourceFiles().prepare_directories()
     yield
 

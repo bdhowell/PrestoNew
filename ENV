@@ -117,3 +117,5 @@ PRINT_INTERVAL=1
 PRINT_INTERVAL_THRESHOLD=3
 
 PRINTED_IMAGE_DENSITY=150 # assuming three feet viewing distance for printed images
+
+GRAPHIC_MINIMUM_HEIGHT=600 # minimum printed height in pixels at PRINTED_IMAGE_DENSITY (4 inches)

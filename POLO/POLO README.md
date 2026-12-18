@@ -30,8 +30,9 @@ written in one transaction. Stale jobs fail with HTTP 409 and save nothing.
 Untouched canonical section text is retained rather than serialized from the
 rendered DOM.
 
-Evaluate leads to `/content/optimize`, whose streaming
-`POST /content/optimize/{pid}` calls `autoposter()` before offering Review.
+Evaluate leads to `/content/review`. After section edits are saved, Review leads
+to `/content/optimize`, whose streaming `POST /content/optimize/{pid}` calls
+`autoposter()` before opening `/layout/edit`.
 The optional async `on_event` callback reports actual preview, graphic-selection,
 legibility, search and save milestones; `autoposter()` also reports final
 feasibility, save status, violations, evaluations and termination without exposing
@@ -132,7 +133,7 @@ result = optimize_native_poster(
 )
 ```
 
-For inspection before specifying limits, instantiate `NativeEvaluator(preview_page)`, call `discover()`, then reuse that same evaluator via `build_problem(settings)` and `PosterOptimizer.optimize(problem)`. Do not construct another evaluator on the already mutated scratch page. `discover()` reports `fonts` with base physical font sizes and current percentages, graphics with actual physical widths, and native group definitions. The convenience entry point runs against a fresh page and restores the winning candidate before exporting the patch. A fresh persisted layout is itself the warm start; no stale cross-configuration warm-state cache is required.
+For inspection before specifying limits, instantiate `NativeEvaluator(preview_page)`, call `discover()`, then reuse that same evaluator via `build_problem(settings)` and `PosterOptimizer.optimize(problem)`. Do not construct another evaluator on the already mutated scratch page. `discover()` reports `fonts` with base physical font sizes and current percentages, graphics with actual physical widths, physical poster dimensions as `poster_width` and `poster_height`, and native group definitions. The convenience entry point runs against a fresh page and restores the winning candidate before exporting the patch. A fresh persisted layout is itself the warm start; no stale cross-configuration warm-state cache is required.
 
 The priority order between Results and Information is illustrative; replace it with your actual unique priorities. Missing graphic legibility limits cause an explicit error. If no candidate meets the minimum occupancy, nonoverflow, and legibility constraints, `result['feasible']` is false, `patch` is null and `violations` identifies the failures. This is a heuristic; no result is proof that feasibility is impossible. The occupancy measurement is an approximation based on rendered line/image rectangles, not a validated aesthetic metric.
 

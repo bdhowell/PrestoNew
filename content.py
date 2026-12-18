@@ -33,6 +33,16 @@ class SourceConflictError(RuntimeError):
     """The poster or its source text changed while analysis was running."""
 
 
+class OptimizationConflictError(SourceConflictError):
+    """The optimization input changed during graphic preparation."""
+
+
+@dataclass
+class OptimizationSnapshot:
+    pid: int
+    fingerprint: str
+
+
 class SourceDeletionError(RuntimeError):
     """A poster's source file could not be removed."""
 
@@ -650,13 +660,18 @@ class SourceStore(PosterStore):
 
     async def add_upscaled(
         self, uid: int, sid: int, original: bytes, data: bytes,
-        size: tuple[int, int], scale: float,
+        size: tuple[int, int], scale: float, *,
+        optimization: OptimizationSnapshot | None = None,
     ) -> Source:
         files = SourceFiles()
         connection = await self._connect()
         written: list[str] = []
+        fingerprint = optimization.fingerprint if optimization is not None else ""
         try:
             async with connection:
+                if optimization is not None:
+                    # Keep concurrent writes out of both the old and advanced snapshots.
+                    await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 cursor = await connection.execute(
                     "SELECT s.pid, s.kind, s.filename, s.text, s.description, s.extracted, "
                     "s.dpi, s.hash FROM source s JOIN poster p USING (pid) "
@@ -668,6 +683,13 @@ class SourceStore(PosterStore):
                 if row is None:
                     raise SourceConflictError("Source is no longer available for editing.")
                 pid, kind, filename, text, description, extracted, dpi, digest = row
+                if optimization is not None:
+                    if pid != optimization.pid or await self._optimization_snapshot(
+                        connection, uid, pid,
+                    ) != optimization.fingerprint:
+                        raise OptimizationConflictError(
+                            "The poster changed before optimization. Retry with a fresh layout."
+                        )
                 if digest != source_hash(original):
                     raise SourceConflictError("Source image changed while it was being upscaled.")
                 asset = processing.Asset(
@@ -684,6 +706,12 @@ class SourceStore(PosterStore):
                     "FROM source parent WHERE source.sid = %s AND parent.sid = %s",
                     (result.sid, sid),
                 )
+                if optimization is not None:
+                    fingerprint = await self._optimization_snapshot(connection, uid, pid)
+                    if fingerprint is None:
+                        raise OptimizationConflictError(
+                            "The poster changed before optimization. Retry with a fresh layout."
+                        )
         except BaseException:
             for uri in written:
                 try:
@@ -691,6 +719,8 @@ class SourceStore(PosterStore):
                 except (OSError, GoogleAPIError, GoogleAuthError):
                     logger.exception("Could not remove failed upscaled source %s", uri)
             raise
+        if optimization is not None:
+            optimization.fingerprint = fingerprint
         return result
 
     async def extract(self, uid: int, pid: int, sid: int) -> None:

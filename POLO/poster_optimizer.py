@@ -418,8 +418,9 @@ class PosterOptimizer:
                 result[i] = params[i].clamp(vector[i] + delta)
             return tuple(result)
 
-        best = assess(start)
-        assert best is not None  # the budget permits at least one evaluation
+        initial_trial = assess(start)
+        assert initial_trial is not None  # the budget permits at least one evaluation
+        best: _Trial = initial_trial
         if not best.feasible:
             # A previous layout may become infeasible after text edits. Try
             # configuration defaults and a smaller-content seed before polling.
@@ -447,10 +448,10 @@ class PosterOptimizer:
             next_best = best
             exhausted = False
 
-            def poll(candidates: Any) -> None:
+            def poll(candidates: Any, current: _Trial = best) -> None:
                 nonlocal next_best, exhausted
                 for candidate in candidates:
-                    if candidate == best.vector:
+                    if candidate == current.vector:
                         continue
                     trial = assess(candidate)
                     if trial is None:

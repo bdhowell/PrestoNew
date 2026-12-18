@@ -52,6 +52,9 @@ editor viewport resize with the panel.
 - PostgreSQL 14 or newer, with the pgvector extension
 - A database role that can create tables, indexes, functions, and types
 
+Application logs default to `INFO`. Set `LOG_LEVEL` (for example, `warning`) to
+change their level. The Docker startup command also uses it for Uvicorn logs.
+
 Homebrew's pgvector is built only for PostgreSQL 17 and 18. For PostgreSQL 14,
 build it from source and load the schema:
 
@@ -155,14 +158,23 @@ violations and have no patch or saved changes.
 
 `autoposter.autoposter(pid, uid=uid)` first inserts suitable Results/Methods
 graphics on that same preview, then optimizes and saves them with the layout.
-It returns whether a feasible poster was saved.
-After graphic assessments finish, Evaluate offers Continue to Optimization,
+Its snapshot includes upscaled sources created by that run, while other poster
+changes during preparation or optimization invalidate the result.
+Graphic selection halves the physical size until the first illegible size or
+the minimum printed height (`GRAPHIC_MINIMUM_HEIGHT` pixels at
+`PRINTED_IMAGE_DENSITY` DPI), retaining the last legible size. Graphics that
+cannot fit at the minimum height are excluded.
+It returns whether a feasible poster was saved. Server logs identify each
+suitable graphic and its selection status, and record the selected graphic's
+placement scores, recommendation, and fitted width (or failure).
+After graphic assessments finish, Evaluate offers Continue to Review,
 including when graphics are already evaluated or no graphics exist.
+Review saves the user's section edits before continuing to optimization.
 The dedicated `/content/optimize` page calls `autoposter()` through the
-NDJSON endpoint `POST /content/optimize/{pid}`, then offers Review.
+NDJSON endpoint `POST /content/optimize/{pid}`, then opens the poster layout editor.
 Optimization errors offer both a retry and Continue to Poster for manual editing;
 an infeasible result leaves the saved poster
-unchanged and displays a warning before Review.
+unchanged and displays a warning before the layout editor.
 Wikkit addresses the user by name and announces the major spell **Imagio Ipsum
 altiore** on the optimization page. Live milestones describe preview preparation,
 graphic selection, legibility checks, layout search, and validation/saving, with
@@ -174,6 +186,10 @@ is not automatically restarted. Navigation preserves `from=template`.
 The default policy uses 60% minimum section occupancy and POLO's 75-125% font
 range. Graphic minimum widths are measured with the existing vision-legibility
 check at physical print size; fixed QR codes and equations retain their sizes.
+Resizable graphics are bounded by the poster dimensions, and legibility probes
+stay within the 16-million-pixel simulation limit. If no tested size is legible
+and a larger fitting size exceeds that limit, optimization reports the limit
+rather than assuming the graphic is illegible.
 Calls may supply `NativeSettings` and `Options` for explicit limits and budgets.
 Searches default to 350 evaluations and a 120-second preview deadline.
 The toolbar Auto-fit button calls `autofit` through `POST /magic/{pid}/optimize`.

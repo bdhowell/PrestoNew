@@ -354,7 +354,7 @@
         continuing = true;
         next.disabled = true;
         if (await saveAll()) {
-            location.assign(root.dataset.nextPage);
+            location.assign(preserveTemplateOrigin(root.dataset.nextPage));
         } else {
             continuing = false;
             updateContinue();

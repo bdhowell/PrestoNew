@@ -1421,6 +1421,27 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
                 await store.add_upscaled(3, 7, b"original", b"new", (20, 40), 2)
         files.put.assert_not_called()
 
+    async def test_failed_upscaled_commit_does_not_advance_optimization_snapshot(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        parent = AsyncMock()
+        parent.fetchone.return_value = (
+            11, "image", "figure.png", None, None, True, None, content.source_hash(b"original"),
+        )
+        connection.execute.side_effect = [AsyncMock(), parent, AsyncMock()]
+        connection.__aexit__.side_effect = psycopg.OperationalError("commit failed")
+        snapshot = content.OptimizationSnapshot(11, "before")
+        with (
+            patch.object(store, "_connect", AsyncMock(return_value=connection)),
+            patch.object(store, "_optimization_snapshot", AsyncMock(side_effect=["before", "after"])),
+            patch.object(store, "_insert_source", AsyncMock(return_value=ITEM)),
+        ):
+            with self.assertRaises(psycopg.OperationalError):
+                await store.add_upscaled(
+                    3, 7, b"original", b"new", (20, 40), 2, optimization=snapshot,
+                )
+        self.assertEqual(snapshot.fingerprint, "before")
+
     async def test_successful_insert_preserves_file_and_records_source_metadata(self) -> None:
         store = content.SourceStore()
         connection = AsyncMock()
@@ -2291,6 +2312,91 @@ class ContentDatabaseTests(unittest.TestCase):
 
     def setUp(self) -> None:
         test_posters.PosterDatabaseTests.setUp(self)
+
+    def test_upscaling_advances_optimization_snapshot_and_allows_save(self) -> None:
+        pid = test_posters.PosterDatabaseTests.create(self, "Optimization")
+        sid = self.connection.execute(
+            "INSERT INTO source (pid, kind, filename, mimetype, size, hash) "
+            "VALUES (%s, 'image', 'figure.png', 'image/png', 8, %s) RETURNING sid",
+            (pid, content.source_hash(b"original")),
+        ).fetchone()[0]
+        initial = asyncio.run(self.store.optimization_snapshot(7, pid))
+        snapshot = content.OptimizationSnapshot(pid, initial)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SOURCES_DIR": directory, "GCS_BUCKET": ""}), \
+                patch.object(content.processing, "image_complexity_score", return_value=0.25), \
+                patch.object(content.processing, "image_legibility_score", return_value=0.8):
+            for _ in range(2):
+                asyncio.run(self.store.add_upscaled(
+                    7, sid, b"original", sample_png(), (32, 32), 2, optimization=snapshot,
+                ))
+            self.assertNotEqual(snapshot.fingerprint, initial)
+            self.assertEqual(snapshot.fingerprint, asyncio.run(self.store.optimization_snapshot(7, pid)))
+            self.assertTrue(asyncio.run(self.store.save_optimization(
+                7, pid, "arena", snapshot.fingerprint,
+                **test_posters.PosterDatabaseTests.optimization_values(self),
+            )))
+
+    def test_upscaling_rejects_changes_before_or_during_its_transaction(self) -> None:
+        for timing in ("before", "during", "generated source"):
+            with self.subTest(timing=timing), tempfile.TemporaryDirectory() as directory, \
+                    patch.dict(os.environ, {"SOURCES_DIR": directory, "GCS_BUCKET": ""}), \
+                    patch.object(content.processing, "image_complexity_score", return_value=0.25), \
+                    patch.object(content.processing, "image_legibility_score", return_value=0.8):
+                pid = test_posters.PosterDatabaseTests.create(self, "Optimization conflict")
+                sid = self.connection.execute(
+                    "INSERT INTO source (pid, kind, filename, mimetype, size, hash) "
+                    "VALUES (%s, 'image', 'figure.png', 'image/png', 8, %s) RETURNING sid",
+                    (pid, content.source_hash(b"original")),
+                ).fetchone()[0]
+                other_sid = self.connection.execute(
+                    "INSERT INTO source (pid, kind, mimetype, size) "
+                    "VALUES (%s, 'image', 'image/png', 1) RETURNING sid", (pid,),
+                ).fetchone()[0]
+                self.connection.execute(
+                    "INSERT INTO section (pid, which, content, updated) VALUES (%s, 'results', 'Original', now())",
+                    (pid,),
+                )
+                snapshot = content.OptimizationSnapshot(
+                    pid, asyncio.run(self.store.optimization_snapshot(7, pid)),
+                )
+                if timing == "generated source":
+                    generated = asyncio.run(self.store.add_upscaled(
+                        7, sid, b"original", sample_png(), (32, 32), 2, optimization=snapshot,
+                    ))
+                    self.connection.execute(
+                        "UPDATE source SET description = 'Changed' WHERE sid = %s", (generated.sid,),
+                    )
+                elif timing == "before":
+                    self.connection.execute(
+                        "UPDATE section SET content = 'Changed' WHERE pid = %s", (pid,),
+                    )
+
+                async def insert_with_concurrent_change(*args, **kwargs):
+                    result = await insert_source(*args, **kwargs)
+                    self.connection.execute(
+                        "UPDATE source SET description = 'Changed' WHERE sid = %s", (other_sid,),
+                    )
+                    return result
+
+                insert_source = self.store._insert_source
+                old_snapshot = snapshot.fingerprint
+                if timing == "during":
+                    with patch.object(self.store, "_insert_source", side_effect=insert_with_concurrent_change):
+                        asyncio.run(self.store.add_upscaled(
+                            7, sid, b"original", sample_png(), (32, 32), 2, optimization=snapshot,
+                        ))
+                    self.assertNotEqual(snapshot.fingerprint, asyncio.run(self.store.optimization_snapshot(7, pid)))
+                    self.assertFalse(asyncio.run(self.store.save_optimization(
+                        7, pid, "arena", snapshot.fingerprint,
+                        **test_posters.PosterDatabaseTests.optimization_values(self),
+                    )))
+                else:
+                    with self.assertRaises(content.OptimizationConflictError):
+                        asyncio.run(self.store.add_upscaled(
+                            7, sid, b"original", sample_png(), (32, 32), 2, optimization=snapshot,
+                        ))
+                    self.assertEqual(snapshot.fingerprint, old_snapshot)
 
     def test_upscaled_source_persists_file_and_search_metadata(self) -> None:
         pid = test_posters.PosterDatabaseTests.create(self, "Upscaled source")

@@ -41,7 +41,7 @@ class ReviewRouteTests(unittest.TestCase):
         self.assertIn("give me feedback", response.text)
         self.assertIn('href="#review-1"', response.text)
         self.assertIn('data-username="&lt;Ada&gt;"', response.text)
-        self.assertIn('data-next-page="/layout/edit"', response.text)
+        self.assertIn('data-next-page="/content/optimize"', response.text)
         self.assertLess(response.text.index('id="review-sections"'), response.text.index('id="editor-controls"'))
         self.assertIn("https://kit.fontawesome.com/938fc9d55b.js", response.text)
         self.assertIn('aria-label="Bold" title="Bold"><i class="fa-solid fa-bold"', response.text)
@@ -131,22 +131,17 @@ class ReviewRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn("Your sections and graphics could not be loaded.", response.text)
 
-    def test_review_continues_to_edit_when_dimensions_are_missing(self) -> None:
+    def test_review_continues_to_optimization_when_dimensions_are_missing(self) -> None:
         self.posters.get.return_value = replace(DRAFT, width=None, height=None)
         response = self.client.get("/content/review")
         self.assertEqual(response.status_code, 200)
-        self.assertIn('data-next-page="/layout/edit"', response.text)
+        self.assertIn('data-next-page="/content/optimize"', response.text)
 
-    def test_review_button_reflects_template_flow(self) -> None:
-        for query, label in (
-            ("?from=template", "Continue"),
-            ("?from=template&xyzzy=arpa", "Continue"),
-            ("", "Return"),
-            ("?from=editor", "Return"),
-        ):
+    def test_review_button_continues_to_optimization_for_each_entry_point(self) -> None:
+        for query in ("?from=template", "?from=template&xyzzy=arpa", "", "?from=editor"):
             with self.subTest(query=query):
                 response = self.client.get(f"/content/review{query}")
-                self.assertIn(f'id="review-continue">{label} to poster layout</button>', response.text)
+                self.assertIn('id="review-continue">Continue to optimization</button>', response.text)
 
     def test_return_to_upload_preserves_template_flow(self) -> None:
         for path in ("/content/extract", "/content/elucidate"):
@@ -233,6 +228,14 @@ class ReviewRenderedBrowserTests(unittest.IsolatedAsyncioTestCase):
                         content_type="application/x-ndjson",
                         body='{"type":"already-evaluated"}\n',
                     )
+                elif route.request.method == "POST" and url.path == "/content/optimize/11":
+                    await route.fulfill(
+                        content_type="application/x-ndjson",
+                        body='{"type":"complete","feasible":true,"saved":true,"violations":{},'
+                             '"evaluations":12,"termination":"step_limit"}\n',
+                    )
+                elif url.path == "/layout/edit":
+                    await route.fulfill(body="Poster editor")
                 else:
                     response = self.client.get(route.request.url)
                     await route.fulfill(
@@ -252,11 +255,15 @@ class ReviewRenderedBrowserTests(unittest.IsolatedAsyncioTestCase):
             await page.locator("#continue-review").click()
             await page.wait_for_url("**/content/review?from=template")
             button = page.locator("#review-continue")
-            self.assertEqual(await button.inner_text(), "Continue to poster layout")
+            self.assertEqual(await button.inner_text(), "Continue to optimization")
             await page.reload()
-            self.assertEqual(await button.inner_text(), "Continue to poster layout")
+            self.assertEqual(await button.inner_text(), "Continue to optimization")
+            await button.click()
+            await page.wait_for_url("**/content/optimize?from=template")
+            await page.locator("#continue-review").click()
+            await page.wait_for_url("**/layout/edit?from=template")
             await page.goto("http://testserver/content/review")
-            self.assertEqual(await button.inner_text(), "Return to poster layout")
+            self.assertEqual(await button.inner_text(), "Continue to optimization")
             self.assertEqual(errors, [])
 
     async def test_math_graphics_are_typeset_when_panel_is_shown(self) -> None:
@@ -778,7 +785,7 @@ class ReviewBrowserTests(unittest.IsolatedAsyncioTestCase):
                 })
             else:
                 await route.fulfill(body="""
-                    <div id="review" data-pid="11" data-username="Ada" data-next-page="/layout/edit">
+                    <div id="review" data-pid="11" data-username="Ada" data-next-page="/content/optimize">
                     <nav aria-label="Poster sections"><ul><li><a href="#review-1">Results</a></li></ul></nav>
                     <div class="review-main">
                     <div id="review-panes">
@@ -838,6 +845,7 @@ class ReviewBrowserTests(unittest.IsolatedAsyncioTestCase):
             window.wikkit = {say: value => window.messages.push(value)};
             window.registerWikkitCommands = value => { window.commands = value.commands; };
         }""")
+        await self.page.add_script_tag(path=str(ROOT / "static/javascript/common.js"))
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/pages/content-review.js"))
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/layout-editor.js"))
 
@@ -1195,7 +1203,7 @@ class ReviewBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.locator("#bold").click()
         self.assertIn("<b>Original</b>", await editor.inner_html())
         await self.page.locator("#review-continue").click()
-        await self.page.wait_for_url("https://review.test/layout/edit")
+        await self.page.wait_for_url("https://review.test/content/optimize")
         self.assertEqual(self.requests[-1]["content"], "<p><b>Original</b></p>")
 
     async def test_failed_save_blocks_continue_and_rewrite_blocks_navigation(self) -> None:

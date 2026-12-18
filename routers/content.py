@@ -556,6 +556,7 @@ async def optimize_page(request: Request) -> Response:
 
 @router.post("/optimize/{pid}")
 async def optimize_poster(request: Request, pid: int) -> StreamingResponse:
+    logger.info("Starting optimization for poster %s", pid)
     await read_json(request)
     uid, selected_pid = await selected_draft(request)
     if pid != selected_pid:
@@ -657,8 +658,7 @@ async def review_page(request: Request) -> Response:
             "user-name", identity.DEFAULT_NAME,
         ),
         pid=pid,
-        next_page="/layout/edit",
-        from_template=request.query_params.get("from") == "template",
+        next_page="/content/optimize",
         graphics=graphics,
         graphics_data=[asdict(graphic) for graphic in graphics],
         sections=[

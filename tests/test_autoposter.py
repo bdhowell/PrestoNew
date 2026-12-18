@@ -83,6 +83,79 @@ class LayoutAnalysisTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AutoposterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_graphic_candidates_and_placement_outcomes_are_logged(self):
+        page = Mock()
+        page_context = MagicMock()
+        page_context.__aenter__.return_value = page
+        store = Mock(get=AsyncMock(return_value={"id": 1}),
+                     optimization_snapshot=AsyncMock(return_value="snapshot"))
+        results_graphics = [({"sid": 7}, 0.5), ({"sid": 8}, 0.75)]
+        methods_graphics = [(SimpleNamespace(sid=9), 0.25)]
+        placements = [
+            {"placement_recommended": True, "preferred_boundary": "b1",
+             "candidates": [{"boundary_id": "b1", "score": 90}],
+             "text_with_graphic": "<p>Results</p> [[[G]]]"},
+            {"placement_recommended": False, "preferred_boundary": None,
+             "candidates": [{"boundary_id": "b2", "score": 20}]},
+        ]
+        with (
+            patch.object(autoposter.posters, "store", return_value=store),
+            patch.object(autoposter, "_poster_page", return_value=page_context),
+            patch.object(autoposter, "analyze_layout", AsyncMock(return_value={"section_spacea": {}})),
+            patch.object(autoposter, "wants_graphic", return_value=True),
+            patch.object(autoposter, "find_suitable_graphic", AsyncMock(side_effect=[results_graphics, methods_graphics])),
+            patch.object(autoposter, "find_insertion_point", AsyncMock(side_effect=placements)) as find_insertion,
+            patch.object(autoposter, "insert_and_fit_graphic", AsyncMock(return_value=250)) as insert,
+            patch.object(autoposter, "_graphic_preview_data", AsyncMock(return_value={})),
+            patch.object(autoposter, "_physical_scale", AsyncMock(return_value=1)),
+            patch.object(autoposter, "autofit", AsyncMock(return_value={"feasible": True})),
+            self.assertLogs(autoposter.logger, level="INFO") as logs,
+        ):
+            self.assertTrue(await autoposter.autoposter(1, uid=2))
+
+        output = "\n".join(logs.output)
+        for expected in (
+            "section=Results sid=7 scale=0.5 selected=True",
+            "section=Results sid=8 scale=0.75 selected=False",
+            "section=Methods sid=9 scale=0.25 selected=True",
+            "section=Results sid=7 recommended=True preferred_boundary=b1",
+            "section=Methods sid=9 recommended=False preferred_boundary=None",
+            "section=Results sid=7 width=250",
+        ):
+            self.assertIn(expected, output)
+        self.assertIn("'score': 90", output)
+        self.assertIn("'score': 20", output)
+        self.assertEqual(find_insertion.await_count, 2)
+        insert.assert_awaited_once()
+
+    async def test_missing_placement_and_insertion_result_are_logged(self):
+        page_context = MagicMock()
+        page_context.__aenter__.return_value = Mock()
+        store = Mock(get=AsyncMock(return_value={"id": 1}),
+                     optimization_snapshot=AsyncMock(return_value="snapshot"))
+        with (
+            patch.object(autoposter.posters, "store", return_value=store),
+            patch.object(autoposter, "_poster_page", return_value=page_context),
+            patch.object(autoposter, "analyze_layout", AsyncMock(return_value={"section_spacea": {}})),
+            patch.object(autoposter, "wants_graphic", return_value=True),
+            patch.object(autoposter, "find_suitable_graphic", AsyncMock(side_effect=[
+                [({"sid": 7}, 0.5)], [({"sid": 9}, 0.5)],
+            ])),
+            patch.object(autoposter, "find_insertion_point", AsyncMock(side_effect=[
+                None, {"placement_recommended": True, "text_with_graphic": "[[[G]]]"},
+            ])),
+            patch.object(autoposter, "insert_and_fit_graphic", AsyncMock(return_value=None)),
+            patch.object(autoposter, "_graphic_preview_data", AsyncMock(return_value={})),
+            patch.object(autoposter, "_physical_scale", AsyncMock(return_value=1)),
+            patch.object(autoposter, "autofit", AsyncMock(return_value={"feasible": True})),
+            self.assertLogs(autoposter.logger, level="INFO") as logs,
+        ):
+            await autoposter.autoposter(1, uid=2)
+
+        output = "\n".join(logs.output)
+        self.assertIn("section=Results sid=7 placement result unavailable", output)
+        self.assertIn("section=Methods sid=9 insertion failed", output)
+
     async def test_recommended_placements_are_inserted_and_fitted(self):
         page = Mock()
         page_context = MagicMock()
@@ -196,6 +269,48 @@ class AutoposterTests(unittest.IsolatedAsyncioTestCase):
                     [call.args for call in find_insertion.await_args_list],
                     [(page, section, graphic) for section in expected_sections],
                 )
+
+    async def test_generated_sources_advance_snapshot_used_by_autofit(self):
+        page_context = MagicMock()
+        page_context.__aenter__.return_value = Mock()
+        store = Mock(get=AsyncMock(return_value={"id": 1}),
+                     optimization_snapshot=AsyncMock(return_value="initial"))
+
+        async def generate(layout, section, *, optimization):
+            optimization.fingerprint += f"-{section}"
+            return None
+
+        with (
+            patch.object(autoposter.posters, "store", return_value=store),
+            patch.object(autoposter, "_poster_page", return_value=page_context),
+            patch.object(autoposter, "analyze_layout", AsyncMock(return_value={})),
+            patch.object(autoposter, "wants_graphic", return_value=True),
+            patch.object(autoposter, "find_suitable_graphic", side_effect=generate),
+            patch.object(autoposter, "autofit", AsyncMock(return_value={"feasible": True})) as autofit,
+        ):
+            await autoposter.autoposter(1, uid=2)
+
+        self.assertEqual(autofit.await_args.kwargs["snapshot"], "initial-Results-Methods")
+
+    async def test_conflict_during_graphic_preparation_aborts_optimization(self):
+        page_context = MagicMock()
+        page_context.__aenter__.return_value = Mock()
+        store = Mock(get=AsyncMock(return_value={"id": 1}),
+                     optimization_snapshot=AsyncMock(return_value="initial"))
+        with (
+            patch.object(autoposter.posters, "store", return_value=store),
+            patch.object(autoposter, "_poster_page", return_value=page_context),
+            patch.object(autoposter, "analyze_layout", AsyncMock(return_value={})),
+            patch.object(autoposter, "wants_graphic", return_value=True),
+            patch.object(autoposter, "find_suitable_graphic", AsyncMock(
+                side_effect=autoposter.content.OptimizationConflictError("Poster changed"),
+            )),
+            patch.object(autoposter, "autofit", AsyncMock()) as autofit,
+        ):
+            with self.assertRaises(HTTPException) as error:
+                await autoposter.autoposter(1, uid=2)
+        self.assertEqual(error.exception.status_code, 409)
+        autofit.assert_not_awaited()
 
 
 class OptimizationTests(unittest.IsolatedAsyncioTestCase):
@@ -329,6 +444,7 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
     async def test_default_limits_use_physical_legibility_not_current_display_width(self):
         evaluator = Mock(discover=Mock(return_value={
             "scale": .8, "sections": ["results", "information"],
+            "poster_width": 4608, "poster_height": 3456,
             "fonts": {key: {"base": 32} for key in ("body_font", "title_font", "author_font")},
             "graphics": [
                 {"id": "results/sid:7", "width": 20, "ratio": 2, "fixed": False},
@@ -345,6 +461,69 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(settings.images["results/sid:7"].minimum, 151)
         self.assertEqual(settings.images["information/qr"].minimum, 120)
         self.assertEqual(settings.minimum_occupancy, .60)
+
+    async def test_default_limits_probe_fitting_sizes_without_oversized_raster(self):
+        description = {
+            "scale": .8, "sections": ["results"],
+            "poster_width": 6912, "poster_height": 4608,
+            "fonts": {key: {"base": 32} for key in ("body_font", "title_font", "author_font")},
+            "graphics": [{"id": "results/sid:7", "width": 480, "ratio": 1, "fixed": False}],
+        }
+        evaluator = Mock(discover=Mock(return_value=description))
+        self.sources.graphic_source.return_value = (b"image", "image/png")
+        dimensions = []
+
+        def estimate(image, width, height):
+            autoposter.visionlegibility._target_size(width, height)
+            dimensions.append((width, height))
+            return 100 if width >= 10 else 0
+
+        for current_width in (480, 4608):
+            with self.subTest(current_width=current_width):
+                description["graphics"][0]["width"] = current_width
+                dimensions.clear()
+                with (
+                    patch.object(autoposter.visionlegibility, "estimate_legibility", side_effect=estimate),
+                    patch.object(autoposter.graphics, "legibility_threshold", return_value=.95),
+                ):
+                    settings = await autoposter._optimization_settings(evaluator, uid=7, pid=11)
+
+                limits = settings.images["results/sid:7"]
+                self.assertEqual(limits.maximum, 4608)
+                self.assertGreaterEqual(limits.minimum, 960)
+                self.assertLess(limits.minimum, 961)
+                self.assertLessEqual(max(width for width, _ in dimensions), 4608 / 96)
+
+        description["graphics"][0]["width"] = 480
+        with (
+            patch.object(autoposter, "is_legible_at_scale", return_value=False),
+            self.assertRaisesRegex(ValueError, "maximum poster size could not be tested"),
+        ):
+            await autoposter._optimization_settings(evaluator, uid=7, pid=11)
+
+    async def test_unreadable_graphic_fails_at_poster_sized_maximum(self):
+        evaluator = Mock(discover=Mock(return_value={
+            "scale": .5, "sections": ["results"],
+            "poster_width": 4000, "poster_height": 1000,
+            "fonts": {key: {"base": 32} for key in ("body_font", "title_font", "author_font")},
+            "graphics": [{"id": "results/sid:7", "width": 100, "ratio": 2, "fixed": False}],
+        }))
+        self.sources.graphic_source.return_value = (b"image", "image/png")
+        with (
+            patch.object(autoposter, "is_legible_at_scale", return_value=False) as check,
+            self.assertRaisesRegex(ValueError, "not legible at its maximum size"),
+        ):
+            await autoposter._optimization_settings(evaluator, uid=7, pid=11)
+        source, scale, _ = check.call_args.args
+        self.assertEqual((source.width * scale, source.height * scale), (2000, 1000))
+
+    async def test_discovery_reports_physical_poster_dimensions(self):
+        async with magic._poster_page(11, uid=7, optimizer_preview=True) as page:
+            evaluator = autoposter.NativeEvaluator(autoposter._OptimizerPage(page))
+            description = await autoposter.run_in_threadpool(evaluator.discover)
+        width, height = DRAFT.inches
+        self.assertAlmostEqual(description["poster_width"], width * 96)
+        self.assertAlmostEqual(description["poster_height"], height * 96)
 
     async def test_stale_preview_and_stale_commit_are_rejected(self):
         for stale_before_search in (True, False):
@@ -411,6 +590,14 @@ class VisionLegibilityTests(unittest.TestCase):
 
 
 class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        scale = patch.object(autoposter, "_physical_scale", AsyncMock(return_value=1))
+        minimum = patch.object(autoposter, "GRAPHIC_MINIMUM_HEIGHT", 50)
+        density = patch.object(autoposter.illustration, "PRINT_IMAGE_DENSITY", 150)
+        for mocked in (scale, minimum, density):
+            mocked.start()
+            self.addCleanup(mocked.stop)
+
     async def test_candidates_are_scoped_to_the_requested_poster(self):
         cursor = MagicMock()
         cursor.fetchall.return_value = []
@@ -428,6 +615,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
 
         for call, pid in zip(cursor.execute.call_args_list, (9, 10), strict=True):
             query, params = call.args
+            self.assertIn("s.mimetype LIKE 'image/%%'", query)
             self.assertIn("AND s.pid = %s", query)
             self.assertIn("poster_access(p.uid, p.pid, %s, TRUE)", query)
             self.assertEqual(params, (pid, 0.4, 0.8, 3))
@@ -487,10 +675,10 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(render.call_args.args[1], b"<svg/>")
                 upscale.assert_not_called()
                 store.add_upscaled.assert_not_awaited()
-                self.assertEqual(check.call_count, 12 if legible else 1)
+                self.assertEqual(check.call_count, 5 if legible else 1)
                 self.assertEqual(check.call_args_list[0].args, (source, 1000 / 960, b"preview"))
                 if legible:
-                    self.assertEqual(result, [(source, (1000 / 960) / 2048)])
+                    self.assertEqual(result, [(source, 32 / 480)])
                 else:
                     self.assertIsNone(result)
 
@@ -515,7 +703,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 }))
                 store = Mock(
                     source_file=AsyncMock(return_value=(b"pixel image", mimetype)),
-                    add_upscaled=AsyncMock(return_value=SimpleNamespace(sid=8)),
+                    add_upscaled=AsyncMock(return_value=SimpleNamespace(sid=8, width=100)),
                 )
                 upscaled = SimpleNamespace(png=b"raster png", size=(100, 100), scale=1)
                 with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
@@ -588,7 +776,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                             self.assertGreater(result[0][1], 0)
                         else:
                             self.assertIsNone(result)
-                        self.assertEqual(legible.call_count, 12 if passes else 1)
+                        self.assertEqual(legible.call_count, 5 if passes else 1)
                         self.assertTrue(all(call.args[2] == b"preview" for call in legible.call_args_list))
 
                 store.add_generated_svg.assert_awaited_once_with(3, 9, b"svg bytes", 100, 100, b"preview")
@@ -627,7 +815,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                         await autoposter.find_suitable_graphic(3, 9, page, "Methods", generate="yes")
                     generate.assert_not_awaited()
 
-    async def test_upscaled_bytes_are_checked_and_search_moves_in_correct_direction(self):
+    async def test_upscaled_bytes_are_checked_and_search_stops_at_illegibility(self):
         for width, height, section_width, section_height in (
             (960, 480, 1000, 800),
             (480, 960, 1000, 800),
@@ -647,29 +835,33 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                     source_file=AsyncMock(side_effect=lambda uid, sid: (
                         (b"original", "image/jpeg") if sid == 7 else (b"cached", "image/png")
                     )),
-                    add_upscaled=AsyncMock(),
+                    add_upscaled=AsyncMock(return_value=SimpleNamespace(sid=8, width=width * 2)),
                 )
                 upscaled = SimpleNamespace(png=b"new png", size=(2, 2), scale=2)
                 max_scale = min(section_width / width, section_height / height)
+                optimization = autoposter.content.OptimizationSnapshot(9, "snapshot")
                 with patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
                         patch.object(autoposter.psycopg, "connect", return_value=connection), \
                         patch.object(autoposter.content, "store", return_value=store), \
                         patch.object(autoposter.upscaler, "upscale", return_value=upscaled), \
                         patch.object(autoposter, "is_legible_at_scale", side_effect=[True, False] + [False] * 10) as check:
-                    result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
-                self.assertEqual(store.add_upscaled.await_count, 2)
-                self.assertEqual([call.args[1] for call in check.call_args_list[:3]],
-                                 [max_scale, max_scale / 2, max_scale * 0.75])
-                self.assertEqual(check.call_args_list[2].args[2], b"cached")
-                self.assertEqual(result, [(store.add_upscaled.return_value, max_scale)])
-                scaled_width, scaled_height, parent = cursor.execute.call_args_list[3].args[1]
-                self.assertAlmostEqual(scaled_width, width * max_scale * 0.75)
-                self.assertAlmostEqual(scaled_height, height * max_scale * 0.75)
-                self.assertEqual(parent, 7)
+                    result = await autoposter.find_suitable_graphic(
+                        3, 9, page, "Results", optimization=optimization,
+                    )
+                self.assertEqual(store.add_upscaled.await_count, 1)
+                self.assertTrue(all(
+                    call.kwargs["optimization"] is optimization
+                    for call in store.add_upscaled.await_args_list
+                ))
+                self.assertEqual([call.args[1] for call in check.call_args_list],
+                                 [max_scale, max_scale / 2])
+                self.assertEqual(check.call_args_list[1].args[2], b"new png")
+                self.assertEqual(result, [(store.add_upscaled.return_value, max_scale / 2)])
+                self.assertAlmostEqual(result[0][0].width * result[0][1], width * max_scale)
 
     async def test_cached_derivative_must_pass_at_each_scale(self):
         source = SimpleNamespace(sid=7, kind="chart", width=100, height=100)
-        cached = SimpleNamespace(sid=8)
+        cached = SimpleNamespace(sid=8, width=200)
         cursor = MagicMock()
         cursor.fetchall.return_value = [source]
         cursor.fetchone.return_value = cached
@@ -677,7 +869,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
         connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
         page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 100, "height": 100}))
         store = Mock(source_file=AsyncMock(return_value=(b"cached png", "image/png")), add_upscaled=AsyncMock())
-        for threshold, expected in ((None, None), (0.6, 0.60009765625)):
+        for threshold, expected in ((None, None), (0.6, 0.5)):
             with self.subTest(threshold=threshold), \
                     patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}), \
                     patch.object(autoposter.psycopg, "connect", return_value=connection), \
@@ -687,10 +879,37 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                                  side_effect=lambda source, scale, image: threshold is not None and scale >= threshold) as check:
                 result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
             self.assertEqual(result, None if expected is None else [(cached, expected)])
-            self.assertEqual(check.call_count, 1 if threshold is None else 12)
+            self.assertEqual(check.call_count, 1 if threshold is None else 2)
             self.assertTrue(all(call.args[2] == b"cached png" for call in check.call_args_list))
             upscale.assert_not_called()
         store.add_upscaled.assert_not_awaited()
+
+    async def test_search_uses_physical_minimum_height_and_poster_scale(self):
+        source = SimpleNamespace(sid=7, kind="svg", width=1000, height=1000)
+        for poster_scale, expected_scales in ((0.5, [0.5, 0.384]), (0.384, [0.384]), (0.3, [])):
+            with self.subTest(poster_scale=poster_scale):
+                cursor = MagicMock()
+                cursor.fetchall.return_value = [source]
+                connection = MagicMock()
+                connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
+                page = Mock(evaluate=AsyncMock(return_value={
+                    "aspect_ratio": 1, "width": 1000, "height": 1000,
+                }))
+                store = Mock(source_file=AsyncMock(return_value=(b"<svg/>", "image/svg+xml")))
+                with (
+                    patch.dict("os.environ", {"DATABASE_URL": "postgresql://test"}),
+                    patch.object(autoposter, "GRAPHIC_MINIMUM_HEIGHT", 600),
+                    patch.object(autoposter, "_physical_scale", AsyncMock(return_value=poster_scale)),
+                    patch.object(autoposter.psycopg, "connect", return_value=connection),
+                    patch.object(autoposter.content, "store", return_value=store),
+                    patch.object(autoposter.upscaler, "_tool", return_value=b"preview"),
+                    patch.object(autoposter, "is_legible_at_scale", return_value=True) as check,
+                ):
+                    result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
+                self.assertEqual([call.args[1] for call in check.call_args_list], expected_scales)
+                self.assertEqual(result, [(source, 0.384)] if expected_scales else None)
+                if not expected_scales:
+                    store.source_file.assert_not_awaited()
 
     async def test_missing_cached_derivative_is_not_accepted(self):
         source = SimpleNamespace(sid=7, kind="chart", width=100, height=100)
@@ -717,7 +936,7 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                 connection = MagicMock()
                 connection.__enter__.return_value.cursor.return_value.__enter__.return_value = cursor
                 page = Mock(evaluate=AsyncMock(return_value={"aspect_ratio": 1, "width": 1000, "height": 1000}))
-                saved = SimpleNamespace(sid=8)
+                saved = SimpleNamespace(sid=8, width=100)
                 store = Mock(
                     source_file=AsyncMock(return_value=(b"original", "image/jpeg")),
                     add_upscaled=AsyncMock(return_value=saved),
@@ -729,10 +948,10 @@ class UpscaledGraphicTests(unittest.IsolatedAsyncioTestCase):
                         patch.object(autoposter.upscaler, "upscale", return_value=upscaled) as upscale, \
                         patch.object(autoposter, "is_legible_at_scale", return_value=legible) as check:
                     result = await autoposter.find_suitable_graphic(3, 9, page, "Results")
-                self.assertEqual(check.call_count, 12 if legible else 1)
+                self.assertEqual(check.call_count, 6 if legible else 1)
                 self.assertEqual(upscale.call_args_list[0].kwargs["scale"], 8)
                 if legible:
-                    self.assertEqual(result, [(saved, 10 / 2048)])
+                    self.assertEqual(result, [(saved, 32 / 100)])
                 else:
                     self.assertIsNone(result)
 

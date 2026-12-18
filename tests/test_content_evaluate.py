@@ -16,17 +16,10 @@ EVALUATION_MARKUP = """
         <progress id="evaluation-progress-meter" aria-label="Graphics evaluated"></progress>
         <span id="evaluation-remaining"></span>
     </div>
-    <article id="graphic-evaluations" class="graphic-evaluation" tabindex="0" aria-label="Latest graphic evaluation" hidden>
-        <div id="evaluation-summary" class="evaluation-metrics" aria-label="Graphic evaluation summary"></div>
-        <div id="evaluation-panes">
-            <div id="evaluation-preview"></div>
-            <div id="evaluation-divider" role="separator" tabindex="0" aria-valuenow="50"></div>
-            <div id="evaluation-details"></div>
-        </div>
-    </article>
+    <div id="graphic-evaluations" tabindex="0" role="region" aria-label="Graphic evaluations" hidden></div>
     <div class="evaluation-actions">
         <button id="retry-evaluation" hidden>Try Again</button>
-        <button id="continue-review" data-sends="ok" hidden>Continue to Optimization</button>
+        <button id="continue-review" data-sends="ok" hidden>Continue to Review</button>
     </div>
     </main>
 """
@@ -71,7 +64,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/common.js"))
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/pages/content-evaluate.js"))
 
-    async def test_latest_result_and_suitability_uses_either_section(self) -> None:
+    async def test_results_and_suitability_use_either_section(self) -> None:
         def result(sid: int, category: str, filename: str, methods: str, findings: str):
             return {
                 "type": "result",
@@ -118,15 +111,16 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             "url": "/content/evaluate/11", "method": "POST", "body": "{}",
         })
         self.assertEqual(await self.page.locator("#graphic-evaluations h2").count(), 0)
-        self.assertEqual(await self.page.locator("#evaluation-preview img").get_attribute("src"),
-                         "/content/11/image")
-        self.assertEqual(await self.page.locator(".evaluation-metrics").text_content(),
+        self.assertEqual(await self.page.locator(".evaluation-preview img").evaluate_all(
+            "images => images.map(image => image.getAttribute('src'))"),
+            ["/content/11/image", "/content/12/image"])
+        self.assertEqual(await self.page.locator(".evaluation-metrics").first.text_content(),
                          "Classification: chartComplexity: 12.5%Legibility: 87.5%Suitable for the poster.")
         self.assertEqual(await self.page.locator(".evaluation-verdict").all_text_contents(), [
-            "Suitable for the poster.",
+            "Suitable for the poster.", "Not suitable for the poster.",
         ])
         self.assertEqual(await self.page.locator(".graphic-classification").all_text_contents(), [
-            "Classification: chart",
+            "Classification: chart", "Classification: chart",
         ])
         self.assertEqual(await self.page.locator("#evaluation-status").text_content(),
                          "Graphic review complete: one suitable and one not suitable.")
@@ -148,7 +142,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
                         document.body.append(chatbot);
                     }
                 }""", chat_open)
-                metrics = await self.page.locator("#evaluation-summary").evaluate("""summary => {
+                metrics = await self.page.locator(".evaluation-metrics").first.evaluate("""summary => {
                     const items = [...summary.children];
                     return {
                         tops: items.map(item => item.getBoundingClientRect().top),
@@ -172,13 +166,13 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
                     return panel.scrollTop;
                 }"""), 0)
                 self.assertTrue(await self.page.locator("#graphic-evaluations").evaluate("""panel => {
-                    const last = panel.querySelector('#evaluation-details section:last-child p');
+                    const last = panel.querySelector('.graphic-evaluation:last-child .evaluation-details section:last-child p');
                     return last.textContent.endsWith('END OF DETAILS')
                         && last.getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom;
                 }"""))
-                self.assertEqual(await self.page.locator("#evaluation-preview").evaluate(
+                self.assertEqual(await self.page.locator(".evaluation-preview").first.evaluate(
                     "node => getComputedStyle(node).overflowY"), "visible")
-                self.assertEqual(await self.page.locator("#evaluation-details").evaluate(
+                self.assertEqual(await self.page.locator(".evaluation-details").first.evaluate(
                     "node => getComputedStyle(node).overflowY"), "visible")
                 self.assertEqual(await self.page.evaluate("""() => {
                     const root = document.scrollingElement;
@@ -198,7 +192,33 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.page.locator("main").evaluate(
                     "main => [main.scrollWidth - main.clientWidth, main.scrollHeight - main.clientHeight]"), [0, 0])
 
-    async def test_live_progress_and_resizable_latest_result(self) -> None:
+        await self.page.set_viewport_size({"width": 1280, "height": 800})
+        await self.page.evaluate("document.querySelector('#chatbot')?.remove()")
+        middle = await self.page.locator("#graphic-evaluations").evaluate("""list => {
+            const first = list.querySelector('.graphic-evaluation');
+            const target = (first.offsetHeight - list.clientHeight) / 2;
+            list.scrollTop = target;
+            return {actual: list.scrollTop, target};
+        }""")
+        self.assertAlmostEqual(middle["actual"], middle["target"], delta=2)
+        for edge in ("end", "start"):
+            result = await self.page.locator("#graphic-evaluations").evaluate("""async (list, edge) => {
+                const panels = list.querySelectorAll('.graphic-evaluation');
+                const listTop = list.getBoundingClientRect().top + list.clientTop;
+                const first = panels[0].getBoundingClientRect();
+                const second = panels[1].getBoundingClientRect();
+                const target = list.scrollTop + (edge === 'end'
+                    ? first.bottom - listTop - list.clientHeight
+                    : second.top - listTop);
+                list.scrollTop = target + 10;
+                await new Promise(resolve => setTimeout(resolve, 300));
+                return {actual: list.scrollTop, target,
+                    gap: second.top - first.bottom};
+            }""", edge)
+            self.assertGreaterEqual(result["gap"], -1)
+            self.assertAlmostEqual(result["actual"], result["target"], delta=2)
+
+    async def test_live_progress_and_resizable_results(self) -> None:
         await self.page.set_content(EVALUATION_MARKUP)
         await self.page.evaluate("""() => {
             document.body.classList.add('wikkit-page');
@@ -241,7 +261,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await emit({"type": "start", "total": 2, "estimate_word": "zero point seven"})
         await emit(result(99))
         await emit({"type": "progress", "current": 1, "total": 2, "current_word": "one", "total_word": "two"})
-        await self.page.wait_for_function("document.querySelector('#evaluation-preview img')?.getAttribute('src') === '/content/99/image'")
+        await self.page.wait_for_function("document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/99/image'")
         self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "I am reviewing image 1 of 2.")
         self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 0)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
@@ -254,10 +274,10 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         estimate = int((await self.page.locator("#evaluation-remaining").text_content()).split()[0][4:])
         self.assertIn(estimate, (3, 4))
         self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 1)
-        self.assertEqual(await self.page.locator("#evaluation-preview img").get_attribute("src"), "/content/1/image")
-        self.assertIn("Details for 1.", await self.page.locator("#evaluation-details").inner_text())
+        self.assertEqual(await self.page.locator(".evaluation-preview img").first.get_attribute("src"), "/content/1/image")
+        self.assertIn("Details for 1.", await self.page.locator(".evaluation-details").first.inner_text())
 
-        divider = self.page.locator("#evaluation-divider")
+        divider = self.page.locator(".evaluation-divider").first
         await divider.focus()
         await self.page.keyboard.press("Shift+ArrowDown")
         self.assertEqual(await divider.get_attribute("aria-valuenow"), "60")
@@ -280,11 +300,16 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.wait_for_function("document.querySelector('#evaluation-progress-meter').value === 2")
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
                          "(00:00 estimated remaining)")
-        self.assertEqual(await self.page.locator("#evaluation-preview img").get_attribute("src"), "/content/2/image")
-        self.assertEqual(await self.page.locator("#evaluation-preview img").count(), 1)
-        self.assertIn("Details for 2.", await self.page.locator("#evaluation-details").inner_text())
-        self.assertNotIn("Details for 1.", await self.page.locator("#evaluation-details").inner_text())
-        self.assertEqual(await divider.get_attribute("aria-valuenow"), resized)
+        self.assertEqual(await self.page.locator(".evaluation-preview img").evaluate_all(
+            "images => images.map(image => image.getAttribute('src'))"),
+            ["/content/2/image", "/content/1/image", "/content/99/image"])
+        self.assertIn("Details for 2.", await self.page.locator(".evaluation-details").nth(0).inner_text())
+        self.assertIn("Details for 1.", await self.page.locator(".evaluation-details").nth(1).inner_text())
+        self.assertEqual(await self.page.locator(".evaluation-divider").nth(1).get_attribute("aria-valuenow"), resized)
+        await emit(result(1))
+        await self.page.wait_for_function(
+            "document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/1/image'")
+        self.assertEqual(await self.page.locator(".graphic-evaluation").count(), 3)
         await emit({"type": "complete"})
         await self.page.evaluate("window.finish()")
         await self.page.locator("#continue-review").wait_for(state="visible")
@@ -526,9 +551,9 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.locator("#continue-review").wait_for(state="visible")
         self.assertEqual(await self.page.evaluate("commands"), [])
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
-        self.assertIn('data-sends="ok">Continue to Optimization</button>', await self.page.evaluate("messages.join(' ')"))
+        self.assertIn('data-sends="ok">Continue to Review</button>', await self.page.evaluate("messages.join(' ')"))
 
-    async def test_no_graphics_offers_optimization_on_its_own_page(self) -> None:
+    async def test_no_graphics_offers_review_before_optimization(self) -> None:
         await self.load_page([{"type": "start", "total": 0, "uploaded": 0, "extracted": 0},
                               {"type": "empty"}])
         await self.page.locator("#continue-review").wait_for(state="visible")
@@ -538,7 +563,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.evaluate("answerWikkit()")
         await self.page.wait_for_function("commands.length === 1")
         self.assertEqual(await self.page.evaluate("commands"), [
-            {"does": "redirect", "payload": "/content/optimize"},
+            {"does": "redirect", "payload": "/content/review"},
         ])
 
     async def test_interrupted_stream_automatically_resumes(self) -> None:
@@ -578,12 +603,12 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
         self.assertTrue(await self.page.locator("#continue-review").is_visible())
         self.assertEqual(await self.page.evaluate("commands"), [])
-        self.assertIn('<button data-sends="ok">Continue to Optimization</button>',
+        self.assertIn('<button data-sends="ok">Continue to Review</button>',
                       await self.page.evaluate("messages.join(' ')"))
         await self.page.evaluate("window.answerWikkit('ok')")
         await self.page.wait_for_function("commands.length === 1")
         self.assertEqual(await self.page.evaluate("commands"), [
-            {"does": "redirect", "payload": "/content/optimize"},
+            {"does": "redirect", "payload": "/content/review"},
         ])
 
     async def test_wikkit_continues_to_review_with_template_origin(self) -> None:
@@ -594,7 +619,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.evaluate("window.answerWikkit('ok')")
         await self.page.wait_for_function("commands.length === 1")
         self.assertEqual(await self.page.evaluate("commands"), [
-            {"does": "redirect", "payload": "/content/optimize?from=template"},
+            {"does": "redirect", "payload": "/content/review?from=template"},
         ])
 
     async def test_page_button_continues_to_review(self) -> None:
@@ -602,7 +627,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.goto("https://evaluate.test/")
         await self.load_page([{"type": "complete"}])
         await self.page.locator("#continue-review").click()
-        await self.page.wait_for_url("https://evaluate.test/content/optimize")
+        await self.page.wait_for_url("https://evaluate.test/content/review")
 
     async def test_processing_error_shows_retry_but_not_continue(self) -> None:
         await self.load_page([{"type": "error", "detail": "A graphic could not be evaluated."}])
@@ -640,10 +665,10 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.locator("#continue-review").wait_for(state="visible")
         button = self.page.locator('#chatlog button[data-sends="ok"]')
         await button.wait_for(state="visible")
-        self.assertEqual(await button.text_content(), "Continue to Optimization")
+        self.assertEqual(await button.text_content(), "Continue to Review")
         self.assertEqual(self.page.url, "https://evaluate.test/")
         await button.click()
-        await self.page.wait_for_url("https://evaluate.test/content/optimize")
+        await self.page.wait_for_url("https://evaluate.test/content/review")
 
 
 if __name__ == "__main__":

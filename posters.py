@@ -805,12 +805,17 @@ class PosterStore:
         AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid)
     """
 
+    async def _optimization_snapshot(
+        self, connection: psycopg.AsyncConnection, uid: int, pid: int,
+    ) -> str | None:
+        cursor = await connection.execute(self._OPTIMIZATION_SNAPSHOT, (pid, uid))
+        row = await cursor.fetchone()
+        return row[0] if row else None
+
     async def optimization_snapshot(self, uid: int, pid: int) -> str | None:
         connection = await self._connect()
         async with connection:
-            cursor = await connection.execute(self._OPTIMIZATION_SNAPSHOT, (pid, uid))
-            row = await cursor.fetchone()
-        return row[0] if row else None
+            return await self._optimization_snapshot(connection, uid, pid)
 
     async def save_optimization(
         self, uid: int, pid: int, template: str, snapshot: str, *,

@@ -35,4 +35,4 @@ USER app
 
 EXPOSE 8080
 # Cloud Run terminates TLS; trust its X-Forwarded-* headers so the app sees https.
-CMD ["sh", "-c", "exec uvicorn app:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*' --timeout-graceful-shutdown 10"]
+CMD ["sh", "-c", "exec uvicorn app:app --host 0.0.0.0 --port ${PORT} --log-level ${LOG_LEVEL:-info} --proxy-headers --forwarded-allow-ips='*' --timeout-graceful-shutdown 10"]
