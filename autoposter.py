@@ -754,7 +754,7 @@ def is_legible_at_scale(source: SourceRow | _PhysicalGraphic, scale: float, imag
     height_inches = source.height * scale / CSS_PX_PER_INCH
     threshold = graphics.legibility_threshold() * 100
     score = visionlegibility.estimate_legibility(image, width_inches, height_inches)
-    logger.debug(">>>>>>>>>>>>>> Legibility score: %s, threshold: %s", score, threshold)
+    logger.info(">>>>>>>>>>>>>> Legibility score: %s, threshold: %s", score, threshold)
     return score >= threshold
 
 # Find a suitable graphic for a given poster section based on aspect ratio and other criteria.
@@ -768,11 +768,11 @@ async def find_suitable_graphic(
     *,
     optimization: content.OptimizationSnapshot | None = None,
 ):
-    logger.debug("Finding suitable graphic for uid=%s, pid=%s, page=%s, section=%s", uid, pid, page, section)
+    logger.info("Finding suitable graphic for uid=%s, pid=%s, page=%s, section=%s", uid, pid, page, section)
     # Handle the case where uid is a layout dictionary containing _uid, _pid, and _page.
     if isinstance(uid, dict):
         layout = uid
-        logger.debug("Extracted layout from uid dictionary: %s", layout)
+        logger.info("Extracted layout from uid dictionary: %s", layout)
         section = pid if isinstance(pid, str) else section
         uid_value = layout["_uid"]
         pid_value = layout.get("_pid")
@@ -783,16 +783,16 @@ async def find_suitable_graphic(
         pid = pid_value
         page = cast(Page | str, page_value)
     if not isinstance(pid, int):
-        logger.debug("pid is not an integer: %s", pid)
+        logger.info("pid is not an integer: %s", pid)
         raise TypeError("pid must be an integer.")
     if page is None or section is None:
-        logger.debug("page or section is missing: page=%s, section=%s", page, section)
+        logger.info("page or section is missing: page=%s, section=%s", page, section)
         raise TypeError("page and section are required.")
     if not hasattr(page, "evaluate"):
-        logger.debug("page does not provide evaluate(): %s", page)
+        logger.info("page does not provide evaluate(): %s", page)
         raise TypeError("page must provide evaluate().")
     if not isinstance(uid, int):
-        logger.debug("uid is not an integer: %s", uid)
+        logger.info("uid is not an integer: %s", uid)
         raise TypeError("uid must be an integer.")
     page = cast(Page, page)
 
@@ -816,12 +816,12 @@ async def find_suitable_graphic(
 
     # Ensure that the section element was successfully found and has valid content dimensions.
     if section_ar is None:
-        logger.debug("Section element not found: %s", section)
+        logger.info("Section element not found: %s", section)
         raise RuntimeError(f"Section '{section}' could not be found.")
 
     # Ensure that the section element has non-zero content dimensions.
     if section_ar["width"] <= 0 or section_ar["height"] <= 0:
-        logger.debug("Section has no rendered content dimensions: %s", section)
+        logger.info("Section has no rendered content dimensions: %s", section)
         raise RuntimeError(f"Section '{section}' has no rendered content dimensions.")
 
     physical_scale = await _physical_scale(page)
@@ -835,13 +835,13 @@ async def find_suitable_graphic(
 
     # Determine the ratio favoring type based on the section's aspect ratio.
     if is_square(section_ar["aspect_ratio"]):
-        logger.debug("Section is square: %s", section)
+        logger.info("Section is square: %s", section)
         favor = FAVOR_SQUARE
     elif is_horizontal(section_ar["aspect_ratio"]):
-        logger.debug("Section is horizontal: %s", section)
+        logger.info("Section is horizontal: %s", section)
         favor = FAVOR_HORIZONTAL
     else: # is_vertical(section_ar["aspect_ratio"]):
-        logger.debug("Section is vertical: %s", section)
+        logger.info("Section is vertical: %s", section)
         favor = FAVOR_VERTICAL
 
     # Connect to the database and fetch suitable sources for the given poster, section, and user.
@@ -865,16 +865,16 @@ SELECT s.*
         # client = None
 
         # rank each graphic, favoring by kind and those that generally match the section's aspect ratio
-        logger.debug("Starting to rank graphics for section: %s", section)
+        logger.info("Starting to rank graphics for section: %s", section)
         for source in cur.fetchall():
-            logger.debug("Evaluating source: %s", source.sid)
+            logger.info("Evaluating source: %s", source.sid)
             # Determine the kind rank for the current graphic source based on its type.
             source_kind = source.kind.casefold() if isinstance(source.kind, str) else ""
-            logger.debug("Source kind: %s", source_kind)
+            logger.info("Source kind: %s", source_kind)
             ranked_kind = "image" if source_kind in PIXEL_SOURCE_KINDS else source_kind
-            logger.debug("Ranked kind: %s", ranked_kind)
+            logger.info("Ranked kind: %s", ranked_kind)
             kind_rank = SOURCE_TYPE.index(ranked_kind) * SOURCE_TYPE_SCALE if ranked_kind in SOURCE_TYPE else -1
-            logger.debug("Kind rank: %s", kind_rank)
+            logger.info("Kind rank: %s", kind_rank)
 
             if kind_rank == -1:
                 continue
@@ -883,7 +883,7 @@ SELECT s.*
 
             # Calculate the aspect ratio of the current source.
             aspect = (source.width or 0) / (source.height or 1)
-            logger.debug("Source aspect ratio: %s", aspect)
+            logger.info("Source aspect ratio: %s", aspect)
 
             # Determine the favor rank based on the section's aspect ratio and the graphic source's aspect ratio.
             if favor == FAVOR_SQUARE:
@@ -892,7 +892,7 @@ SELECT s.*
                 favor_rank = favor_horizontal(aspect)
             else: # FAVOR_VERTICAL:
                 favor_rank = favor_vertical(aspect)
-            logger.debug("Favor rank: %s", favor_rank)
+            logger.info("Favor rank: %s", favor_rank)
 
             # Accumulate the ranked graphic source into the items list.
             items.append(RankedSource(
@@ -903,13 +903,13 @@ SELECT s.*
             ))
 
         # Sort the items by their score in descending order to prioritize the highest-ranked graphic sources.
-        logger.debug("Sorting items by score in descending order.")
+        logger.info("Sorting items by score in descending order.")
         items.sort(key=lambda x: x.score, reverse=True)
 
         # If no suitable items were found or the top-scoring item is below the acceptable score threshold: generate a new illustration(?)
         generated_preview = None
         if (not items or items[0].score <= ACCEPTABLE_SCORE_THRESHOLD) and generate:
-            logger.debug("Generating new illustration for section: %s", section)
+            logger.info("Generating new illustration for section: %s", section)
             if not isinstance(pid, int):
                 raise TypeError("pid is required to save a generated illustration.")
             general_source_content = (await content.store().source_text(uid, pid)).text
@@ -965,20 +965,20 @@ SELECT t.content
 
         # try top-scoring candidate images (or image, if solo or generated)
         filtered = []
-        logger.debug("Filtering items for section: %s", section)
+        logger.info("Filtering items for section: %s", section)
         for item in items:
             if not item.source.width or not item.source.height or item.source.width < 0 or item.source.height < 0:
-                logger.debug("Skipping item due to invalid dimensions: %s", item.source.sid)
+                logger.info("Skipping item due to invalid dimensions: %s", item.source.sid)
                 continue
 
-            logger.debug("Calculating minimum legible scale for item: %s", item.source.sid)
+            logger.info("Calculating minimum legible scale for item: %s", item.source.sid)
             max_scale = physical_scale * min(
                 section_ar["width"] / item.source.width,
                 section_ar["height"] / item.source.height,
             )
             min_scale = minimum_height / item.source.height
             if max_scale < min_scale:
-                logger.debug("Skipping item below minimum physical height: %s", item.source.sid)
+                logger.info("Skipping item below minimum physical height: %s", item.source.sid)
                 continue
             scale = max_scale
             best = None
@@ -989,12 +989,12 @@ SELECT t.content
             )
             preview: bytes = b""
             if is_svg:
-                logger.debug("Item is SVG: %s", item.source.sid)
+                logger.info("Item is SVG: %s", item.source.sid)
                 if generated_preview is not None:
-                    logger.debug("Using generated preview for item: %s", item.source.sid)
+                    logger.info("Using generated preview for item: %s", item.source.sid)
                     preview = generated_preview
                 else:
-                    logger.debug("Generating preview for SVG item: %s", item.source.sid)
+                    logger.info("Generating preview for SVG item: %s", item.source.sid)
                     data = await content.store().source_file(uid, item.source.sid)
                     if not data:
                         raise ValueError("Source file not found.")
@@ -1004,19 +1004,19 @@ SELECT t.content
                          "--keep-aspect-ratio", "--format", "png"],
                         data[0], "install librsvg",
                     )
-                logger.debug("Preview generated for SVG item: %s", item.source.sid)
+                logger.info("Preview generated for SVG item: %s", item.source.sid)
             while True:
-                logger.debug("Evaluating legibility for item: %s at scale: %s", item.source.sid, scale)
+                logger.info("Evaluating legibility for item: %s at scale: %s", item.source.sid, scale)
                 if is_svg:
                     legible = await run_in_threadpool(
                         is_legible_at_scale, item.source, scale, preview
                     )
                     showing = item.source
                 else:
-                    logger.debug("Calculating scaled dimensions for item: %s at scale: %s", item.source.sid, scale)
+                    logger.info("Calculating scaled dimensions for item: %s at scale: %s", item.source.sid, scale)
                     scaled_height = item.source.height * scale
                     scaled_width = item.source.width * scale
-                    logger.debug("Checking for existing upscaled version for item: %s at scale: %s", item.source.sid, scale)
+                    logger.info("Checking for existing upscaled version for item: %s at scale: %s", item.source.sid, scale)
                     cur.execute("""
 SELECT *
   FROM source
@@ -1027,7 +1027,7 @@ ORDER BY width DESC
 """, (scaled_width, scaled_height, item.source.sid))
                     existing = cur.fetchone()
                     if existing:
-                        logger.debug("Found existing upscaled version for item: %s at scale: %s", item.source.sid, scale)
+                        logger.info("Found existing upscaled version for item: %s at scale: %s", item.source.sid, scale)
                         data = await content.store().source_file(uid, existing.sid)
                         if not data:
                             raise ValueError("Source file not found.")
@@ -1036,7 +1036,7 @@ ORDER BY width DESC
                             is_legible_at_scale, item.source, scale, data[0]
                         )
                     else:
-                        logger.debug("No existing upscaled version found for item: %s at scale: %s", item.source.sid, scale)
+                        logger.info("No existing upscaled version found for item: %s at scale: %s", item.source.sid, scale)
                         data = await content.store().source_file(uid, item.source.sid)
                         if not data:
                             raise ValueError("Source file not found.")
@@ -1255,7 +1255,7 @@ async def autofit(
     on_event: OptimizationEvents | None = None,
 ):
     """Optimize an isolated preview and atomically persist a feasible native patch."""
-    logger.debug("Starting autofit optimization for pid: %s, uid: %s", pid, uid)
+    logger.info("Starting autofit optimization for pid: %s, uid: %s", pid, uid)
     store = posters.store()
     snapshot = snapshot or await store.optimization_snapshot(uid, pid)
     if snapshot is None:
@@ -1269,7 +1269,7 @@ async def autofit(
         sections = await _preview_sections(context)
         original, _ = await store.content(uid, pid)
         original = dict(original)
-        logger.debug("Retrieved original content for pid: %s, uid: %s", pid, uid)
+        logger.info("Retrieved original content for pid: %s, uid: %s", pid, uid)
         metadata = await context.evaluate("""() => ({
             template: document.getElementById('layout').dataset.template,
             geometry: JSON.parse(document.getElementById('layout').dataset.initialGeometry),
@@ -1277,7 +1277,7 @@ async def autofit(
             sections: Object.fromEntries([...document.querySelectorAll('#layout .section')]
                 .map(section => [section.id, section.querySelector('.content').dataset.section]))
         })""")
-        logger.debug("Retrieved metadata for pid: %s, uid: %s", pid, uid)
+        logger.info("Retrieved metadata for pid: %s, uid: %s", pid, uid)
         if await store.optimization_snapshot(uid, pid) != snapshot:
             raise HTTPException(409, "The poster changed before optimization. Retry with a fresh layout.")
         if metadata.get("baseline") is None:
@@ -1285,11 +1285,11 @@ async def autofit(
         changed = {which for which, value in sections.items() if value != metadata["baseline"].get(which)}
         canonical = dict(original)
         canonical.update({which: sections[which] for which in changed})
-        logger.debug("Updated canonical content for changed sections for pid: %s, uid: %s", pid, uid)
+        logger.info("Updated canonical content for changed sections for pid: %s, uid: %s", pid, uid)
         evaluator = NativeEvaluator(_OptimizerPage(context))
         if on_event is not None:
             await on_event({"type": "progress", "stage": "legibility"})
-        logger.debug("Starting legibility evaluation for pid: %s, uid: %s", pid, uid)
+        logger.info("Starting legibility evaluation for pid: %s, uid: %s", pid, uid)
         settings = settings or await _optimization_settings(evaluator, uid=uid, pid=pid)
 
         def search():
@@ -1307,18 +1307,18 @@ async def autofit(
 
         if on_event is not None:
             await on_event({"type": "progress", "stage": "search"})
-        logger.debug("Starting search for optimal layout for pid: %s, uid: %s", pid, uid)
+        logger.info("Starting search for optimal layout for pid: %s, uid: %s", pid, uid)
         result = await run_in_threadpool(search)
         result["saved"] = False
         if not result["feasible"]:
             logger.warning("No feasible optimization for poster %s: %s", pid, result["violations"])
-            logger.debug("Ending search for optimal layout for pid: %s, uid: %s", pid, uid)
+            logger.info("Ending search for optimal layout for pid: %s, uid: %s", pid, uid)
             return result
         patch = result["patch"]
         if on_event is not None:
             await on_event({"type": "progress", "stage": "save"})
         sources = await content.store().graphic_sources(uid, pid)
-        logger.debug("Applying optimized sections for pid: %s, uid: %s", pid, uid)
+        logger.info("Applying optimized sections for pid: %s, uid: %s", pid, uid)
         updated = _optimized_sections(canonical, patch, metadata["sections"], sources, changed=changed)
         saved = await store.save_optimization(
             uid, pid, metadata["template"], snapshot,
@@ -1329,12 +1329,12 @@ async def autofit(
         )
         if not saved:
             raise HTTPException(409, "The poster changed during optimization. No optimization was saved.")
-        logger.debug("Optimization saved for pid: %s, uid: %s", pid, uid)
+        logger.info("Optimization saved for pid: %s, uid: %s", pid, uid)
         result["saved"] = True
         return result
 
 async def autoposter(pid: int, *, uid: int, on_event: OptimizationEvents | None = None):
-    logger.debug("Starting autoposter for pid: %s, uid: %s", pid, uid)
+    logger.info("Starting autoposter for pid: %s, uid: %s", pid, uid)
     if on_event is not None:
         await on_event({"type": "progress", "stage": "preview"})
     poster = await posters.store().get(uid, pid)
@@ -1354,12 +1354,12 @@ async def autoposter(pid: int, *, uid: int, on_event: OptimizationEvents | None 
         layout_analysis["_uid"] = uid
         layout_analysis["_pid"] = pid
         layout_analysis["_page"] = page
-        logger.debug("Analyzed layout for pid: %s, uid: %s", pid, uid)
+        logger.info("Analyzed layout for pid: %s, uid: %s", pid, uid)
 
         for section in ("Results", "Methods"):
             if not wants_graphic(layout_analysis, section.casefold()):
                 continue
-            logger.debug("Wants graphic for '%s' section for pid: %s, uid: %s", section, pid, uid)
+            logger.info("Wants graphic for '%s' section for pid: %s, uid: %s", section, pid, uid)
             try:
                 suitable_graphic = await find_suitable_graphic(
                     layout_analysis, section, optimization=optimization,
@@ -1370,11 +1370,11 @@ async def autoposter(pid: int, *, uid: int, on_event: OptimizationEvents | None 
                 logger.warning("Could not find a suitable graphic for '%s' section for pid: %s, uid: %s", section, pid, uid)
                 continue
             else:
-                logger.debug("####################### Found suitable graphic %s for '%s' section for pid: %s, uid: %s", suitable_graphic[0][0].get("sid") if isinstance(suitable_graphic[0][0], dict) else getattr(suitable_graphic[0][0], "sid", None), section, pid, uid)
+                logger.info("####################### Found suitable graphic %s for '%s' section for pid: %s, uid: %s", suitable_graphic[0][0].get("sid") if isinstance(suitable_graphic[0][0], dict) else getattr(suitable_graphic[0][0], "sid", None), section, pid, uid)
 
             for index, (candidate, scale) in enumerate(suitable_graphic):
                 sid = candidate.get("sid") if isinstance(candidate, dict) else getattr(candidate, "sid", None)
-                logger.debug(
+                logger.info(
                     "Graphic candidate pid=%s uid=%s section=%s sid=%s scale=%s selected=%s",
                     pid, uid, section, sid, scale, index == 0,
                 )
@@ -1388,7 +1388,7 @@ async def autoposter(pid: int, *, uid: int, on_event: OptimizationEvents | None 
                 {"boundary_id": candidate["boundary_id"], "score": candidate["score"]}
                 for candidate in ip.get("candidates", [])
             ]
-            logger.debug(
+            logger.info(
                 "Graphic placement pid=%s uid=%s section=%s sid=%s recommended=%s preferred_boundary=%s scores=%s",
                 pid, uid, section, sid, ip["placement_recommended"], ip.get("preferred_boundary"), scores,
             )
@@ -1407,7 +1407,7 @@ async def autoposter(pid: int, *, uid: int, on_event: OptimizationEvents | None 
             if width is None:
                 logger.warning("Graphic pid=%s uid=%s section=%s sid=%s insertion failed", pid, uid, section, sid)
             else:
-                logger.debug("Graphic fitted pid=%s uid=%s section=%s sid=%s width=%s", pid, uid, section, sid, width)
+                logger.info("Graphic fitted pid=%s uid=%s section=%s sid=%s width=%s", pid, uid, section, sid, width)
         result = await autofit(pid, page, uid=uid, snapshot=optimization.fingerprint, on_event=on_event)
 
     if on_event is not None:

@@ -52,8 +52,9 @@ editor viewport resize with the panel.
 - PostgreSQL 14 or newer, with the pgvector extension
 - A database role that can create tables, indexes, functions, and types
 
-Application logs default to `INFO`. Set `LOG_LEVEL` (for example, `warning`) to
-change their level. The Docker startup command also uses it for Uvicorn logs.
+Application logs include a timestamp and default to `INFO`. Set `LOG_LEVEL` (for
+example, `warning`) to change their level. The Docker startup command also uses
+it for Uvicorn logs.
 
 Homebrew's pgvector is built only for PostgreSQL 17 and 18. For PostgreSQL 14,
 build it from source and load the schema:

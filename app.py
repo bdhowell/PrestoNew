@@ -14,10 +14,16 @@ from fastapi.staticfiles import StaticFiles
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
-logging.basicConfig(
-    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
-    format="%(levelname)s: %(name)s: %(message)s",
-)
+log_level = os.environ.get("LOG_LEVEL", "INFO").upper()
+log_format = "%(asctime)s %(levelname)s: %(name)s: %(message)s"
+log_date_format = "%Y-%m-%d %H:%M:%S"
+root_logger = logging.getLogger()
+if root_logger.handlers:
+    root_logger.setLevel(log_level)
+    for handler in root_logger.handlers:
+        handler.setFormatter(logging.Formatter(log_format, datefmt=log_date_format))
+else:
+    logging.basicConfig(level=log_level, format=log_format, datefmt=log_date_format)
 
 import editing
 import layout
