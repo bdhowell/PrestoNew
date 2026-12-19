@@ -32,6 +32,7 @@ standard disk fall within the free tier; Cloud Run scales to zero.
 | `sharing-encryption-key` | seed script (random Fernet key) | `SHARING_ENCRYPTION_KEY` |
 | `openai-api-key` | seed script (prompt) | `OPENAI_API_KEY` |
 | `docling-service-api-key` | seed script (prompt) | `DOCLING_SERVICE_API_KEY` |
+| `smtp-password` | by hand (Resend API key, sending access to posteralchemy.ai) | `SMTP_PASSWORD` |
 | `database-url` | Terraform (generated password) | `DATABASE_URL` |
 | `redis-url` | Terraform (generated password) | `REDIS_URL`, `MEMORYSTORE_REDIS_URL` |
 | `presto-redis-password` | Terraform | read by the Redis VM at boot |
@@ -147,8 +148,8 @@ gcloud, then add it to `modules/domain` with an import block.
 
 ## Notes and limits
 
-- `MAIL_BACKEND=console` logs emails (including account verification links)
-  instead of sending them. Cloud Run blocks port 25; use a provider on 587.
+- Email is sent through Resend's SMTP relay on port 587 (Cloud Run blocks
+  port 25). Incoming mail to the domain is forwarded by ImprovMX.
 - Cloud Run caps HTTP/1 request bodies at 32 MiB, so upload limits are set to 30 MB.
 - `max_instances = 2` and concurrency 10 keep the app within db-f1-micro's
   ~25 connections, since the app opens a connection per operation.
