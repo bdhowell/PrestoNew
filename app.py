@@ -18,6 +18,7 @@ import editing
 import layout
 import magic
 from content import SourceFiles
+from hosts import CanonicalHostMiddleware
 from identity import identity_context
 from memory import memory_context
 from posters import poster_context
@@ -58,6 +59,8 @@ app.add_middleware(
     RedisSessionMiddleware, store=configured_session_store(),
     secure=secure_cookie == "true",
 )
+# Added last so it runs first: www requests redirect before any session work.
+app.add_middleware(CanonicalHostMiddleware)
 mimetypes.add_type("text/javascript", ".does")
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(wikkit.router)
