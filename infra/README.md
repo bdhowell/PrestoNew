@@ -128,10 +128,19 @@ terraform apply -replace=module.redis.google_compute_instance.redis
 ```
 To upgrade Redis itself, change `redis_image_tag` and replace the VM the same way.
 
-**Custom domain:** map it with
-`gcloud beta run domain-mappings create --service presto --domain app.example.com --region us-central1`,
-add the DNS records it prints, then set `public_base_url` in
-`envs/prod/terraform.tfvars`.
+**Custom domain:** `posteralchemy.ai` is registered at Namecheap, whose name
+servers point at the Cloud DNS zone `posteralchemy` (see `terraform output
+domain_name_servers`). `modules/domain` manages the zone, the Cloud Run domain
+mappings for the apex and `www`, the records those mappings need, and the apex
+TXT values (`domain_txt_records`); add others, such as email DKIM records, with
+`domain_extra_records`. The app redirects `www` to the apex (`hosts.py`).
+
+A mapping can only be created by an account that is a verified owner of the
+domain in Google Search Console, and the deploy service account is not one. The
+existing mappings were created with `gcloud beta run domain-mappings create` and
+imported (`envs/prod/imports.tf`); they are protected with `prevent_destroy`.
+To map another host, verify ownership as a project owner, create the mapping with
+gcloud, then add it to `modules/domain` with an import block.
 
 **Budget:** set `billing_account` (and optionally `budget_alert_emails`) in
 `bootstrap/terraform.tfvars` and apply bootstrap.
