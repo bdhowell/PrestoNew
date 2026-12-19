@@ -82,3 +82,21 @@ variable "plan_service_account" {
   type        = string
   default     = null
 }
+
+variable "domain" {
+  description = "Custom apex domain mapped to the service (with www), with DNS in Cloud DNS. Null for none."
+  type        = string
+  default     = null
+}
+
+variable "domain_txt_records" {
+  description = "TXT values for the apex (Search Console verification, SPF)."
+  type        = list(string)
+  default     = []
+}
+
+variable "domain_extra_records" {
+  description = "Other DNS records keyed by \"<name> <type>\" (name relative to the domain, \"@\" for the apex)."
+  type        = map(list(string))
+  default     = {}
+}

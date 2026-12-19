@@ -27,3 +27,7 @@ output "sources_bucket" {
 output "redis_instance" {
   value = "${module.redis.instance_name} (${module.redis.zone})"
 }
+
+output "domain_name_servers" {
+  value = one(module.domain[*].name_servers)
+}
