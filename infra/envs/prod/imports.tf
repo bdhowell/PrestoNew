@@ -28,3 +28,14 @@ import {
   to = module.domain[0].google_dns_record_set.extra["@ MX"]
   id = "projects/presto-516720/managedZones/posteralchemy/rrsets/posteralchemy.ai./MX"
 }
+
+import {
+  for_each = {
+    "resend._domainkey TXT" = "resend._domainkey.posteralchemy.ai./TXT"
+    "send CNAME"            = "send.posteralchemy.ai./CNAME"
+    "rsend CNAME"           = "rsend.posteralchemy.ai./CNAME"
+    "_dmarc TXT"            = "_dmarc.posteralchemy.ai./TXT"
+  }
+  to = module.domain[0].google_dns_record_set.extra[each.key]
+  id = "projects/presto-516720/managedZones/posteralchemy/rrsets/${each.value}"
+}

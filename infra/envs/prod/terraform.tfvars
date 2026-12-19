@@ -18,6 +18,12 @@ domain_txt_records = [
 domain_extra_records = {
   # Incoming mail: ImprovMX forwards addresses at the domain (e.g. scott@) to Gmail.
   "@ MX" = ["10 mx1.improvmx.com.", "20 mx2.improvmx.com."]
+
+  # Outgoing mail through Resend: DKIM key, bounce/SPF subdomains, DMARC.
+  "resend._domainkey TXT" = ["\"p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDpmgl43X2TPgLH38UFYc+bWhhO4a6mSFexquQhVhm/8YV1FgFKF6mYIGdFhKB8DgZVm3QzA6PcnxdqFlr2/dLNZQIpWPelTlLma0nzECG6yXmG5FvEnHNy2f5bjIOo1VqJLcYBtSag8dDgbx/ImSNJO4Ij0OQC6ELAVowqIYDpbwIDAQAB\""]
+  "send CNAME"            = ["send.forge.rmta.net."]
+  "rsend CNAME"           = ["rsend.forge.rmta.net."]
+  "_dmarc TXT"            = ["\"v=DMARC1; p=none;\""]
 }
 
 # Hand-managed secrets (containers created by infra/bootstrap; values added with
@@ -27,7 +33,8 @@ manual_secret_env = {
   SHARING_ENCRYPTION_KEY  = "sharing-encryption-key"
   OPENAI_API_KEY          = "openai-api-key"
   DOCLING_SERVICE_API_KEY = "docling-service-api-key"
-  # SMTP_PASSWORD         = "smtp-password"
+  # A Resend API key with sending access to posteralchemy.ai only.
+  SMTP_PASSWORD = "smtp-password"
 }
 
 # Non-secret settings (see the tracked ENV template for the full list).
@@ -37,14 +44,14 @@ app_env = {
   APPLICATION_NAME = "AutoPoster"
   LOG_LEVEL        = "info"
 
-  # Console mail logs messages (including verification links) instead of sending.
-  # Switch to smtp once a provider is chosen; Cloud Run blocks outbound port 25.
-  MAIL_BACKEND = "console"
-  MAIL_FROM    = "wikkit@localhost"
-  # SMTP_HOST     = "smtp.example.com"
-  # SMTP_PORT     = "587"
-  # SMTP_USERNAME = "apikey"
-  # SMTP_SECURITY = "starttls"
+  # Mail goes through Resend's SMTP relay (Cloud Run blocks outbound port 25).
+  # The domain's DKIM, SPF (send/rsend) and DMARC records are in domain_extra_records.
+  MAIL_BACKEND  = "smtp"
+  MAIL_FROM     = "AutoPoster <wikkit@posteralchemy.ai>"
+  SMTP_HOST     = "smtp.resend.com"
+  SMTP_PORT     = "587"
+  SMTP_USERNAME = "resend"
+  SMTP_SECURITY = "starttls"
 
   # Seconds of inactivity before sign-out (requests and user activity renew it).
   SESSION_MAX_AGE   = "7200"
