@@ -5,8 +5,9 @@ zone       = "us-central1-a"
 # From `terraform output plan_service_account` in infra/bootstrap.
 plan_service_account = "github-plan@presto-516720.iam.gserviceaccount.com"
 
-# Set once a custom domain is mapped; until then the run.app URL is used.
-# public_base_url = "https://app.example.com"
+# The custom domain, mapped to the presto service (apex and www) with
+# `gcloud beta run domain-mappings`; DNS is in the Cloud DNS zone `posteralchemy`.
+public_base_url = "https://posteralchemy.ai"
 
 # Hand-managed secrets (containers created by infra/bootstrap; values added with
 # infra/scripts/seed-secrets.sh). Every secret listed here must have a version.
