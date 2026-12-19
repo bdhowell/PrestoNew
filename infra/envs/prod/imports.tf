@@ -23,3 +23,8 @@ import {
   to = module.domain[0].google_dns_record_set.txt[0]
   id = "projects/presto-516720/managedZones/posteralchemy/rrsets/posteralchemy.ai./TXT"
 }
+
+import {
+  to = module.domain[0].google_dns_record_set.extra["@ MX"]
+  id = "projects/presto-516720/managedZones/posteralchemy/rrsets/posteralchemy.ai./MX"
+}

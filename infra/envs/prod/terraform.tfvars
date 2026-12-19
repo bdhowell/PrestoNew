@@ -12,7 +12,13 @@ public_base_url = "https://posteralchemy.ai"
 domain_txt_records = [
   # Search Console ownership for the project owner account.
   "google-site-verification=DG1ccZt65EieC_pe6LSkeoLh0NM-pwjFkbEviUFVU8g",
+  # The domain's only SPF record: add other senders (e.g. SMTP2GO) as includes here.
+  "v=spf1 include:spf.improvmx.com ~all",
 ]
+domain_extra_records = {
+  # Incoming mail: ImprovMX forwards addresses at the domain (e.g. scott@) to Gmail.
+  "@ MX" = ["10 mx1.improvmx.com.", "20 mx2.improvmx.com."]
+}
 
 # Hand-managed secrets (containers created by infra/bootstrap; values added with
 # infra/scripts/seed-secrets.sh). Every secret listed here must have a version.
