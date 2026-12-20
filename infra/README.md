@@ -5,13 +5,29 @@ Project `presto-516720`, region `us-central1`. Terraform state lives in
 Federation (no service-account keys).
 
 ```
-Internet ──▶ Cloud Run "presto" (0–2 instances, 2 vCPU / 4 GiB, session affinity)
-               │  /cloudsql socket ──▶ Cloud SQL Postgres 17 (db-f1-micro, pgvector)
-               │  Direct VPC egress (private ranges only)
-               │        └──▶ Redis 7.4 on e2-micro VM, 10.10.0.10 (sessions, edit leases)
-               └─ GCS bucket presto-516720-sources (uploaded sources)
+posteralchemy.ai, www (Cloud DNS zone "posteralchemy", Cloud Run domain mappings,
+  │                    Google-managed TLS; www redirects to the apex)
+  ▼
+Cloud Run "presto" (0–2 instances, 2 vCPU / 4 GiB, session affinity)
+  │  /cloudsql socket ──▶ Cloud SQL Postgres 17 (db-f1-micro, pgvector, 7 daily backups)
+  │  Direct VPC egress (private ranges only)
+  │        └──▶ Redis 7.4 on e2-micro VM, 10.10.0.10 (sessions, edit leases)
+  ├─ GCS bucket presto-516720-sources (uploaded sources)
+  └─ internet ──▶ OpenAI, IBM Docling SaaS, Resend SMTP
 Cloud Run job "presto-migrate" runs schema/migrate.py before each release.
+Images live in Artifact Registry; secrets in Secret Manager.
 ```
+
+External services (configured in `envs/prod/terraform.tfvars` `app_env`, keys in
+Secret Manager):
+
+| Service | Used for | Notes |
+|---|---|---|
+| OpenAI | generation, summarization, embeddings | `OPENAI_MODEL`, `SUMMARIZATION_MODEL`, `OPENAI_EMBEDDING` |
+| IBM Docling SaaS | parsing uploaded documents | `DOCLING_SERVICE_URL`; formula enrichment off (`DOCLING_ENABLE_ENRICHMENT=false`) |
+| Resend | outgoing mail from `wikkit@posteralchemy.ai` | SMTP on 587 with STARTTLS; DKIM, `send`/`rsend` and DMARC (`p=none`) records in `domain_extra_records` |
+| ImprovMX | incoming mail forwarding | MX and SPF records in Terraform; forwarding rules set in ImprovMX |
+| Namecheap | domain registration | name servers point at Cloud DNS |
 
 | Path | Applied by | Contents |
 |---|---|---|
@@ -20,9 +36,36 @@ Cloud Run job "presto-migrate" runs schema/migrate.py before each release.
 | `modules/` | | building blocks used by `envs/prod` |
 | `scripts/seed-secrets.sh` | a human | adds values to hand-managed secrets |
 
-Expected cost at low traffic: roughly $10–15/month, almost all Cloud SQL
-(db-f1-micro ≈ $9, 10 GB SSD ≈ $1.70, backups). The e2-micro VM and its 11 GB of
-standard disk fall within the free tier; Cloud Run scales to zero.
+## Cost
+
+Estimated monthly spend at minimal usage, from us-central1 list prices (December
+2026) and the sizes configured here. Check the Billing console for actual figures.
+
+| Item | Monthly | Notes |
+|---|---|---|
+| Cloud SQL db-f1-micro | ~$7.70 | always on; cannot scale to zero |
+| Cloud SQL 10 GB SSD + 7 backups | ~$2 | storage auto-grows |
+| Redis VM (e2-micro, 10 + 1 GB pd-standard) | $0 or ~$6.50 | free only if it is the billing account's one free-tier e2-micro |
+| Cloud Run service and job | ~$0 | scales to zero; light use stays in the free tier |
+| Cloud DNS zone | ~$0.20 | plus negligible query charges |
+| Artifact Registry | ~$0–0.30 | cleanup policies keep storage flat |
+| Secret Manager, GCS, logging, egress | < $0.50 | mostly free tier |
+| **GCP total** | **~$10–12** | ~$17–19 if the VM is not free-tier |
+
+Outside GCP: OpenAI and the IBM Docling SaaS are billed per use (OpenAI is likely
+the largest variable cost); Resend is free up to 3,000 emails/month (100/day);
+ImprovMX's forwarding is free; the `.ai` domain renews at Namecheap for roughly
+$70–100/year.
+
+What would raise the GCP bill:
+
+- `min_instance_count = 1` to avoid cold starts: ≈ $30–60/month more for an
+  always-on 2 vCPU / 4 GiB instance.
+- A larger database tier (`db-g1-small` ≈ $25/month) or `REGIONAL` availability
+  (about double).
+- Sustained traffic beyond Cloud Run's free tier.
+
+No budget alert is active yet; see **Budget** under Operations to enable one.
 
 ## Secrets
 
