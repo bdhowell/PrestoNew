@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from uvicorn.logging import AccessFormatter
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -24,11 +25,17 @@ logging.basicConfig(
     format=LOG_FORMAT, datefmt=LOG_TIME_FORMAT,
 )
 # Uvicorn sets up its own loggers before importing the app; give them times too.
-for _name in ("uvicorn", "uvicorn.access"):
-    for _handler in logging.getLogger(_name).handlers:
-        _handler.setFormatter(logging.Formatter(
-            LOG_FORMAT.replace("%(name)s: ", ""), datefmt=LOG_TIME_FORMAT,
-        ))
+# Its access formatter is kept, as it is what adds the status text ("200 OK").
+for _handler in logging.getLogger("uvicorn").handlers:
+    _handler.setFormatter(logging.Formatter(
+        LOG_FORMAT.replace("%(name)s: ", ""), datefmt=LOG_TIME_FORMAT,
+    ))
+for _handler in logging.getLogger("uvicorn.access").handlers:
+    _handler.setFormatter(AccessFormatter(
+        LOG_FORMAT.replace("%(name)s: %(message)s",
+                           '%(client_addr)s - "%(request_line)s" %(status_code)s'),
+        datefmt=LOG_TIME_FORMAT, use_colors=False,
+    ))
 # HTTP clients log every request at info level, and docling_core logs a
 # deprecation notice for every picture.
 for _noisy in ("httpx", "httpx2", "httpcore", "docling_core"):
