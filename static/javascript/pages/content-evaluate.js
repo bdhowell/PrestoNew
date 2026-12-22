@@ -25,7 +25,7 @@
     let total = 0;
     let completed = 0;
     let processing = null;
-    let processingTime = 0;
+    let evaluationStarted = 0;
     let resizePointer = null;
     class EvaluationInterruptedError extends Error {}
     function rethrowConnectionError(error) {
@@ -199,12 +199,12 @@
             total = event.total;
             completed = 0;
             processing = null;
-            processingTime = 0;
+            evaluationStarted = performance.now();
             progress.hidden = total === 0;
             if (total > 0) {
                 meter.max = total;
                 meter.value = completed;
-                estimateRemaining(total * 20);
+                estimateRemaining(event.estimate_seconds ?? total * 20);
                 timer = setInterval(updateCountdown, 1000);
             }
             if (event.total > 0) {
@@ -230,7 +230,7 @@
             );
             window.wikkit.execute({does: "redirect", payload: "/conferences/query"});
         } else if (event.type === "progress") {
-            processing = {index: event.current, started: performance.now()};
+            processing = {index: event.current};
             status.textContent = `I am reviewing image ${event.current} of ${event.total}.`;
             const response = [
                 'I&rsquo;m reviewing graphic',
@@ -248,11 +248,13 @@
             results.set(event.source.sid, event);
             render(event);
             if (processing !== null) {
-                processingTime += performance.now() - processing.started;
+                // Several graphics are evaluated at once, so estimate from the
+                // elapsed time rather than the time each one took.
                 completed = processing.index;
                 processing = null;
                 meter.value = completed;
-                estimateRemaining(processingTime / completed / 1000 * (total - completed));
+                const elapsed = (performance.now() - evaluationStarted) / 1000;
+                estimateRemaining(elapsed / completed * (total - completed));
             }
         } else if (event.type === "error") {
             throw new Error(event.detail);

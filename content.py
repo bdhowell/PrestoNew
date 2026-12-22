@@ -281,6 +281,7 @@ class GraphicEvaluationSource:
     type: str = "png"
     table_html: str = ""
     dpi: float | None = None
+    exact_latex: str | None = None  # a formula's LaTeX from the paper's arXiv source
 
     @property
     def category(self) -> str:
@@ -1127,7 +1128,10 @@ class SourceStore(PosterStore):
                 "AND root.parent IS NULL AND root.kind NOT IN ('thumbnail', 'qrcode')), "
                 "(SELECT max(section.updated) FROM section "
                 "WHERE section.pid = s.pid AND section.which IN "
-                "('materials and methods', 'results')), s.updated, s.text, s.dpi "
+                "('materials and methods', 'results')), s.updated, s.text, s.dpi, "
+                "(SELECT exact.text FROM source exact WHERE exact.pid = s.pid AND exact.parent = s.sid "
+                "AND exact.kind = 'math expression' AND exact.filename LIKE %s "
+                "AND nullif(btrim(exact.text), '') IS NOT NULL ORDER BY exact.sid LIMIT 1) "
                 "FROM source s JOIN poster p USING (pid) "
                 "LEFT JOIN source parent ON parent.sid = s.parent "
                 "LEFT JOIN assessment a ON a.sid = s.sid "
@@ -1137,7 +1141,7 @@ class SourceStore(PosterStore):
                 "AND s.mimetype IN ('image/png', 'image/jpeg') "
                 "AND s.kind NOT IN ('thumbnail', 'qrcode') "
                 "ORDER BY (s.parent IS NOT NULL), s.sid, a.section",
-                (*MATH_EXPRESSIONS_PARAMS, uid, pid),
+                (*MATH_EXPRESSIONS_PARAMS, f"{EXACT_MATH_FILENAME_PREFIX}%", uid, pid),
             )
             rows = await cursor.fetchall()
 
@@ -1191,7 +1195,7 @@ class SourceStore(PosterStore):
                 row[0], row[1], row[2], row[3], evaluation, row[6],
                 source_type,
                 clean_graphic_table(row[19] or "") if source_type == "tables" else "",
-                row[20],
+                row[20], row[21],
             ))
         return graphics
 

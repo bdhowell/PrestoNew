@@ -17,10 +17,18 @@ load_dotenv(BASE_DIR / ".env")
 
 # Without this only warnings reach the console (and Cloud Logging): the
 # application's own info messages, such as arXiv formula matches, are dropped.
+LOG_FORMAT = "%(asctime)s.%(msecs)03d %(levelname)s %(name)s: %(message)s"
+LOG_TIME_FORMAT = "%H:%M:%S"
 logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "info").strip().upper(),
-    format="%(levelname)s %(name)s: %(message)s",
+    format=LOG_FORMAT, datefmt=LOG_TIME_FORMAT,
 )
+# Uvicorn sets up its own loggers before importing the app; give them times too.
+for _name in ("uvicorn", "uvicorn.access"):
+    for _handler in logging.getLogger(_name).handlers:
+        _handler.setFormatter(logging.Formatter(
+            LOG_FORMAT.replace("%(name)s: ", ""), datefmt=LOG_TIME_FORMAT,
+        ))
 # HTTP clients log every request at info level, and docling_core logs a
 # deprecation notice for every picture.
 for _noisy in ("httpx", "httpx2", "httpcore", "docling_core"):
