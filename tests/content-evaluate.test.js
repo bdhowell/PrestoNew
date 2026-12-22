@@ -20,7 +20,7 @@ function node() {
     };
 }
 
-async function evaluate(suitableCount) {
+async function evaluate(suitableCount, classification = "figure") {
     const nodes = {
         "#evaluation-poster": {...node(), textContent: '{"pid":1}'},
         "#evaluation-status": node(),
@@ -45,7 +45,7 @@ async function evaluate(suitableCount) {
             type: "result",
             source: {sid: index, category: "uploaded", filename: `image${index}.png`},
             evaluation: {
-                image_analysis: {description: "", classification: "figure"},
+                image_analysis: {description: "", classification},
                 evaluations: {materials_and_methods: section, results: section},
             },
         };
@@ -104,4 +104,27 @@ test("numberToWords returns text for counts above 20 and supports spelling them 
     vm.runInContext(common, context);
     assert.equal(context.numberToWords(21), "21");
     assert.equal(context.numberToWords(21, false), "twenty one");
+});
+
+test("an equation below the rating bar is labelled supporting, other graphics not suitable", async () => {
+    for (const [classification, text, className] of [
+        ["math expression", "A supporting equation, not one of the key ones.", "evaluation-verdict supporting"],
+        ["figure", "Not suitable for the poster.", "evaluation-verdict not-suitable"],
+    ]) {
+        const {nodes, errors} = await evaluate(0, classification);
+        assert.deepEqual(errors, []);
+        const verdict = nodes["#evaluation-summary"].children.find(child => child.className?.startsWith("evaluation-verdict"));
+        assert.equal(verdict.textContent, text);
+        assert.equal(verdict.className, className);
+    }
+});
+
+test("the completion summary counts supporting equations separately", async () => {
+    const {nodes, messages, errors} = await evaluate(2, "math expression");
+    assert.deepEqual(errors, []);
+    assert.equal(nodes["#evaluation-status"].textContent,
+        "Graphic review complete: two suitable, one supporting equation, and zero not suitable.");
+    assert.ok(messages.some(message => message.includes(
+        "Two may be useful for your poster; one is a supporting equation, not among the key ones.</p>")));
+    assert.ok(!messages.some(message => message.includes("not suitable because")));
 });

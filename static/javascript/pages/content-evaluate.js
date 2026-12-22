@@ -126,6 +126,15 @@
         ].some(rating => ratings.indexOf(rating) >= threshold);
     }
 
+    // An evaluated equation that misses the rating bar is fine, just not one of
+    // the paper's key equations; "not suitable" would suggest something is wrong.
+    function verdict(item) {
+        if (suitable(item.evaluation, item.complexity, item.legibility)) return "suitable";
+        if (item.evaluation?.image_analysis.classification === "math expression"
+            && !item.complexity?.too_complex && !item.legibility?.below_threshold) return "supporting";
+        return "not-suitable";
+    }
+
     function render(item) {
         const isSuitable = suitable(item.evaluation, item.complexity, item.legibility);
         const evaluation = item.evaluation;
@@ -145,11 +154,13 @@
                 : typeof metric?.score === "number" ? `${(metric.score * 100).toFixed(1)}%` : "not available";
             summary.append(element("p", `${label}: ${score}`));
         }
-        summary.append(element(
-            "p",
-            isSuitable ? "Suitable for the poster." : "Not suitable for the poster.",
-            `evaluation-verdict ${isSuitable ? "suitable" : "not-suitable"}`,
-        ));
+        const kind = verdict(item);
+        const label = {
+            suitable: "Suitable for the poster.",
+            supporting: "A supporting equation, not one of the key ones.",
+            "not-suitable": "Not suitable for the poster.",
+        }[kind];
+        summary.append(element("p", label, `evaluation-verdict ${kind}`));
         if (item.source.type === "tables" && item.source.table_html) {
             const table = element("div", "", "graphic-table");
             table.innerHTML = item.source.table_html;
@@ -262,12 +273,20 @@
         } else if (event.type === "complete") {
             stopCountdown();
             terminalEventReceived = true;
-            const count = [...results.values()].filter(item =>
-                suitable(item.evaluation, item.complexity, item.legibility)).length;
-            const unsuitable = results.size - count;
-            status.textContent = `Graphic review complete: ${numberToWords(count)} suitable and ${numberToWords(unsuitable)} not suitable.`;
+            const verdicts = [...results.values()].map(verdict);
+            const count = verdicts.filter(kind => kind === "suitable").length;
+            const supporting = verdicts.filter(kind => kind === "supporting").length;
+            const unsuitable = verdicts.length - count - supporting;
+            const supportingText = `${numberToWords(supporting)} ${supporting === 1
+                ? "is a supporting equation" : "are supporting equations"}, not among the key ones`;
+            const unsuitableText = `${numberToWords(unsuitable)} are not suitable because of relevance, image complexity, or legibility`;
+            status.textContent = supporting
+                ? `Graphic review complete: ${numberToWords(count)} suitable, ${numberToWords(supporting)} supporting `
+                    + `equation${supporting === 1 ? "" : "s"}, and ${numberToWords(unsuitable)} not suitable.`
+                : `Graphic review complete: ${numberToWords(count)} suitable and ${numberToWords(unsuitable)} not suitable.`;
             completionMessage = `<p>I&rsquo;ve finished reviewing your graphics. ${capitalizeFirstLetter(numberToWords(count))} may be useful for your poster; `
-                + `${numberToWords(unsuitable)} are not suitable because of relevance, image complexity, or legibility.</p>`;
+                + [...(supporting ? [supportingText] : []), ...(unsuitable || !supporting ? [unsuitableText] : [])].join("; ")
+                + ".</p>";
         }
     }
 
