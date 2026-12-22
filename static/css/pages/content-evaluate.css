@@ -209,3 +209,7 @@ body[data-page="content-evaluate"] > main > h1,
 .evaluation-verdict.not-suitable {
     color: #9c2929;
 }
+
+.evaluation-verdict.supporting {
+    color: #5b5470;
+}

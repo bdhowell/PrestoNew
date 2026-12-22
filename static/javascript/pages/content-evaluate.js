@@ -145,11 +145,15 @@
                 : typeof metric?.score === "number" ? `${(metric.score * 100).toFixed(1)}%` : "not available";
             summary.append(element("p", `${label}: ${score}`));
         }
-        summary.append(element(
-            "p",
-            isSuitable ? "Suitable for the poster." : "Not suitable for the poster.",
-            `evaluation-verdict ${isSuitable ? "suitable" : "not-suitable"}`,
-        ));
+        // An evaluated equation that misses the rating bar is fine, just not one of
+        // the paper's key equations; "not suitable" would suggest something is wrong.
+        const supporting = !isSuitable
+            && evaluation?.image_analysis.classification === "math expression"
+            && !item.complexity?.too_complex && !item.legibility?.below_threshold;
+        const verdict = isSuitable ? ["Suitable for the poster.", "suitable"]
+            : supporting ? ["A supporting equation, not one of the key ones.", "supporting"]
+            : ["Not suitable for the poster.", "not-suitable"];
+        summary.append(element("p", verdict[0], `evaluation-verdict ${verdict[1]}`));
         if (item.source.type === "tables" && item.source.table_html) {
             const table = element("div", "", "graphic-table");
             table.innerHTML = item.source.table_html;
