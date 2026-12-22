@@ -141,7 +141,8 @@
             "graphic-classification",
         ));
         for (const [label, metric] of [["Complexity", item.complexity], ["Legibility", item.legibility]]) {
-            const score = typeof metric?.score === "number" ? `${(metric.score * 100).toFixed(1)}%` : "not available";
+            const score = metric?.not_applicable ? "not applicable (drawn from its LaTeX)"
+                : typeof metric?.score === "number" ? `${(metric.score * 100).toFixed(1)}%` : "not available";
             summary.append(element("p", `${label}: ${score}`));
         }
         summary.append(element(

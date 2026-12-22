@@ -328,11 +328,15 @@ IMAGE_EVALUATION_SECONDS = 20
 LATEX_EVALUATION_SECONDS = 10
 
 
+# Complexity and legibility of a formula drawn from its LaTeX rather than its image.
+DRAWN_FROM_LATEX = {"not_applicable": True, "too_complex": False, "below_threshold": False}
+
+
 def evaluation_concurrency() -> int:
     try:
-        return max(1, int(os.environ.get("OPENAI_EVALUATE_CONCURRENCY", "4")))
+        return max(1, int(os.environ.get("OPENAI_EVALUATE_CONCURRENCY", "8")))
     except ValueError:
-        return 4
+        return 8
 
 
 def estimate_seconds(pending: list[content.GraphicEvaluationSource]) -> int:
@@ -432,6 +436,12 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                 source = await content.store().graphic_source(uid, pid, graphic.sid)
                 if source is None:
                     raise ValueError(f"Graphic source {graphic.sid} is no longer available.")
+                if graphic.exact_latex:
+                    # Drawn on the poster from its LaTeX: the crop's scores don't apply.
+                    screened[graphic.sid] = (DRAWN_FROM_LATEX, DRAWN_FROM_LATEX)
+                    if not is_current(graphic):
+                        pending_sources[graphic.sid] = source
+                    continue
                 physical_width_mm = None
                 if graphic.parent is not None and graphic.dpi is not None:
                     width, _ = await run_in_threadpool(source_processing.image_dimensions, source[0])

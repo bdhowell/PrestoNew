@@ -551,6 +551,38 @@ class ContentRouteTests(unittest.TestCase):
         self.assertEqual(events[-1]["type"], "complete")
         self.assertEqual(sorted(received, key=str), [r"E=mc^2", None])
 
+    def test_formula_drawn_from_latex_skips_image_complexity_and_legibility(self) -> None:
+        self.sources.source_text.return_value = content.SourceText(1, "Research", "fingerprint", 8)
+        self.posters.content.return_value = ([], [])
+        self.sources.graphic_source.return_value = (sample_png(), "image/png")
+        self.sources.save_graphic_evaluation.return_value = True
+        self.sources.evaluation_sources.return_value = [
+            content.GraphicEvaluationSource(1, "formula.png", "image/png", 9, None, None,
+                                            exact_latex=r"E=mc^2"),
+            content.GraphicEvaluationSource(2, "figure.png", "image/png", 9, None, None),
+        ]
+        illegible = {"score": 0.1, "threshold": 0.7, "below_threshold": True}
+        parsed = Mock(model_dump=Mock(return_value={
+            "image_analysis": {"classification": "math expression", "math_expressions": [r"E=mc^2"]},
+            "evaluations": {},
+        }))
+        with patch.object(routes.poster_graphics, "image_legibility", return_value=illegible) as legibility, \
+                patch.object(routes.poster_graphics, "image_complexity", wraps=routes.poster_graphics.image_complexity) \
+                as complexity, patch.object(routes.openai, "OpenAI"), \
+                patch.object(routes.graphic_evaluation, "evaluate_image", return_value=parsed) as evaluate:
+            response = self.client.post("/content/evaluate/11", json={})
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual(events[0]["total"], 1)
+        self.assertEqual(legibility.call_count, 1)
+        self.assertEqual(complexity.call_count, 1)
+        self.assertEqual(evaluate.call_args.kwargs["latex"], r"E=mc^2")
+        results = {event["source"]["sid"]: event for event in events if event["type"] == "result"}
+        self.assertEqual(results[1]["legibility"], routes.DRAWN_FROM_LATEX)
+        self.assertEqual(results[1]["complexity"], routes.DRAWN_FROM_LATEX)
+        self.assertIsNotNone(results[1]["evaluation"])
+        self.assertTrue(results[2]["legibility"]["below_threshold"])
+        self.assertIsNone(results[2]["evaluation"])
+
     def test_graphics_are_evaluated_a_few_at_a_time(self) -> None:
         import threading
         import time as clock

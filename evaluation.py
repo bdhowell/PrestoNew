@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from enum import Enum
 from pathlib import Path
@@ -140,8 +141,15 @@ LATEX_IN_PLACE_OF_IMAGE = """\
 In place of the image: the image is a mathematical formula, given here as its
 exact LaTeX from the paper's own source. Evaluate the formula as the image.
 Classify it as 'math expression' and return this LaTeX as its math expression.
+Be brief: a few words for each criterion, one sentence for each explanation,
+and at most one item in each list.
 
 """
+
+
+def reasoning_effort() -> str | None:
+    """Reasoning effort for evaluations; empty leaves the model's default."""
+    return os.environ.get("OPENAI_EVALUATE_REASONING_EFFORT", "low").strip() or None
 
 
 class Rating(str, Enum):
@@ -264,11 +272,13 @@ def evaluate_image(
             "detail": image_detail,
         }
 
+    effort = reasoning_effort()
     api = client if client is not None else OpenAI()
     response = api.responses.parse(
         model=model,
         instructions=EVALUATION_PROMPT,
         text_format=EvaluationResponse,
+        **({"reasoning": {"effort": effort}} if effort else {}),
         input=[
             {
                 "role": "user",

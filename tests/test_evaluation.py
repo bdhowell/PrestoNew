@@ -1,6 +1,7 @@
 import json
+import os
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import evaluation
 
@@ -48,6 +49,19 @@ class EvaluateImageTests(unittest.TestCase):
         # The source's LaTeX is kept whatever the model answers.
         self.assertEqual(result.image_analysis.classification, evaluation.ImageClassification.math_expression)
         self.assertEqual(result.image_analysis.math_expressions, ["E=mc^2"])
+
+    def test_reasoning_effort_is_low_unless_configured(self) -> None:
+        for environment, expected in (({}, {"effort": "low"}),
+                                      ({"OPENAI_EVALUATE_REASONING_EFFORT": "medium"}, {"effort": "medium"}),
+                                      ({"OPENAI_EVALUATE_REASONING_EFFORT": ""}, None)):
+            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=False):
+                if not environment:
+                    os.environ.pop("OPENAI_EVALUATE_REASONING_EFFORT", None)
+                client = Mock()
+                client.responses.parse.return_value = parsed_response()
+                evaluation.evaluate_image("data:image/png;base64,AAAA", "Paper", "Methods", "Results",
+                                          client=client)
+                self.assertEqual(client.responses.parse.call_args.kwargs.get("reasoning"), expected)
 
     def test_blank_latex_is_refused(self) -> None:
         with self.assertRaises(ValueError):
