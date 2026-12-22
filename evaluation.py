@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from enum import Enum
 from pathlib import Path
@@ -136,6 +137,21 @@ Use this ordinal rating scale for each section:
 """
 
 
+LATEX_IN_PLACE_OF_IMAGE = """\
+In place of the image: the image is a mathematical formula, given here as its
+exact LaTeX from the paper's own source. Evaluate the formula as the image.
+Classify it as 'math expression' and return this LaTeX as its math expression.
+Be brief: a few words for each criterion, one sentence for each explanation,
+and at most one item in each list.
+
+"""
+
+
+def reasoning_effort() -> str | None:
+    """Reasoning effort for evaluations; empty leaves the model's default."""
+    return os.environ.get("OPENAI_EVALUATE_REASONING_EFFORT", "low").strip() or None
+
+
 class Rating(str, Enum):
     none = "none"
     weakly = "weakly"
@@ -210,14 +226,21 @@ def evaluate_image(
     model: str = DEFAULT_MODEL,
     client: OpenAI | None = None,
     image_detail: str = "high",
+    latex: str | None = None,
 ) -> EvaluationResponse:
     """Return structured independent evaluations for both poster sections.
 
     `image_url` is an accessible HTTPS image URL or an image data URL.
     The caller can pass an existing OpenAI client for connection reuse.
+
+    `latex` is a formula's exact LaTeX from the paper's source. It is sent in
+    place of the image, which would only restate it, less exactly, at far
+    greater cost.
     """
+    if latex is not None and not latex.strip():
+        raise ValueError("latex must be a nonempty string when given")
     for name, value in {
-        "image_url": image_url,
+        **({} if latex else {"image_url": image_url}),
         "general_text": general_text,
         "methods": methods,
         "results": results,
@@ -237,24 +260,36 @@ def evaluate_image(
         },
     }
 
+    if latex:
+        subject = {
+            "type": "input_text",
+            "text": LATEX_IN_PLACE_OF_IMAGE + latex.strip(),
+        }
+    else:
+        subject = {
+            "type": "input_image",
+            "image_url": image_url,
+            "detail": image_detail,
+        }
+
+    effort = reasoning_effort()
     api = client if client is not None else OpenAI()
     response = api.responses.parse(
         model=model,
         instructions=EVALUATION_PROMPT,
         text_format=EvaluationResponse,
+        **({"reasoning": {"effort": effort}} if effort else {}),
         input=[
             {
                 "role": "user",
+                # The source text is the same for every graphic of a poster:
+                # sent first, it is a prefix the API can cache between calls.
                 "content": [
-                    {
-                        "type": "input_image",
-                        "image_url": image_url,
-                        "detail": image_detail,
-                    },
                     {
                         "type": "input_text",
                         "text": json.dumps(source_data, ensure_ascii=False),
                     },
+                    subject,
                 ],
             }
         ],
@@ -266,7 +301,11 @@ def evaluate_image(
             f"(response status: {response.status})."
         )
 
-    return response.output_parsed
+    result = response.output_parsed
+    if latex:
+        result.image_analysis.classification = ImageClassification.math_expression
+        result.image_analysis.math_expressions = [latex.strip()]
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:

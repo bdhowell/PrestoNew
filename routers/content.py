@@ -1,10 +1,12 @@
 """Upload, extract and analyze source files for an owner-checked draft."""
 
+import asyncio
 import base64
 import json
 import logging
 import os
 import re
+import time
 from dataclasses import asdict
 from html import escape
 from pathlib import Path
@@ -321,6 +323,30 @@ async def evaluate_page(request: Request) -> Response:
     )
 
 
+# Rough seconds for one graphic's evaluation, from an image or from LaTeX.
+IMAGE_EVALUATION_SECONDS = 20
+LATEX_EVALUATION_SECONDS = 10
+
+
+# Complexity and legibility of a formula drawn from its LaTeX rather than its image.
+DRAWN_FROM_LATEX = {"not_applicable": True, "too_complex": False, "below_threshold": False}
+
+
+def evaluation_concurrency() -> int:
+    try:
+        return max(1, int(os.environ.get("OPENAI_EVALUATE_CONCURRENCY", "8")))
+    except ValueError:
+        return 8
+
+
+def estimate_seconds(pending: list[content.GraphicEvaluationSource]) -> int:
+    work = sum(
+        LATEX_EVALUATION_SECONDS if graphic.exact_latex else IMAGE_EVALUATION_SECONDS
+        for graphic in pending
+    )
+    return round(work / min(evaluation_concurrency(), max(len(pending), 1)))
+
+
 @router.post("/evaluate/{pid}")
 async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
     await read_json(request)
@@ -410,6 +436,12 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                 source = await content.store().graphic_source(uid, pid, graphic.sid)
                 if source is None:
                     raise ValueError(f"Graphic source {graphic.sid} is no longer available.")
+                if graphic.exact_latex:
+                    # Drawn on the poster from its LaTeX: the crop's scores don't apply.
+                    screened[graphic.sid] = (DRAWN_FROM_LATEX, DRAWN_FROM_LATEX)
+                    if not is_current(graphic):
+                        pending_sources[graphic.sid] = source
+                    continue
                 physical_width_mm = None
                 if graphic.parent is not None and graphic.dpi is not None:
                     width, _ = await run_in_threadpool(source_processing.image_dimensions, source[0])
@@ -439,7 +471,8 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                 "total": len(pending),
                 "uploaded": uploaded,
                 "extracted": len(pending) - uploaded,
-                "estimate_word": num2words.num2words(round(len(pending) / 3, 1)),
+                "estimate_seconds": estimate_seconds(pending),
+                "estimate_word": num2words.num2words(round(estimate_seconds(pending) / 60, 1)),
             }, ensure_ascii=False) + "\n"
             if not graphics:
                 yield json.dumps({"type": "empty"}) + "\n"
@@ -465,60 +498,83 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                         "legibility": legibility,
                     }, ensure_ascii=False) + "\n"
 
-            for index, graphic in enumerate(pending, start=1):
-                data, mimetype = pending_sources[graphic.sid]
-                complexity, legibility = screened[graphic.sid]
-                yield json.dumps({
-                    "type": "progress",
-                    "current": index,
-                    "total": len(pending),
-                    "current_word": num2words.num2words(index),
-                    "total_word": num2words.num2words(len(pending)),
-                }) + "\n"
-                if client is None:
-                    client = openai.OpenAI()
-                image_url = f"data:{mimetype};base64,{base64.b64encode(data).decode('ascii')}"
-                result = await run_in_threadpool(
-                    graphic_evaluation.evaluate_image,
-                    image_url,
-                    general_text,
-                    methods,
-                    results,
-                    client=client,
-                )
-                evaluation_result = result.model_dump(mode="json")
-                saved = await content.store().save_graphic_evaluation(
-                    uid, pid, graphic.sid, evaluation_result,
-                    expected_hashes[graphic.sid],
-                )
-                if not saved:
-                    raise content.SourceConflictError(
-                        "The poster or its graphics changed during evaluation."
+            if client is None and pending:
+                client = openai.OpenAI()
+            limit = asyncio.Semaphore(evaluation_concurrency())
+
+            async def evaluate(graphic: content.GraphicEvaluationSource) -> dict[str, object]:
+                async with limit:
+                    data, mimetype = pending_sources[graphic.sid]
+                    complexity, legibility = screened[graphic.sid]
+                    image_url = f"data:{mimetype};base64,{base64.b64encode(data).decode('ascii')}"
+                    # A formula with LaTeX from the arXiv source is evaluated from
+                    # that LaTeX: its image would only restate it.
+                    extra = {"latex": graphic.exact_latex} if graphic.exact_latex else {}
+                    started = time.monotonic()
+                    result = await run_in_threadpool(
+                        graphic_evaluation.evaluate_image,
+                        image_url,
+                        general_text,
+                        methods,
+                        results,
+                        client=client,
+                        **extra,
                     )
-                analysis = evaluation_result.get("image_analysis")
-                if mimetype == "image/jpeg" and isinstance(analysis, dict) and analysis.get("classification") == "chart":
-                    normalized = await content.store().graphic_source(uid, pid, graphic.sid)
-                    if normalized is None:
-                        raise ValueError(f"Graphic source {graphic.sid} is no longer available.")
-                    physical_width_mm = None
-                    if graphic.parent is not None and graphic.dpi is not None:
-                        width, _ = await run_in_threadpool(source_processing.image_dimensions, normalized[0])
-                        physical_width_mm = width * 25.4 / graphic.dpi
-                    complexity = await run_in_threadpool(
-                        poster_graphics.image_complexity, normalized[0], dpi=graphic.dpi,
-                        physical_width_mm=physical_width_mm,
+                    evaluation_result = result.model_dump(mode="json")
+                    logger.info(
+                        "Evaluated %s (%s%s) in %.1fs", graphic.filename,
+                        evaluation_result["image_analysis"]["classification"],
+                        ", from arXiv LaTeX" if extra else "", time.monotonic() - started,
                     )
-                    legibility = await run_in_threadpool(
-                        poster_graphics.image_legibility, normalized[0], normalized[1],
-                        dpi=graphic.dpi, physical_width_mm=physical_width_mm,
+                    saved = await content.store().save_graphic_evaluation(
+                        uid, pid, graphic.sid, evaluation_result,
+                        expected_hashes[graphic.sid],
                     )
-                yield json.dumps({
-                    "type": "result",
-                    "source": graphic_source_payload(graphic, evaluation_result),
-                    "evaluation": evaluation_result,
-                    "complexity": complexity,
-                    "legibility": legibility,
-                }, ensure_ascii=False) + "\n"
+                    if not saved:
+                        raise content.SourceConflictError(
+                            "The poster or its graphics changed during evaluation."
+                        )
+                    analysis = evaluation_result.get("image_analysis")
+                    if mimetype == "image/jpeg" and isinstance(analysis, dict) and analysis.get("classification") == "chart":
+                        normalized = await content.store().graphic_source(uid, pid, graphic.sid)
+                        if normalized is None:
+                            raise ValueError(f"Graphic source {graphic.sid} is no longer available.")
+                        physical_width_mm = None
+                        if graphic.parent is not None and graphic.dpi is not None:
+                            width, _ = await run_in_threadpool(source_processing.image_dimensions, normalized[0])
+                            physical_width_mm = width * 25.4 / graphic.dpi
+                        complexity = await run_in_threadpool(
+                            poster_graphics.image_complexity, normalized[0], dpi=graphic.dpi,
+                            physical_width_mm=physical_width_mm,
+                        )
+                        legibility = await run_in_threadpool(
+                            poster_graphics.image_legibility, normalized[0], normalized[1],
+                            dpi=graphic.dpi, physical_width_mm=physical_width_mm,
+                        )
+                    return {
+                        "type": "result",
+                        "source": graphic_source_payload(graphic, evaluation_result),
+                        "evaluation": evaluation_result,
+                        "complexity": complexity,
+                        "legibility": legibility,
+                    }
+
+            # A few graphics are evaluated at once; each is reported as it finishes.
+            tasks = [asyncio.ensure_future(evaluate(graphic)) for graphic in pending]
+            try:
+                for index, finished in enumerate(asyncio.as_completed(tasks), start=1):
+                    event = await finished
+                    yield json.dumps({
+                        "type": "progress",
+                        "current": index,
+                        "total": len(pending),
+                        "current_word": num2words.num2words(index),
+                        "total_word": num2words.num2words(len(pending)),
+                    }) + "\n"
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
+            finally:
+                for task in tasks:
+                    task.cancel()
             yield json.dumps({"type": "complete"}) + "\n"
         except (
             content.SourceConflictError, psycopg.Error, OSError, GoogleAPIError,

@@ -771,7 +771,8 @@ async def available_graphics(
         candidates = graphics.suitable_graphics(section, sources)
         available = []
         for item in candidates:
-            if item.mimetype in ("image/png", "image/jpeg"):
+            # A formula with LaTeX is drawn with MathJax, so its image's complexity doesn't matter.
+            if item.mimetype in ("image/png", "image/jpeg") and not item.math_expressions:
                 threshold = graphics.complexity_threshold()
                 if item.complexity is not None and item.complexity > threshold:
                     continue
