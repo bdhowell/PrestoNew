@@ -118,3 +118,13 @@ test("an equation below the rating bar is labelled supporting, other graphics no
         assert.equal(verdict.className, className);
     }
 });
+
+test("the completion summary counts supporting equations separately", async () => {
+    const {nodes, messages, errors} = await evaluate(2, "math expression");
+    assert.deepEqual(errors, []);
+    assert.equal(nodes["#evaluation-status"].textContent,
+        "Graphic review complete: two suitable, one supporting equation, and zero not suitable.");
+    assert.ok(messages.some(message => message.includes(
+        "Two may be useful for your poster; one is a supporting equation, not among the key ones.</p>")));
+    assert.ok(!messages.some(message => message.includes("not suitable because")));
+});
