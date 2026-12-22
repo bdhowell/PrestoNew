@@ -68,6 +68,7 @@ REDUCED_FEATURE_NOTIFICATION="no"
 # Formula enrichment (do_formula_enrichment) — recognizes mathematical formulas and produces LaTeX.
 # Picture descriptions (do_picture_description) — generates textual descriptions of images.
 # Chart-data extraction (do_chart_extraction) — extracts structured data from charts.
+ARXIV_LATEX=true # use the LaTeX source of arXiv papers for their formulas
 
 SOURCES_DIR="sources/"
 SOURCE_TEXT_MIN_LENGTH=4096
