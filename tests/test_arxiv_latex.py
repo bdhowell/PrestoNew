@@ -161,6 +161,23 @@ class LatexTests(unittest.TestCase):
         )
         self.assertEqual(item.latex, r"\hat{\mathbf{x}}_0 \mathrel{:=} \boldsymbol{\mu} \mathrel{=:} y")
 
+    def test_leading_connecting_words_are_dropped(self) -> None:
+        strip = arxiv_latex.without_lead_in
+        self.assertEqual(
+            strip(r"\text{where}~\mathrm{head_i} = \mathrm{Attention}(QW^Q_i)"),
+            r"\mathrm{head_i} = \mathrm{Attention}(QW^Q_i)",
+        )
+        self.assertEqual(strip(r"\mbox{and}\quad y = 2"), "y = 2")
+        self.assertEqual(strip(r"\text{ s.t. }\, x \ge 0"), r"x \ge 0")
+        self.assertEqual(
+            strip(r"\begin{aligned}x &= 1 \\ &\text{with}\; y = 2\end{aligned}"),
+            r"\begin{aligned}x &= 1 \\ &y = 2\end{aligned}",
+        )
+        # Prose inside the text box, a word in the middle, or nothing else left: unchanged.
+        for kept in (r"\text{where $x$ is} y", r"x = 1 \text{ and } y = 2", r"\text{where}",
+                     r"\textrm{andrew} = 1"):
+            self.assertEqual(strip(kept), kept)
+
     def test_aligned_rows_keep_their_alignment(self) -> None:
         item = arxiv_latex.equation("align*", r" a &= b \\ c &= d \\ ")
         self.assertEqual(item.latex, r"\begin{aligned}a &= b \\ c &= d\end{aligned}")

@@ -822,6 +822,25 @@ def renders(expressions: list[str]) -> list[bool] | None:
 # Putting it together
 # ---------------------------------------------------------------------------
 
+# A connecting word that starts an equation or one of its rows ("where head_i =
+# ..."). It joins the equation to the paper's prose, so it means nothing on a
+# poster. Only a text box holding just the word counts, not "where $x$ is ...".
+LEAD_IN = re.compile(
+    r"(^|\\\\|\\begin\s*\{[^}]*\}(?:\{[^}]*\})?)(\s*&?)\s*"
+    r"\\(?:text|textrm|textnormal|textit|mbox|mathrm)\s*\{\s*"
+    r"(?:where|and|with|such\s+that|s\.\s*t\.|subject\s+to)\s*,?\s*\}"
+    r"(?:\s*(?:~|\\[,;:! ]|\\q?quad(?![A-Za-z])|\\hspace\*?\s*\{[^}]*\}))*\s*",
+    re.IGNORECASE,
+)
+
+
+def without_lead_in(latex: str) -> str:
+    """The equation without a leading "where", "and", etc. on it or its rows."""
+    stripped = LEAD_IN.sub(r"\1\2", latex).strip()
+    # Keep the original if the word was all there was.
+    return stripped if latex_key(stripped) else latex
+
+
 def formula_latex(filename: str, pdf: bytes, elements: list[dict]) -> dict[str, str]:
     """Exact LaTeX for formula elements of an arXiv PDF, keyed by element id.
 
@@ -844,7 +863,7 @@ def formula_latex(filename: str, pdf: bytes, elements: list[dict]) -> dict[str, 
         ids = [element["id"] for element in elements
                if element.get("kind") == "formula" and element.get("id") in glyphs]
         matched = match([glyphs[item] for item in ids], found)
-        latex = {item: value for item, value in zip(ids, matched) if value}
+        latex = {item: without_lead_in(value) for item, value in zip(ids, matched) if value}
         checks = renders(list(latex.values()))
         if checks is not None:
             latex = {item: value for (item, value), ok in zip(latex.items(), checks) if ok}
