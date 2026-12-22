@@ -74,6 +74,23 @@ IMAGE_CLASSIFICATIONS = frozenset({
     "table", "chart", "diagram", "math expression", "image",
 })
 EVALUATED_MATH_FILENAME_PREFIX = "evaluation-math-expression-"
+# LaTeX from the paper's own source (arXiv), which takes precedence over evaluated LaTeX.
+EXACT_MATH_FILENAME_PREFIX = "arxiv-math-expression-"
+# A formula image's LaTeX expressions: exact ones when known, otherwise the evaluation's.
+MATH_EXPRESSIONS_SQL = (
+    "ARRAY(SELECT formula.text FROM source formula "
+    "WHERE formula.pid = s.pid AND formula.parent = s.sid "
+    "AND formula.kind = 'math expression' "
+    "AND formula.text IS NOT NULL AND btrim(formula.text) <> '' "
+    "AND formula.filename LIKE CASE WHEN EXISTS (SELECT 1 FROM source exact "
+    "WHERE exact.pid = s.pid AND exact.parent = s.sid AND exact.kind = 'math expression' "
+    "AND exact.filename LIKE %s) THEN %s ELSE %s END "
+    "ORDER BY formula.sid)"
+)
+MATH_EXPRESSIONS_PARAMS = (
+    f"{EXACT_MATH_FILENAME_PREFIX}%", f"{EXACT_MATH_FILENAME_PREFIX}%",
+    f"{EVALUATED_MATH_FILENAME_PREFIX}%",
+)
 GRAPHIC_TABLE_TAGS = {
     "caption", "col", "colgroup", "table", "tbody", "td", "tfoot", "th", "thead", "tr",
 }
@@ -775,7 +792,9 @@ class SourceStore(PosterStore):
                      result.height, kind, dpi, complexity, legibility, sid),
                 )
                 for asset in result.assets:
-                    await self._insert_source(connection, files, written, pid, asset, sid)
+                    inserted = await self._insert_source(connection, files, written, pid, asset, sid)
+                    if asset.exact_latex and asset.width is not None and asset.text:
+                        await self._insert_exact_latex(connection, files, written, pid, inserted.sid, asset.text)
         except BaseException:
             for uri in written:
                 try:
@@ -788,6 +807,28 @@ class SourceStore(PosterStore):
                 await run_in_threadpool(files.delete, old_uri)
             except (OSError, GoogleAPIError, GoogleAuthError, ValueError):
                 logger.exception("Could not remove replaced source image %s", old_uri)
+
+    async def _insert_exact_latex(
+        self, connection: psycopg.AsyncConnection, files: SourceFiles, written: list[str],
+        pid: int, parent: int, latex: str,
+    ) -> None:
+        """Attach a formula image's LaTeX from the paper's source, once."""
+        cursor = await connection.execute(
+            "SELECT 1 FROM source WHERE pid = %s AND parent = %s "
+            "AND kind = 'math expression' AND filename LIKE %s",
+            (pid, parent, f"{EXACT_MATH_FILENAME_PREFIX}%"),
+        )
+        if await cursor.fetchone() is not None:
+            return
+        await self._insert_source(
+            connection, files, written, pid,
+            processing.Asset(
+                f"{EXACT_MATH_FILENAME_PREFIX}1.tex", latex.encode("utf-8"), "text/plain",
+                "math expression", text=latex,
+                description="LaTeX from the paper's arXiv source.",
+            ),
+            parent, deduplicate=False, classify=False,
+        )
 
     async def _insert_source(
         self, connection: psycopg.AsyncConnection, files: SourceFiles, written: list[str], pid: int,
@@ -975,11 +1016,7 @@ class SourceStore(PosterStore):
                 "AND root.parent IS NULL AND root.kind NOT IN ('thumbnail', 'qrcode')), "
                 "(SELECT section.updated FROM section "
                 "WHERE section.pid = s.pid AND section.which::text = a.section::text), s.updated, "
-                "s.text, ARRAY(SELECT formula.text FROM source formula "
-                "WHERE formula.pid = s.pid AND formula.parent = s.sid "
-                "AND formula.kind = 'math expression' AND formula.filename LIKE %s "
-                "AND formula.text IS NOT NULL AND btrim(formula.text) <> '' "
-                "ORDER BY formula.sid), s.complexity "
+                "s.text, " + MATH_EXPRESSIONS_SQL + ", s.complexity "
                 "FROM source s JOIN poster p USING (pid) "
                 "LEFT JOIN source parent ON parent.sid = s.parent "
                 "LEFT JOIN assessment a ON a.sid = s.sid "
@@ -989,7 +1026,7 @@ class SourceStore(PosterStore):
                 "AND s.mimetype IN ('image/svg+xml', 'image/png', 'image/jpeg', 'image/gif') "
                 "AND s.kind <> 'thumbnail' "
                 "ORDER BY (s.parent IS NOT NULL), s.sid, a.section",
-                (f"{EVALUATED_MATH_FILENAME_PREFIX}%", uid, pid),
+                (*MATH_EXPRESSIONS_PARAMS, uid, pid),
             )
             rows = await cursor.fetchall()
 
@@ -1044,11 +1081,7 @@ class SourceStore(PosterStore):
             cursor = await connection.execute(
                 "SELECT s.sid, coalesce(s.filename, parent.filename, 'Untitled source'), "
                 "s.mimetype, s.parent, s.kind, s.description, s.hash, "
-                "ARRAY(SELECT formula.text FROM source formula "
-                "WHERE formula.pid = s.pid AND formula.parent = s.sid "
-                "AND formula.kind = 'math expression' "
-                "AND formula.filename LIKE %s "
-                "ORDER BY formula.sid), "
+                + MATH_EXPRESSIONS_SQL + ", "
                 "a.section::text, a.rating, a.explanation, a.criteria, "
                 "a.supported_elements, a.limitations, a.suggested_improvements, a.created, "
                 "(SELECT max(root.updated) FROM source root WHERE root.pid = s.pid "
@@ -1065,7 +1098,7 @@ class SourceStore(PosterStore):
                 "AND s.mimetype IN ('image/png', 'image/jpeg') "
                 "AND s.kind NOT IN ('thumbnail', 'qrcode') "
                 "ORDER BY (s.parent IS NOT NULL), s.sid, a.section",
-                (f"{EVALUATED_MATH_FILENAME_PREFIX}%", uid, pid),
+                (*MATH_EXPRESSIONS_PARAMS, uid, pid),
             )
             rows = await cursor.fetchall()
 
@@ -1135,14 +1168,16 @@ class SourceStore(PosterStore):
         try:
             async with connection:
                 cursor = await connection.execute(
-                    "SELECT s.sid, s.hash, p.cid, s.filename, s.mimetype, s.storage_uri, s.description, s.dpi, s.parent "
+                    "SELECT s.sid, s.hash, p.cid, s.filename, s.mimetype, s.storage_uri, s.description, s.dpi, s.parent, "
+                    "EXISTS (SELECT 1 FROM source exact WHERE exact.pid = s.pid AND exact.parent = s.sid "
+                    "AND exact.kind = 'math expression' AND exact.filename LIKE %s) "
                     "FROM source s JOIN poster p USING (pid) "
                     "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s AND s.sid = %s "
                     "AND s.width IS NOT NULL AND s.height IS NOT NULL "
                     "AND s.mimetype IN ('image/png', 'image/jpeg') "
                     "AND s.kind NOT IN ('thumbnail', 'qrcode') "
                     "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
-                    "FOR UPDATE OF p, s", (uid, pid, sid),
+                    "FOR UPDATE OF p, s", (f"{EXACT_MATH_FILENAME_PREFIX}%", uid, pid, sid),
                 )
                 row = await cursor.fetchone()
                 if row is None:
@@ -1186,6 +1221,9 @@ class SourceStore(PosterStore):
                     or (classification != "math expression" and math_expressions)
                 ):
                     raise ValueError("Graphic evaluation has invalid math expressions.")
+                if row[9]:
+                    # The paper's own LaTeX (from arXiv) beats the model's reading of the image.
+                    classification, math_expressions = "math expression", []
                 assessment_rows = []
                 for key, section in (
                     ("materials_and_methods", "materials and methods"),

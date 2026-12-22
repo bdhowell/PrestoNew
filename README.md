@@ -281,6 +281,17 @@ check: scores above `IMAGE_COMPLEXITY_THRESHOLD` make the image unsuitable.
 Classified charts are normalized and stored as PNG images. For a classified
 math-expression image, each extracted LaTeX expression is stored in `source.text`
 on its own child source record, while the original image remains available.
+For arXiv papers, formulas use the paper's own LaTeX instead (see
+`arxiv_latex.py`). A PDF is recognized by an arXiv download's filename
+(`2611.17820v1.pdf`) or the `arXiv:` stamp on its first page. Its source is
+downloaded from `https://arxiv.org/e-print/<id>`, display equations are read
+with the paper's macros expanded, and each is matched to the formula region
+whose printed glyphs it resembles (a region may be a whole equation or one row
+of an aligned one). Matches that MathJax renders cleanly are stored as
+`arxiv-math-expression-1.tex` children of the formula image, take precedence over
+LaTeX from image evaluation, and keep the image classified as a math expression.
+Anything else (no source, no match) falls back to evaluation as before. Set
+`ARXIV_LATEX=false` to turn this off.
 Extracted and saved formulas are rendered with MathJax in source listings, the
 Source graphics panel during section review, and
 poster content; editing and saving poster sections preserves the original LaTeX.
