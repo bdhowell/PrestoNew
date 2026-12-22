@@ -1,5 +1,6 @@
 """PrestoPresentations FastAPI application."""
 
+import logging
 import mimetypes
 import os
 from collections.abc import AsyncIterator
@@ -13,6 +14,17 @@ from fastapi.staticfiles import StaticFiles
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+
+# Without this only warnings reach the console (and Cloud Logging): the
+# application's own info messages, such as arXiv formula matches, are dropped.
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "info").strip().upper(),
+    format="%(levelname)s %(name)s: %(message)s",
+)
+# HTTP clients log every request at info level, and docling_core logs a
+# deprecation notice for every picture.
+for _noisy in ("httpx", "httpx2", "httpcore", "docling_core"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 import editing
 import layout

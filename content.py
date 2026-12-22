@@ -1,5 +1,6 @@
 """Original source uploads and their owner-scoped metadata."""
 
+import asyncio
 import hashlib
 import io
 import json
@@ -91,6 +92,53 @@ MATH_EXPRESSIONS_PARAMS = (
     f"{EXACT_MATH_FILENAME_PREFIX}%", f"{EXACT_MATH_FILENAME_PREFIX}%",
     f"{EVALUATED_MATH_FILENAME_PREFIX}%",
 )
+
+
+def _describe_concurrency() -> int:
+    try:
+        return max(1, int(os.environ.get("OPENAI_DESCRIBE_CONCURRENCY", "4")))
+    except ValueError:
+        return 4
+
+
+async def _describe_assets(assets: list[processing.Asset]) -> None:
+    """Describe extracted images that lack a description, a few at a time.
+
+    Formulas with LaTeX from the paper's arXiv source are described from that
+    LaTeX: a vision call would only restate it, less exactly.
+    """
+    pending = []
+    for asset in assets:
+        if asset.width is None or asset.description:
+            continue
+        if asset.exact_latex and asset.text:
+            asset.description = f"A mathematical formula, in LaTeX from the paper's source: {asset.text}"
+            continue
+        image = asset.data
+        if asset.mimetype == "image/svg+xml":
+            if asset.description_image is None:
+                raise processing.ProcessingError(
+                    "Cannot describe the extracted SVG: its raster crop is unavailable."
+                )
+            image = asset.description_image
+        pending.append((asset, image))
+    if not pending:
+        return
+    limit = asyncio.Semaphore(_describe_concurrency())
+
+    async def describe(asset: processing.Asset, image: bytes) -> None:
+        async with limit:
+            asset.description = await processing.describe_image(image)
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            for asset, image in pending:
+                group.create_task(describe(asset, image))
+    except ExceptionGroup as failures:
+        # Callers handle ProcessingError and ValueError; the rest were cancelled.
+        raise failures.exceptions[0] from None
+
+
 GRAPHIC_TABLE_TAGS = {
     "caption", "col", "colgroup", "table", "tbody", "td", "tfoot", "th", "thead", "tr",
 }
@@ -766,16 +814,7 @@ class SourceStore(PosterStore):
                     complexity = None
                     legibility = None
                     result = await run_in_threadpool(processing.extract, filename, data)
-                for asset in result.assets:
-                    if asset.width is not None and not asset.description:
-                        image = asset.data
-                        if asset.mimetype == "image/svg+xml":
-                            if asset.description_image is None:
-                                raise processing.ProcessingError(
-                                    "Cannot describe the extracted SVG: its raster crop is unavailable."
-                                )
-                            image = asset.description_image
-                        asset.description = await processing.describe_image(image)
+                await _describe_assets(result.assets)
                 for warning in result.warnings:
                     logger.warning("Source conversion warning for %s: %s", filename, warning)
                 original = processing.Asset(

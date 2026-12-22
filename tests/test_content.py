@@ -2102,6 +2102,52 @@ class ProcessingTests(unittest.IsolatedAsyncioTestCase):
             await store._insert_exact_latex(connection, files, [], 11, 21, r"E=mc^2")
             insert.assert_awaited_once()
 
+    async def test_formulas_with_arxiv_latex_are_described_without_a_vision_call(self) -> None:
+        exact = source_processing.Asset("paper-formula-1-1.png", b"png", "image/png", "math expression",
+                                        r"E=mc^2", width=40, height=10, exact_latex=True)
+        figure = source_processing.Asset("paper-picture-2-1.png", b"png2", "image/png", "image",
+                                         width=40, height=10)
+        text = source_processing.Asset("paper.txt", b"text", "text/plain", "text", "Words")
+        with patch.object(content.processing, "describe_image", AsyncMock(return_value="A figure")) as describe:
+            await content._describe_assets([exact, figure, text])
+        describe.assert_awaited_once_with(b"png2")
+        self.assertEqual(exact.description, r"A mathematical formula, in LaTeX from the paper's source: E=mc^2")
+        self.assertEqual(figure.description, "A figure")
+        self.assertEqual(text.description, "")
+
+    async def test_images_are_described_a_few_at_a_time(self) -> None:
+        assets = [source_processing.Asset(f"paper-picture-{number}-1.png", bytes([number]), "image/png",
+                                          "image", width=40, height=10) for number in range(6)]
+        running = peak = 0
+
+        async def describe(data: bytes) -> str:
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(0.01)
+            running -= 1
+            return f"Figure {data[0]}"
+
+        with patch.dict(os.environ, {"OPENAI_DESCRIBE_CONCURRENCY": "2"}), \
+                patch.object(content.processing, "describe_image", side_effect=describe):
+            await content._describe_assets(assets)
+        self.assertEqual(peak, 2)
+        self.assertEqual([asset.description for asset in assets], [f"Figure {number}" for number in range(6)])
+
+    async def test_a_failed_description_fails_extraction_with_its_own_error(self) -> None:
+        assets = [source_processing.Asset(f"paper-picture-{number}-1.png", bytes([number]), "image/png",
+                                          "image", width=40, height=10) for number in range(3)]
+
+        async def describe(data: bytes) -> str:
+            if data == b"\x01":
+                raise source_processing.ProcessingError("The image could not be described.")
+            await asyncio.sleep(0.05)
+            return "A figure"
+
+        with patch.object(content.processing, "describe_image", side_effect=describe):
+            with self.assertRaisesRegex(source_processing.ProcessingError, "could not be described"):
+                await content._describe_assets(assets)
+
     async def test_svg_without_description_or_raster_fails_explicitly(self) -> None:
         asset = source_processing.Asset("figure.svg", b"<svg/>", "image/svg+xml", "svg",
                                         width=96, height=48)
