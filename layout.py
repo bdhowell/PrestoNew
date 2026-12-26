@@ -53,6 +53,80 @@ MANUAL_ADJUSTMENT_SECTIONS = {
     "additional information": "Additional Information",
 }
 
+PREVIEW_SIZES = {"landscape": (48, 36), "portrait": (36, 48), "square": (48, 48)}
+PREVIEW_SECTIONS = [
+    ("title", "Your Poster Title Appears Here"),
+    ("introduction", (
+        "<p>Introduce the problem, summarize what is already known, and explain why the "
+        "question matters to your audience.</p>"
+        "<p>Close with the hypothesis or objective that the rest of the poster addresses.</p>"
+    )),
+    ("materials and methods", (
+        "<p>Describe how the work was carried out, in enough detail to be understood at a glance.</p>"
+        "<ul><li>Study design and setting</li><li>Participants or samples</li>"
+        "<li>Measurements and instruments</li><li>Statistical analysis</li></ul>"
+    )),
+    ("results", (
+        "<p>Present the most important findings first, supported by figures and tables.</p>"
+        "<ul><li>The primary outcome and its size</li><li>Secondary outcomes</li>"
+        "<li>Unexpected observations</li></ul>"
+        "<p>Keep the text brief so that your graphics have room to tell the story.</p>"
+    )),
+    ("conclusion", (
+        "<p>State what the findings mean and how they answer the original question.</p>"
+        "<p>Note the main limitations and the next steps.</p>"
+    )),
+    ("literature cited", "<p>Author A, Author B. Title of the article. Journal. Year.</p>"),
+    ("acknowledgements", "<p>Thank your funders, collaborators, and advisors.</p>"),
+    ("additional information", "<p>Share contact details and links to further reading.</p>"),
+]
+PREVIEW_AUTHORS = [
+    ("First Author", "Institution"), ("Second Author", "Institution"), ("Third Author", "Institution"),
+]
+PREVIEW_SCRIPTS = frozenset({
+    "/static/javascript/layout-zoom.js",
+    "/static/javascript/layout-authors.js",
+    "/static/javascript/layout-geometry.js",
+    "/static/javascript/layout-resize.js",
+    "/static/javascript/mathjax.js",
+    "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js",
+})
+PREVIEW_STYLE = """
+        body > .basic-menu, #controls { display: none !important; }
+        #poster-content {
+            --primary: var(--palette-color);
+            --complementary-background: oklch(from var(--primary) l c calc(h + 180));
+            --complementary-foreground: contrast-color(var(--primary));
+            background-color: var(--complementary-background);
+        }
+        #title, #authors { color: var(--complementary-foreground); }
+        #title { text-wrap: balance; }
+        .layout .section > .header {
+            font-size: 2.4em;
+            line-height: 1.15;
+            white-space: normal;
+            word-break: normal;
+            overflow-wrap: break-word;
+            hyphens: manual;
+        }
+    """
+SYLLABLES = {
+    "Abstract": "Ab-stract",
+    "Introduction": "In-tro-duc-tion",
+    "Materials": "Ma-te-ri-als",
+    "Methods": "Meth-ods",
+    "Results": "Re-sults",
+    "Conclusion": "Con-clu-sion",
+    "Conclusions": "Con-clu-sions",
+    "Literature": "Lit-er-a-ture",
+    "Cited": "Cit-ed",
+    "Acknowledgements": "Ac-knowl-edge-ments",
+    "Additional": "Ad-di-tion-al",
+    "Information": "In-for-ma-tion",
+}
+# Filled at server start-up, keyed by (template, orientation).
+template_previews: dict[tuple[str, str], str] = {}
+
 
 def manual_adjustment_message(which: str) -> str:
     label = MANUAL_ADJUSTMENT_SECTIONS[which]
@@ -173,6 +247,26 @@ async def layout(
         raise HTTPException(404, "Poster not found")
     sections, authors = await posters.store().content(uid, pid)
     aliases = await posters.store().section_aliases(uid, pid)
+    if request is None:
+        request = Request({"type": "http", "headers": [], "state": {"user_id": uid}})
+    document = layout_document(
+        template, poster, sections, authors, aliases, request=request, read_only=read_only,
+    )
+    rendered = etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
+    widths = await balance_header_widths(rendered, poster.inches[0] * 96)
+    for selector, percentage in widths.items():
+        element = document.get_element_by_id(selector.removeprefix("#"))
+        element.set("style", f"width: {percentage:.6f}%")
+    return etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
+
+
+def layout_document(
+    template: str, poster: posters.Poster, sections: list[tuple[str, str]],
+    authors: list[tuple[str, str | None]], aliases: dict[str, str], *,
+    request: Request, read_only: bool,
+) -> dom.HtmlElement:
+    """Build a template's markup from already loaded poster content."""
+    pid = poster.pid
     values = {which: graphics.clean_section(value) for which, value in sections}
     try:
         additional_information_qr = graphics.additional_information_qr(
@@ -188,8 +282,6 @@ async def layout(
         for name, affiliation in authors
     )
     values["author"] = values["authors"]
-    if request is None:
-        request = Request({"type": "http", "headers": [], "state": {"user_id": uid}})
     raw = templates.env.get_template(f"layouts/{template}.html").render(
         request=request, poster=poster, layout_template=template, read_only=read_only,
         user_name=(
@@ -295,12 +387,45 @@ async def layout(
     if read_only or poster.purchased:
         for element in document.xpath('//*[@contenteditable]'):
             element.set("contenteditable", "false")
-    rendered = etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
-    widths = await balance_header_widths(rendered, width * 96)
-    for selector, percentage in widths.items():
-        element = document.get_element_by_id(selector.removeprefix("#"))
-        element.set("style", f"width: {percentage:.6f}%")
+    return document
+
+
+def render_template_preview(template: str, orientation: str) -> str:
+    """Render a template with sample content at a standard size for the orientation."""
+    width, height = PREVIEW_SIZES[orientation]
+    poster = posters.Poster(
+        0, "Sample poster", None, width, height, template, None, False, None, units="in",
+    )
+    document = layout_document(
+        template, poster, PREVIEW_SECTIONS, PREVIEW_AUTHORS, {},
+        request=Request({"type": "http", "headers": [], "state": {}}), read_only=True,
+    )
+    for heading in document.xpath(
+        '//*[@id="layout"]//*[contains(concat(" ", normalize-space(@class), " "), " section ")]'
+        '/*[contains(concat(" ", normalize-space(@class), " "), " header ")]'
+    ):
+        heading.text = re.sub(
+            r"[A-Za-z]+",
+            lambda word: SYLLABLES.get(word[0], word[0]).replace("-", "\u00ad"),
+            heading.text or "",
+        )
+    for script in document.xpath("//script"):
+        if script.get("src") not in PREVIEW_SCRIPTS:
+            script.getparent().remove(script)
+    head = document.find("head")
+    if head is None:
+        raise RuntimeError("Rendered template preview has no document head.")
+    etree.SubElement(head, "style").text = PREVIEW_STYLE
     return etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>")
+
+
+def prepare_template_previews() -> None:
+    """Render every supported preview once, so that requests only read them from memory."""
+    template_previews.update({
+        (template, orientation): render_template_preview(template, orientation)
+        for template, orientations in posters.TEMPLATES.items()
+        for orientation in orientations
+    })
 
 
 @router.get("")
@@ -411,6 +536,13 @@ async def template_page(request: Request) -> Response:
     display_templates = list(available_templates)
     if poster.template in posters.TEMPLATES and poster.template not in display_templates:
         display_templates.append(poster.template)
+    # A current template that no longer fits is previewed in an orientation it supports.
+    previews = {}
+    for template in display_templates:
+        supported = posters.TEMPLATES[template]
+        preview_orientation = orientation if orientation in supported else supported[0]
+        width, height = PREVIEW_SIZES[preview_orientation]
+        previews[template] = {"orientation": preview_orientation, "aspect": width / height}
     cancel_url = template_cancel_url(request)
     origin = request.query_params.get("from")
     cancel = urlsplit(cancel_url)
@@ -425,91 +557,19 @@ async def template_page(request: Request) -> Response:
         request, "layout/template.html", "layout-template-select",
         poster=poster, orientation=orientation, display_dimensions=display_dimensions,
         available_templates=available_templates,
-        display_templates=display_templates,
+        display_templates=display_templates, previews=previews,
         cancel_url=cancel_url, from_dimensions=from_dimensions,
     )
 
 
-@router.get("/template-preview/{template}")
-async def template_preview(request: Request, template: str) -> Response:
-    if template not in posters.TEMPLATES:
-        raise HTTPException(404, "Poster template not found.")
+@router.get("/template-preview/{template}/{orientation}")
+async def template_preview(request: Request, template: str, orientation: str) -> Response:
     if getattr(request.state, "user_id", None) is None:
         return RedirectResponse("/account/signin", status_code=303)
-    try:
-        poster = await owned(request)
-    except psycopg.Error:
-        logger.exception("Could not load poster for template preview")
-        raise HTTPException(503, "Your poster could not be loaded.") from None
-    if poster.purchased:
-        return RedirectResponse(f"/posters/{poster.pid}/open", status_code=303)
-    if not poster.editor:
-        return RedirectResponse(f"/posters/view?pid={poster.pid}", status_code=303)
-    await editing.require(request, poster.pid, uid_for(request))
-    if poster.width is None or poster.height is None:
-        raise HTTPException(409, "Set the poster dimensions before previewing a template.")
-    try:
-        rendered = await layout(
-            template, poster.pid, uid=uid_for(request), request=request, read_only=True,
-        )
-    except (psycopg.Error, PlaywrightError, OSError, ValueError):
-        logger.exception("Could not render template preview for poster %s", poster.pid)
-        raise HTTPException(503, "Your template preview could not be loaded.") from None
-
-    document = dom.document_fromstring(rendered)
-    syllables = {
-        "Abstract": "Ab-stract",
-        "Introduction": "In-tro-duc-tion",
-        "Materials": "Ma-te-ri-als",
-        "Methods": "Meth-ods",
-        "Results": "Re-sults",
-        "Conclusion": "Con-clu-sion",
-        "Conclusions": "Con-clu-sions",
-        "Literature": "Lit-er-a-ture",
-        "Cited": "Cit-ed",
-        "Acknowledgements": "Ac-knowl-edge-ments",
-        "Additional": "Ad-di-tion-al",
-        "Information": "In-for-ma-tion",
-    }
-    for heading in document.xpath(
-        '//*[@id="layout"]//*[contains(concat(" ", normalize-space(@class), " "), " section ")]'
-        '/*[contains(concat(" ", normalize-space(@class), " "), " header ")]'
-    ):
-        heading.text = re.sub(
-            r"[A-Za-z]+",
-            lambda word: syllables.get(word[0], word[0]).replace("-", "\u00ad"),
-            heading.text or "",
-        )
-    preview_scripts = {
-        "/static/javascript/layout-zoom.js",
-        "/static/javascript/layout-authors.js",
-        "/static/javascript/layout-geometry.js",
-        "/static/javascript/layout-resize.js",
-        "/static/javascript/mathjax.js",
-        "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js",
-    }
-    for script in document.xpath("//script"):
-        if script.get("src") not in preview_scripts:
-            script.getparent().remove(script)
-    head = document.find("head")
-    if head is None:
-        raise RuntimeError("Rendered template preview has no document head.")
-    style = etree.SubElement(head, "style")
-    style.text = """
-        body > .basic-menu, #controls { display: none !important; }
-        .layout .section > .header {
-            font-size: 2.4em;
-            line-height: 1.15;
-            white-space: normal;
-            word-break: normal;
-            overflow-wrap: break-word;
-            hyphens: manual;
-        }
-    """
-    return HTMLResponse(
-        etree.tostring(document, method="html", encoding="unicode", doctype="<!DOCTYPE html>"),
-        headers=PRIVATE,
-    )
+    rendered = template_previews.get((template, orientation))
+    if rendered is None:
+        raise HTTPException(404, "Template preview not found.")
+    return HTMLResponse(rendered, headers=PRIVATE)
 
 
 @router.post("/template")

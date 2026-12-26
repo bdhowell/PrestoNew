@@ -48,6 +48,7 @@ from sessions import RedisSessionMiddleware, configured_session_store
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     SourceFiles().prepare_directories()
+    layout.prepare_template_previews()
     yield
 
 

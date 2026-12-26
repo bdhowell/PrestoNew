@@ -135,8 +135,10 @@ and orientation, including square sizes, and offers Return to Poster on the page
 and in Wikkit. A successful change returns to the editor; the setup flow continues
 to content upload. On the template page, select a design and use Continue or
 Return to save it and proceed.
-Template preview section labels are enlarged and use discretionary soft hyphens
-to wrap at syllable boundaries in narrow sections; saved poster headings are unchanged.
+Template previews show sample content at a standard size for the poster's
+orientation. They are rendered once at server start-up, so restart the server after
+changing a layout template. Section labels are enlarged and use discretionary soft
+hyphens to wrap at syllable boundaries in narrow sections.
 
 The editor balances authors across the available header lines when the layout or
 author font size changes.

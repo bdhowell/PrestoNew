@@ -15,10 +15,10 @@
             <div class="template-card">
                 <span class="template-card-title">{{ option | capitalize }}</span>
                 <iframe class="template-preview"
-                        src="/layout/template-preview/{{ option }}"
+                        src="/layout/template-preview/{{ option }}/{{ previews[option].orientation }}"
                         title="{{ option | capitalize }} template preview"
                         tabindex="-1" loading="lazy" aria-hidden="true" sandbox="allow-scripts allow-same-origin"
-                        style="--poster-aspect: {{ '%.5f' | format(poster.width / poster.height) }}"></iframe>
+                        style="--poster-aspect: {{ '%.5f' | format(previews[option].aspect) }}"></iframe>
                 <button type="button"
                         class="template-card-select{% if poster.template == option %} current-template{% endif %}"
                         data-template="{{ option }}"
