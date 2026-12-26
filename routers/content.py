@@ -429,8 +429,13 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                 return True
         return False
 
-    async def mark_unusable(graphic: content.GraphicEvaluationSource, digest: str | None) -> None:
-        if not await content.store().mark_graphic_unusable(uid, pid, graphic.sid, digest):
+    async def mark_unusable(
+        graphic: content.GraphicEvaluationSource, digest: str | None, *, assessment: bool = False,
+    ) -> None:
+        args = (uid, pid, graphic.sid, digest)
+        if assessment:
+            args += (expected_hashes[graphic.sid],)
+        if not await content.store().mark_graphic_unusable(*args):
             raise content.SourceConflictError("The poster or its graphics changed during evaluation.")
 
     def graphic_source_payload(
@@ -474,11 +479,10 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                     dpi=graphic.dpi, physical_width_mm=physical_width_mm,
                 )
                 screened[graphic.sid] = (complexity, legibility)
-                if (
-                    complexity["too_complex"] or legibility["below_threshold"]
-                    or (is_current(graphic) and not is_suitable(graphic.evaluation))
-                ):
+                if complexity["too_complex"] or legibility["below_threshold"]:
                     await mark_unusable(graphic, graphic.digest)
+                elif is_current(graphic) and not is_suitable(graphic.evaluation):
+                    await mark_unusable(graphic, graphic.digest, assessment=True)
                 if (
                     not is_current(graphic)
                     and not complexity["too_complex"]
@@ -577,7 +581,7 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                             poster_graphics.image_legibility, normalized[0], normalized[1],
                             dpi=graphic.dpi, physical_width_mm=physical_width_mm,
                         )
-                    if complexity["too_complex"] or legibility["below_threshold"] or not is_suitable(evaluation_result):
+                    if complexity["too_complex"] or legibility["below_threshold"]:
                         await mark_unusable(graphic, digest)
                     return {
                         "type": "result",

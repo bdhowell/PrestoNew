@@ -1231,9 +1231,43 @@ class SourceStore(PosterStore):
 
     async def mark_graphic_unusable(
         self, uid: int, pid: int, sid: int, expected_digest: str | None,
+        expected_hash: str | None = None,
     ) -> bool:
         connection = await self._connect()
         async with connection:
+            if expected_hash is not None:
+                await connection.execute(
+                    "SELECT section.which FROM section JOIN poster p USING (pid) "
+                    "WHERE p.pid = %s AND poster_access(p.uid, p.pid, %s, TRUE) "
+                    "AND section.which IN ('materials and methods', 'results') "
+                    "ORDER BY section.which FOR UPDATE OF section", (pid, uid),
+                )
+                cursor = await connection.execute(
+                    "SELECT s.hash FROM source s JOIN poster p USING (pid) "
+                    "WHERE p.pid = %s AND s.sid = %s "
+                    "AND poster_access(p.uid, p.pid, %s, TRUE) "
+                    "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
+                    "FOR UPDATE OF p, s", (pid, sid, uid),
+                )
+                row = await cursor.fetchone()
+                if row is None or row[0] != expected_digest:
+                    return False
+                if await self._graphic_evaluation_hash(connection, uid, pid, row[0]) != expected_hash:
+                    return False
+                cursor = await connection.execute(
+                    "SELECT count(*) FROM assessment a JOIN source s ON s.sid = a.sid "
+                    "WHERE a.sid = %s AND a.section IN ('materials and methods', 'results') "
+                    "AND a.rating NOT IN ('significantly', 'highly', 'definitively') "
+                    "AND a.created >= s.updated "
+                    "AND NOT EXISTS (SELECT 1 FROM source root WHERE root.pid = s.pid "
+                    "AND root.parent IS NULL AND root.kind NOT IN ('thumbnail', 'qrcode') "
+                    "AND root.updated > a.created) "
+                    "AND NOT EXISTS (SELECT 1 FROM section WHERE section.pid = s.pid "
+                    "AND section.which IN ('materials and methods', 'results') "
+                    "AND section.updated > a.created)", (sid,),
+                )
+                if (await cursor.fetchone())[0] != 2:
+                    return False
             cursor = await connection.execute(
                 "UPDATE source s SET usable = FALSE FROM poster p "
                 "WHERE s.pid = p.pid AND p.pid = %s AND s.sid = %s "
@@ -1244,6 +1278,21 @@ class SourceStore(PosterStore):
                 (pid, sid, expected_digest, uid),
             )
             return await cursor.fetchone() is not None
+
+    async def _graphic_evaluation_hash(
+        self, connection: psycopg.AsyncConnection, uid: int, pid: int, digest: str | None,
+    ) -> str:
+        snapshot = await self.source_text(uid, pid, connection)
+        cursor = await connection.execute(
+            "SELECT which::text, content FROM section WHERE pid = %s "
+            "AND which IN ('materials and methods', 'results')", (pid,),
+        )
+        sections = dict(await cursor.fetchall())
+        methods = elucidation.plain_text(sections.get("materials and methods", "")) \
+            or "No Materials and Methods text was provided."
+        results = elucidation.plain_text(sections.get("results", "")) \
+            or "No Results text was provided."
+        return graphic_evaluation_hash(snapshot.fingerprint, methods, results, digest)
 
     async def save_graphic_evaluation(
         self, uid: int, pid: int, sid: int, result: dict[str, object],
@@ -1256,6 +1305,12 @@ class SourceStore(PosterStore):
         chart_old_uri: str | None = None
         try:
             async with connection:
+                await connection.execute(
+                    "SELECT section.which FROM section JOIN poster p USING (pid) "
+                    "WHERE p.pid = %s AND poster_access(p.uid, p.pid, %s, TRUE) "
+                    "AND section.which IN ('materials and methods', 'results') "
+                    "ORDER BY section.which FOR UPDATE OF section", (pid, uid),
+                )
                 cursor = await connection.execute(
                     "SELECT s.sid, s.hash, p.cid, s.filename, s.mimetype, s.storage_uri, s.description, s.dpi, s.parent, "
                     "EXISTS (SELECT 1 FROM source exact WHERE exact.pid = s.pid AND exact.parent = s.sid "
@@ -1271,17 +1326,7 @@ class SourceStore(PosterStore):
                 row = await cursor.fetchone()
                 if row is None:
                     return False
-                snapshot = await self.source_text(uid, pid, connection)
-                cursor = await connection.execute(
-                    "SELECT which::text, content FROM section WHERE pid = %s "
-                    "AND which IN ('materials and methods', 'results')", (pid,),
-                )
-                sections = dict(await cursor.fetchall())
-                methods = elucidation.plain_text(sections.get("materials and methods", "")) \
-                    or "No Materials and Methods text was provided."
-                results = elucidation.plain_text(sections.get("results", "")) \
-                    or "No Results text was provided."
-                current_hash = graphic_evaluation_hash(snapshot.fingerprint, methods, results, row[1])
+                current_hash = await self._graphic_evaluation_hash(connection, uid, pid, row[1])
                 if current_hash != expected_hash:
                     return False
                 evaluations = result.get("evaluations")
@@ -1349,6 +1394,14 @@ class SourceStore(PosterStore):
                         pid, row[2], sid, section, rating, explanation, Jsonb(criteria),
                         supported_elements, limitations, suggested_improvements,
                     ))
+
+                if not any(
+                    assessment[4] in ("significantly", "highly", "definitively")
+                    for assessment in assessment_rows
+                ):
+                    await connection.execute(
+                        "UPDATE source SET usable = FALSE WHERE pid = %s AND sid = %s", (pid, sid),
+                    )
 
                 if classification == "chart" and row[4] != "image/png":
                     if not row[5]:

@@ -845,7 +845,13 @@ class ContentRouteTests(unittest.TestCase):
         self.assertEqual(events[-1]["type"], "complete")
         self.assertEqual(
             [call.args for call in self.sources.mark_graphic_unusable.await_args_list],
-            [(7, 11, 1, "one"), (7, 11, 2, "two"), (7, 11, 3, "three")],
+            [
+                (7, 11, 1, "one"),
+                (7, 11, 2, "two", content.graphic_evaluation_hash(
+                    "fingerprint", "No Materials and Methods text was provided.",
+                    "No Results text was provided.", "two",
+                )),
+            ],
         )
 
     def test_cannot_complete_when_marking_unsuitable_graphic_fails(self) -> None:
@@ -1196,6 +1202,27 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
             mocked = patch.object(content.processing, name, value)
             mocked.start()
             self.addCleanup(mocked.stop)
+
+    async def test_cached_unusable_verdict_rejects_changed_inputs_or_assessments(self) -> None:
+        for current_hash, current_assessments, expected in (
+            ("changed", 2, False), ("expected", 1, False), ("expected", 2, True),
+        ):
+            with self.subTest(current_hash=current_hash, current_assessments=current_assessments):
+                store = content.SourceStore()
+                connection = AsyncMock()
+                locked, assessments, updated = AsyncMock(), AsyncMock(), AsyncMock()
+                locked.fetchone.return_value = ("digest",)
+                assessments.fetchone.return_value = (current_assessments,)
+                updated.fetchone.return_value = (1,)
+                connection.execute.side_effect = [AsyncMock(), locked, assessments, updated]
+                with patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                        patch.object(store, "_graphic_evaluation_hash", AsyncMock(return_value=current_hash)):
+                    result = await store.mark_graphic_unusable(7, 11, 1, "digest", "expected")
+                self.assertEqual(result, expected)
+                if current_hash == "expected":
+                    query = connection.execute.await_args_list[2].args[0]
+                    self.assertIn("a.rating NOT IN", query)
+                    self.assertIn("section.updated > a.created", query)
 
     async def test_list_sources_scopes_owner_and_poster_and_orders_chronologically(self) -> None:
         store = content.SourceStore()
@@ -1795,7 +1822,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
             )
             inserted.append(cursor)
         connection.execute.side_effect = [
-            locked, sections, prior, deleted, *inserted,
+            AsyncMock(), locked, sections, prior, deleted, *inserted,
             AsyncMock(), AsyncMock(), AsyncMock(),
         ]
         files = Mock()
@@ -2680,6 +2707,71 @@ class ContentDatabaseTests(unittest.TestCase):
                 ).fetchall(),
                 [(sid, False) for sid in ids],
             )
+
+    def test_cached_unsuitable_verdict_requires_current_assessment_inputs(self) -> None:
+        pid = test_posters.PosterDatabaseTests.create(self, "Evaluation")
+        sid = self.connection.execute(
+            "INSERT INTO source (pid, kind, filename, size, mimetype, hash, extracted) "
+            "VALUES (%s, 'image', 'image.png', 1, 'image/png', 'digest', TRUE) RETURNING sid",
+            (pid,),
+        ).fetchone()[0]
+        self.connection.execute(
+            "INSERT INTO section (pid, which, content, updated) "
+            "VALUES (%s, 'results', 'Original', now())", (pid,),
+        )
+        snapshot = asyncio.run(self.store.source_text(7, pid))
+        expected = content.graphic_evaluation_hash(
+            snapshot.fingerprint, "No Materials and Methods text was provided.", "Original", "digest",
+        )
+        self.connection.execute(
+            "INSERT INTO assessment (pid, cid, sid, section, rating, explanation) "
+            "SELECT %s, cid, %s, section::section_which, 'weakly', 'Limited' "
+            "FROM poster CROSS JOIN unnest(ARRAY['materials and methods', 'results']) section "
+            "WHERE pid = %s", (pid, sid, pid),
+        )
+        self.assertTrue(asyncio.run(self.store.mark_graphic_unusable(7, pid, sid, "digest", expected)))
+        self.connection.execute("UPDATE source SET usable = TRUE WHERE sid = %s", (sid,))
+        self.connection.execute(
+            "UPDATE section SET content = 'Changed', updated = now() "
+            "WHERE pid = %s AND which = 'results'", (pid,),
+        )
+        self.assertFalse(asyncio.run(self.store.mark_graphic_unusable(7, pid, sid, "digest", expected)))
+        changed = content.graphic_evaluation_hash(
+            snapshot.fingerprint, "No Materials and Methods text was provided.", "Changed", "digest",
+        )
+        self.assertFalse(asyncio.run(self.store.mark_graphic_unusable(7, pid, sid, "digest", changed)))
+        self.connection.execute(
+            "UPDATE assessment SET created = now(), "
+            "rating = CASE WHEN section = 'results' THEN 'significantly' ELSE 'weakly' END "
+            "WHERE sid = %s", (sid,),
+        )
+        self.assertFalse(asyncio.run(self.store.mark_graphic_unusable(7, pid, sid, "digest", changed)))
+        self.assertEqual(
+            self.connection.execute("SELECT usable FROM source WHERE sid = %s", (sid,)).fetchone(),
+            (True,),
+        )
+
+    def test_stale_new_assessment_does_not_mark_graphic_unusable(self) -> None:
+        pid = test_posters.PosterDatabaseTests.create(self, "Evaluation")
+        sid = self.connection.execute(
+            "INSERT INTO source (pid, kind, filename, size, mimetype, width, height, hash) "
+            "VALUES (%s, 'image', 'image.png', 1, 'image/png', 1, 1, 'digest') RETURNING sid",
+            (pid,),
+        ).fetchone()[0]
+        snapshot = asyncio.run(self.store.source_text(7, pid))
+        expected = content.graphic_evaluation_hash(
+            snapshot.fingerprint, "No Materials and Methods text was provided.",
+            "No Results text was provided.", "digest",
+        )
+        self.connection.execute(
+            "INSERT INTO section (pid, which, content, updated) "
+            "VALUES (%s, 'materials and methods', 'Changed', now())", (pid,),
+        )
+        self.assertFalse(asyncio.run(self.store.save_graphic_evaluation(7, pid, sid, {}, expected)))
+        self.assertEqual(
+            self.connection.execute("SELECT usable FROM source WHERE sid = %s", (sid,)).fetchone(),
+            (True,),
+        )
 
     def test_upscaling_advances_optimization_snapshot_and_allows_save(self) -> None:
         pid = test_posters.PosterDatabaseTests.create(self, "Optimization")
