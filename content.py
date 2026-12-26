@@ -1236,12 +1236,6 @@ class SourceStore(PosterStore):
         connection = await self._connect()
         async with connection:
             if expected_hash is not None:
-                await connection.execute(
-                    "SELECT section.which FROM section JOIN poster p USING (pid) "
-                    "WHERE p.pid = %s AND poster_access(p.uid, p.pid, %s, TRUE) "
-                    "AND section.which IN ('materials and methods', 'results') "
-                    "ORDER BY section.which FOR UPDATE OF section", (pid, uid),
-                )
                 cursor = await connection.execute(
                     "SELECT s.hash FROM source s JOIN poster p USING (pid) "
                     "WHERE p.pid = %s AND s.sid = %s "
@@ -1305,12 +1299,6 @@ class SourceStore(PosterStore):
         chart_old_uri: str | None = None
         try:
             async with connection:
-                await connection.execute(
-                    "SELECT section.which FROM section JOIN poster p USING (pid) "
-                    "WHERE p.pid = %s AND poster_access(p.uid, p.pid, %s, TRUE) "
-                    "AND section.which IN ('materials and methods', 'results') "
-                    "ORDER BY section.which FOR UPDATE OF section", (pid, uid),
-                )
                 cursor = await connection.execute(
                     "SELECT s.sid, s.hash, p.cid, s.filename, s.mimetype, s.storage_uri, s.description, s.dpi, s.parent, "
                     "EXISTS (SELECT 1 FROM source exact WHERE exact.pid = s.pid AND exact.parent = s.sid "
@@ -1395,14 +1383,6 @@ class SourceStore(PosterStore):
                         supported_elements, limitations, suggested_improvements,
                     ))
 
-                if not any(
-                    assessment[4] in ("significantly", "highly", "definitively")
-                    for assessment in assessment_rows
-                ):
-                    await connection.execute(
-                        "UPDATE source SET usable = FALSE WHERE pid = %s AND sid = %s", (pid, sid),
-                    )
-
                 if classification == "chart" and row[4] != "image/png":
                     if not row[5]:
                         raise ValueError("The chart image is no longer available.")
@@ -1463,11 +1443,14 @@ class SourceStore(PosterStore):
                 await connection.execute(
                     "UPDATE source SET kind = CASE "
                     "WHEN %s = 'image' AND kind = 'logo' THEN kind ELSE %s END, "
-                    "description = %s, updated = now() "
+                    "description = %s, usable = CASE WHEN %s THEN usable ELSE FALSE END, updated = now() "
                     "WHERE pid = %s AND sid = %s",
                     (
                         classification, classification,
-                        image_analysis.get("description") or row[6], pid, sid,
+                        image_analysis.get("description") or row[6],
+                        any(assessment[4] in ("significantly", "highly", "definitively")
+                            for assessment in assessment_rows),
+                        pid, sid,
                     ),
                 )
                 for assessment in assessment_rows:
