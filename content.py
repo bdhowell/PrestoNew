@@ -1256,6 +1256,12 @@ class SourceStore(PosterStore):
         chart_old_uri: str | None = None
         try:
             async with connection:
+                await connection.execute(
+                    "SELECT 1 FROM section sec JOIN poster p USING (pid) "
+                    "WHERE p.pid = %s AND poster_access(p.uid, p.pid, %s, TRUE) "
+                    "AND sec.which IN ('materials and methods', 'results') FOR UPDATE OF sec",
+                    (pid, uid),
+                )
                 cursor = await connection.execute(
                     "SELECT s.sid, s.hash, p.cid, s.filename, s.mimetype, s.storage_uri, s.description, s.dpi, s.parent, "
                     "EXISTS (SELECT 1 FROM source exact WHERE exact.pid = s.pid AND exact.parent = s.sid "
@@ -1410,11 +1416,14 @@ class SourceStore(PosterStore):
                 await connection.execute(
                     "UPDATE source SET kind = CASE "
                     "WHEN %s = 'image' AND kind = 'logo' THEN kind ELSE %s END, "
-                    "description = %s, updated = now() "
+                    "description = %s, usable = CASE WHEN %s THEN usable ELSE FALSE END, updated = now() "
                     "WHERE pid = %s AND sid = %s",
                     (
                         classification, classification,
-                        image_analysis.get("description") or row[6], pid, sid,
+                        image_analysis.get("description") or row[6],
+                        any(assessment[4] in ("significantly", "highly", "definitively")
+                            for assessment in assessment_rows),
+                        pid, sid,
                     ),
                 )
                 for assessment in assessment_rows:

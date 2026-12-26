@@ -845,7 +845,11 @@ class ContentRouteTests(unittest.TestCase):
         self.assertEqual(events[-1]["type"], "complete")
         self.assertEqual(
             [call.args for call in self.sources.mark_graphic_unusable.await_args_list],
-            [(7, 11, 1, "one"), (7, 11, 2, "two"), (7, 11, 3, "three")],
+            [(7, 11, 1, "one")],
+        )
+        self.assertEqual(
+            sorted(call.args[2] for call in self.sources.save_graphic_evaluation.await_args_list),
+            [2, 3],
         )
 
     def test_cannot_complete_when_marking_unsuitable_graphic_fails(self) -> None:
@@ -1795,7 +1799,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
             )
             inserted.append(cursor)
         connection.execute.side_effect = [
-            locked, sections, prior, deleted, *inserted,
+            AsyncMock(), locked, sections, prior, deleted, *inserted,
             AsyncMock(), AsyncMock(), AsyncMock(),
         ]
         files = Mock()
@@ -2680,6 +2684,64 @@ class ContentDatabaseTests(unittest.TestCase):
                 ).fetchall(),
                 [(sid, False) for sid in ids],
             )
+
+    def test_graphic_verdict_is_saved_only_with_matching_section_text(self) -> None:
+        pid = test_posters.PosterDatabaseTests.create(self, "Evaluation")
+        digest = content.source_hash(b"image")
+        sid = self.connection.execute(
+            "INSERT INTO source (pid, kind, size, mimetype, width, height, storage_uri, hash) "
+            "VALUES (%s, 'image', 5, 'image/png', 10, 10, '/unused', %s) RETURNING sid",
+            (pid, digest),
+        ).fetchone()[0]
+        self.connection.execute(
+            "INSERT INTO section (pid, which, content, updated) "
+            "VALUES (%s, 'materials and methods', 'Methods', now()), "
+            "(%s, 'results', 'Results', now())", (pid, pid),
+        )
+        snapshot = asyncio.run(self.store.source_text(7, pid))
+        old_hash = content.graphic_evaluation_hash(snapshot.fingerprint, "Methods", "Results", digest)
+        criteria = {
+            key: "Assessment." for key in (
+                "relevance", "technical_accuracy", "specificity", "completeness",
+                "evidentiary_support", "potential_for_misinterpretation",
+            )
+        }
+        section = {
+            "rating": "weakly", "explanation": "Limited support.", "criteria": criteria,
+            "supported_elements": [], "limitations": [], "suggested_improvements": [],
+        }
+        result = {
+            "image_analysis": {"classification": "image", "math_expressions": []},
+            "evaluations": {"materials_and_methods": section, "results": section},
+        }
+        for which, original in (("materials and methods", "Methods"), ("results", "Results")):
+            with self.subTest(section=which):
+                self.connection.execute(
+                    "UPDATE section SET content = 'Changed', updated = now() "
+                    "WHERE pid = %s AND which = %s::section_which", (pid, which),
+                )
+                self.assertFalse(asyncio.run(self.store.save_graphic_evaluation(
+                    7, pid, sid, result, old_hash,
+                )))
+                self.assertEqual(self.connection.execute(
+                    "SELECT usable FROM source WHERE sid = %s", (sid,),
+                ).fetchone(), (True,))
+                self.assertEqual(self.connection.execute(
+                    "SELECT count(*) FROM assessment WHERE sid = %s", (sid,),
+                ).fetchone(), (0,))
+                if which == "materials and methods":
+                    self.connection.execute(
+                        "UPDATE section SET content = %s WHERE pid = %s AND which = %s::section_which",
+                        (original, pid, which),
+                    )
+        new_hash = content.graphic_evaluation_hash(snapshot.fingerprint, "Methods", "Changed", digest)
+        self.assertTrue(asyncio.run(self.store.save_graphic_evaluation(7, pid, sid, result, new_hash)))
+        self.assertEqual(self.connection.execute(
+            "SELECT usable FROM source WHERE sid = %s", (sid,),
+        ).fetchone(), (False,))
+        self.assertEqual(self.connection.execute(
+            "SELECT count(*) FROM assessment WHERE sid = %s", (sid,),
+        ).fetchone(), (2,))
 
     def test_upscaling_advances_optimization_snapshot_and_allows_save(self) -> None:
         pid = test_posters.PosterDatabaseTests.create(self, "Optimization")

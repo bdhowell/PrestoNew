@@ -412,9 +412,17 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
         return graphic.filename
 
     def is_current(graphic: content.GraphicEvaluationSource) -> bool:
+        evaluations = graphic.evaluation.get("evaluations") if graphic.evaluation else None
+        needs_validation = (
+            isinstance(evaluations, dict)
+            and all(isinstance(evaluations.get(section), dict)
+                    for section in ("materials_and_methods", "results"))
+            and not is_suitable(graphic.evaluation)
+        )
         return (
             graphic.evaluation is not None
             and has_classification(graphic)
+            and not needs_validation
         )
 
     def is_suitable(evaluation: dict[str, object] | None) -> bool:
@@ -474,10 +482,7 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                     dpi=graphic.dpi, physical_width_mm=physical_width_mm,
                 )
                 screened[graphic.sid] = (complexity, legibility)
-                if (
-                    complexity["too_complex"] or legibility["below_threshold"]
-                    or (is_current(graphic) and not is_suitable(graphic.evaluation))
-                ):
+                if complexity["too_complex"] or legibility["below_threshold"]:
                     await mark_unusable(graphic, graphic.digest)
                 if (
                     not is_current(graphic)
@@ -577,7 +582,7 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                             poster_graphics.image_legibility, normalized[0], normalized[1],
                             dpi=graphic.dpi, physical_width_mm=physical_width_mm,
                         )
-                    if complexity["too_complex"] or legibility["below_threshold"] or not is_suitable(evaluation_result):
+                    if complexity["too_complex"] or legibility["below_threshold"]:
                         await mark_unusable(graphic, digest)
                     return {
                         "type": "result",
