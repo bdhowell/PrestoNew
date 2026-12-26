@@ -282,6 +282,16 @@ class GraphicsCatalogRouteTests(unittest.TestCase):
             7, 11, include_stale_assessments=True,
         )
 
+    def test_formula_with_latex_is_offered_however_complex_its_image(self) -> None:
+        self.sources.graphic_sources.return_value = [
+            content.GraphicSource(21, "formula.png", type="math", math_expressions=["x^2"], complexity=0.9),
+            content.GraphicSource(
+                22, "chart.png", assessments={"introduction": {"rating": "highly"}}, complexity=0.9,
+            ),
+        ]
+        response = self.client.get("/layout/graphics", params={"pid": 11, "section": "introduction"})
+        self.assertEqual([item["sid"] for item in response.json()["graphics"]], [21])
+
     def test_catalog_keeps_previously_eligible_images_and_marks_stale_assessments(self) -> None:
         self.sources.graphic_sources.return_value = [
             content.GraphicSource(

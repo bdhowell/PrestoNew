@@ -88,3 +88,16 @@ module "app" {
   manual_secret_env    = var.manual_secret_env
   plan_service_account = var.plan_service_account
 }
+
+module "domain" {
+  source = "../../modules/domain"
+  count  = var.domain == null ? 0 : 1
+
+  project_id    = var.project_id
+  region        = var.region
+  domain        = var.domain
+  zone_name     = "posteralchemy"
+  service       = module.app.service_name
+  txt_records   = var.domain_txt_records
+  extra_records = var.domain_extra_records
+}

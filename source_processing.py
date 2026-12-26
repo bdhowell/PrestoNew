@@ -26,6 +26,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from PIL import Image, ImageChops, ImageSequence, UnidentifiedImageError
 
+import arxiv_latex
 import docxtractor
 import posters
 from legibility import DiagramAnalyzer, Thresholds, ViewingParameters
@@ -69,6 +70,8 @@ class Asset:
     # Width the asset occupies in its source document (e.g. on the PDF page), when known.
     physical_width_mm: float | None = None
     dpi: float | None = None
+    # `text` is the formula's LaTeX from the paper's own source (arXiv), not a model's reading.
+    exact_latex: bool = False
 
 
 @dataclass
@@ -482,8 +485,13 @@ def extract(filename: str, data: bytes, *, enrich_formulas: bool | None = None,
                     + ". Check that the Docling service instance is enabled and DOCLING_SERVICE_API_KEY is correct."
                 ) from error
             raise ProcessingError(f"Document conversion failed: {error}") from error
+        # Formulas of arXiv papers get the LaTeX of the paper's source, placed where they sit.
+        exact = arxiv_latex.formula_latex(filename, data, manifest["elements"]) if suffix == ".pdf" else {}
         result = Processed(
-            text="\n\n".join(item["text"] for item in manifest["source_texts"]),
+            text="\n\n".join(
+                f"\\[{exact[item['id']]}\\]" if item.get("id") in exact else item["text"]
+                for item in manifest["source_texts"]
+            ),
             warnings=list(manifest["warnings"]),
         )
         if not enrich and reduced_feature_notification_enabled():
@@ -498,7 +506,8 @@ def extract(filename: str, data: bytes, *, enrich_formulas: bool | None = None,
                 if isinstance(annotation, dict) and annotation.get("text")
             ]
             description = "\n".join(captions + descriptions)
-            text = element.get("text") or ""
+            exact_text = exact.get(element.get("id", ""))
+            text = exact_text or element.get("text") or ""
             kind = (
                 "table" if element["kind"] == "table"
                 else "math expression" if element["kind"] == "formula"
@@ -577,13 +586,14 @@ def extract(filename: str, data: bytes, *, enrich_formulas: bool | None = None,
                     text, description, width, height, description_image,
                     (width_pt * 25.4 / 72 if width_pt else
                      width * 25.4 / dpi if dpi and not is_svg else None),
-                    dpi,
+                    dpi, exact_latex=bool(exact_text),
                 ))
             if not assets and text:
                 extension = ".tex" if kind == "math expression" else ".txt"
                 result.assets.append(Asset(
                     f"{Path(filename).stem}-{element['kind']}-{number}{extension}",
                     text.encode(), "text/plain", kind, text, description or text,
+                    exact_latex=bool(exact_text),
                 ))
         if suffix == ".numbers":
             if not table_html:

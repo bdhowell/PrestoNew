@@ -73,6 +73,7 @@ class ScoreImagesTests(unittest.TestCase):
                     "json": False,
                     "latex": False,
                     "formula_preset": "codeformulav2",
+                    "no_arxiv": False,
                     "timeout": 600,
                 },
             )()

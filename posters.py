@@ -600,9 +600,22 @@ class PosterStore:
             )
             return dict(await cursor.fetchall())
 
+    async def _lock_editable_poster(
+        self, connection: psycopg.AsyncConnection, uid: int, pid: int,
+    ) -> bool:
+        cursor = await connection.execute(
+            "SELECT p.pid FROM poster p WHERE p.pid = %s "
+            "AND poster_access(p.uid, p.pid, %s, TRUE) "
+            "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) FOR UPDATE",
+            (pid, uid),
+        )
+        return await cursor.fetchone() is not None
+
     async def save_section_alias(self, uid: int, pid: int, which: str, alias: str) -> bool:
         connection = await self._connect()
         async with connection:
+            if not await self._lock_editable_poster(connection, uid, pid):
+                return False
             cursor = await connection.execute(
                 "INSERT INTO section (pid, which, alias, content, updated) "
                 "SELECT p.pid, %s::section_which, %s, '', now() FROM poster p "
@@ -624,6 +637,8 @@ class PosterStore:
         self.invalidate(uid, pid)
         connection = await self._connect()
         async with connection:
+            if not await self._lock_editable_poster(connection, uid, pid):
+                return False
             cursor = await connection.execute(
                 "INSERT INTO section (pid, which, content, updated, embedding) "
                 "SELECT p.pid, %s::section_which, %s, now(), NULL FROM poster p "
@@ -638,6 +653,37 @@ class PosterStore:
             await connection.execute(
                 "UPDATE poster p SET updated = now(), embedding = NULL "
                 "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s", (uid, pid),
+            )
+        self.invalidate(uid, pid)
+        return True
+
+    async def save_section_if_unchanged(
+        self, uid: int, pid: int, which: str, value: str, expected: str | None,
+    ) -> bool:
+        connection = await self._connect()
+        async with connection:
+            if not await self._lock_editable_poster(connection, uid, pid):
+                return False
+            cursor = await connection.execute(
+                "INSERT INTO section (pid, which, content, updated, embedding) "
+                "SELECT p.pid, %s::section_which, %s, now(), NULL FROM poster p "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
+                "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
+                "AND (EXISTS (SELECT 1 FROM section s WHERE s.pid = p.pid "
+                "AND s.which = %s::section_which AND s.content = %s) "
+                "OR (%s::text IS NULL AND NOT EXISTS (SELECT 1 FROM section s "
+                "WHERE s.pid = p.pid AND s.which = %s::section_which))) "
+                "ON CONFLICT (pid, which) DO UPDATE SET content = excluded.content, "
+                "updated = excluded.updated, embedding = NULL "
+                "WHERE section.content = %s RETURNING xid",
+                (which, value, uid, pid, which, expected, expected, which, expected),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            await connection.execute(
+                "UPDATE poster p SET updated = now(), embedding = NULL "
+                "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND pid = %s",
+                (uid, pid),
             )
         self.invalidate(uid, pid)
         return True

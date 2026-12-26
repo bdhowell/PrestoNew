@@ -22,7 +22,7 @@
     let total = 0;
     let completed = 0;
     let processing = null;
-    let processingTime = 0;
+    let evaluationStarted = 0;
     class EvaluationInterruptedError extends Error {}
     function rethrowConnectionError(error) {
         if (error instanceof TypeError) {
@@ -125,6 +125,15 @@
         ].some(rating => ratings.indexOf(rating) >= threshold);
     }
 
+    // An evaluated equation that misses the rating bar is fine, just not one of
+    // the paper's key equations; "not suitable" would suggest something is wrong.
+    function verdict(item) {
+        if (suitable(item.evaluation, item.complexity, item.legibility)) return "suitable";
+        if (item.evaluation?.image_analysis.classification === "math expression"
+            && !item.complexity?.too_complex && !item.legibility?.below_threshold) return "supporting";
+        return "not-suitable";
+    }
+
     function render(item) {
         const isSuitable = suitable(item.evaluation, item.complexity, item.legibility);
         const evaluation = item.evaluation;
@@ -164,14 +173,17 @@
             "graphic-classification",
         ));
         for (const [label, metric] of [["Complexity", item.complexity], ["Legibility", item.legibility]]) {
-            const score = typeof metric?.score === "number" ? `${(metric.score * 100).toFixed(1)}%` : "not available";
+            const score = metric?.not_applicable ? "not applicable (drawn from its LaTeX)"
+                : typeof metric?.score === "number" ? `${(metric.score * 100).toFixed(1)}%` : "not available";
             summary.append(element("p", `${label}: ${score}`));
         }
-        summary.append(element(
-            "p",
-            isSuitable ? "Suitable for the poster." : "Not suitable for the poster.",
-            `evaluation-verdict ${isSuitable ? "suitable" : "not-suitable"}`,
-        ));
+        const kind = verdict(item);
+        const label = {
+            suitable: "Suitable for the poster.",
+            supporting: "A supporting equation, not one of the key ones.",
+            "not-suitable": "Not suitable for the poster.",
+        }[kind];
+        summary.append(element("p", label, `evaluation-verdict ${kind}`));
         if (item.source.type === "tables" && item.source.table_html) {
             const table = element("div", "", "graphic-table");
             table.innerHTML = item.source.table_html;
@@ -222,12 +234,12 @@
             total = event.total;
             completed = 0;
             processing = null;
-            processingTime = 0;
+            evaluationStarted = performance.now();
             progress.hidden = total === 0;
             if (total > 0) {
                 meter.max = total;
                 meter.value = completed;
-                estimateRemaining(total * 20);
+                estimateRemaining(event.estimate_seconds ?? total * 20);
                 timer = setInterval(updateCountdown, 1000);
             }
             if (event.total > 0) {
@@ -250,7 +262,7 @@
             status.textContent = "Poster preparation complete.";
             completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate.</p>";
         } else if (event.type === "progress") {
-            processing = {index: event.current, started: performance.now()};
+            processing = {index: event.current};
             status.textContent = `I am reviewing image ${event.current} of ${event.total}.`;
             const response = [
                 'I&rsquo;m reviewing graphic',
@@ -268,23 +280,33 @@
             results.set(event.source.sid, event);
             render(event);
             if (processing !== null) {
-                processingTime += performance.now() - processing.started;
+                // Several graphics are evaluated at once, so estimate from the
+                // elapsed time rather than the time each one took.
                 completed = processing.index;
                 processing = null;
                 meter.value = completed;
-                estimateRemaining(processingTime / completed / 1000 * (total - completed));
+                const elapsed = (performance.now() - evaluationStarted) / 1000;
+                estimateRemaining(elapsed / completed * (total - completed));
             }
         } else if (event.type === "error") {
             throw new Error(event.detail);
         } else if (event.type === "complete") {
             stopCountdown();
             terminalEventReceived = true;
-            const count = [...results.values()].filter(item =>
-                suitable(item.evaluation, item.complexity, item.legibility)).length;
-            const unsuitable = results.size - count;
-            status.textContent = `Graphic review complete: ${numberToWords(count)} suitable and ${numberToWords(unsuitable)} not suitable.`;
+            const verdicts = [...results.values()].map(verdict);
+            const count = verdicts.filter(kind => kind === "suitable").length;
+            const supporting = verdicts.filter(kind => kind === "supporting").length;
+            const unsuitable = verdicts.length - count - supporting;
+            const supportingText = `${numberToWords(supporting)} ${supporting === 1
+                ? "is a supporting equation" : "are supporting equations"}, not among the key ones`;
+            const unsuitableText = `${numberToWords(unsuitable)} are not suitable because of relevance, image complexity, or legibility`;
+            status.textContent = supporting
+                ? `Graphic review complete: ${numberToWords(count)} suitable, ${numberToWords(supporting)} supporting `
+                    + `equation${supporting === 1 ? "" : "s"}, and ${numberToWords(unsuitable)} not suitable.`
+                : `Graphic review complete: ${numberToWords(count)} suitable and ${numberToWords(unsuitable)} not suitable.`;
             completionMessage = `<p>I&rsquo;ve finished reviewing your graphics. ${capitalizeFirstLetter(numberToWords(count))} may be useful for your poster; `
-                + `${numberToWords(unsuitable)} are not suitable because of relevance, image complexity, or legibility.</p>`;
+                + [...(supporting ? [supportingText] : []), ...(unsuitable || !supporting ? [unsuitableText] : [])].join("; ")
+                + ".</p>";
         }
     }
 

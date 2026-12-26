@@ -402,10 +402,13 @@
     window.optimizePosterLayout = async function optimizePosterLayout() {
         if (optimizing) return;
         const button = document.getElementById("auto-fit");
-        const wasInert = document.body.inert;
+        const locked = [...document.querySelectorAll(
+            "#poster-container, #editor-controls > :not(#content-save-status), "
+            + "#graphics-dialog, #graphics-preview, #font-dialog, #theme-dialog, .graphic-controls",
+        )].map(element => [element, element.inert]);
         optimizing = true;
         button.disabled = true;
-        document.body.inert = true;
+        for (const [element] of locked) element.inert = true;
         try {
             await window.cancelFitQueue({preserveApplied: true});
             await flush();
@@ -447,7 +450,7 @@
         } finally {
             optimizing = false;
             button.disabled = false;
-            document.body.inert = wasInert;
+            for (const [element, wasInert] of locked) element.inert = wasInert;
         }
     };
 
