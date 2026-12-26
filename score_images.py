@@ -18,11 +18,17 @@ descriptions and chart extraction still follow DOCLING_ENABLE_ENRICHMENT.
 It uses Docling's codeformulav2 preset by default (the model `docling-tools
 models download code_formula` installs); pick another with --formula-preset.
 Formula enrichment is slow on CPU; raise --timeout for long documents.
+
+For arXiv papers (recognized by filename or the arXiv stamp on page 1), formulas
+get the exact LaTeX of the paper's source instead, with or without --latex
+("source": "arxiv" in JSON). --no-arxiv turns that off, e.g. to compare it with
+--latex.
 """
 
 import argparse
 import json
 import mimetypes
+import os
 import sys
 from pathlib import Path
 
@@ -80,13 +86,14 @@ def from_document(path: Path, output: Path | None, latex: bool = False,
         output.mkdir(parents=True, exist_ok=True)
     results = []
     for asset in processed.assets:
-        # Without enrichment a formula's text is raw PDF characters, not LaTeX.
-        formula = latex and asset.kind == "math expression" and asset.text
+        # Without enrichment or arXiv source, a formula's text is not LaTeX.
+        formula = (latex or asset.exact_latex) and asset.kind == "math expression" and asset.text
         if not asset.mimetype.startswith("image/"):
             if formula:  # A formula with LaTeX but no crop image.
                 if output:
                     (output / asset.filename).write_bytes(asset.data)
-                results.append({"file": asset.filename, "kind": asset.kind, "latex": asset.text})
+                results.append({"file": asset.filename, "kind": asset.kind, "latex": asset.text,
+                                "source": "arxiv" if asset.exact_latex else "docling"})
             continue
         if output:
             if formula:
@@ -99,6 +106,7 @@ def from_document(path: Path, output: Path | None, latex: bool = False,
         result["kind"] = asset.kind
         if formula:
             result["latex"] = asset.text
+            result["source"] = "arxiv" if asset.exact_latex else "docling"
         results.append(result)
     return results
 
@@ -119,9 +127,13 @@ def main() -> None:
     parser.add_argument("--formula-preset", default="codeformulav2",
                         help="Docling formula model preset for --latex (default codeformulav2; "
                              "granite_docling needs ibm-granite/granite-docling-258M)")
+    parser.add_argument("--no-arxiv", action="store_true",
+                        help="don't use the LaTeX source of arXiv papers for their formulas")
     parser.add_argument("--timeout", type=float, default=600,
                         help="seconds to wait for each document conversion (default 600)")
     args = parser.parse_args()
+    if args.no_arxiv:
+        os.environ["ARXIV_LATEX"] = "false"
 
     results = []
     for path in args.files:
@@ -151,7 +163,8 @@ def main() -> None:
     if formulas:
         print("\nLaTeX")
         for r in formulas:
-            print(f"{r['file']}:\n    {r['latex']}")
+            origin = " (arXiv source)" if r.get("source") == "arxiv" else ""
+            print(f"{r['file']}{origin}:\n    {r['latex']}")
     elif args.latex:
         print("\nNo formula LaTeX was recognized.")
 

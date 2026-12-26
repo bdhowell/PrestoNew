@@ -4,7 +4,8 @@ MAIL_BACKEND=console (default) logs messages instead of sending them and keeps
 the most recent ones in `outbox`. MAIL_BACKEND=smtp sends through SMTP_HOST
 (default localhost), SMTP_PORT (default 25), optional SMTP_USERNAME and
 SMTP_PASSWORD, and SMTP_SECURITY=none|starttls|ssl (default none). For SMTP2Go
-use mail.smtp2go.com, port 587 or 2525, and starttls. MAIL_FROM is required.
+use mail.smtp2go.com, port 587 or 2525, and starttls; for Resend, smtp.resend.com,
+port 587, starttls, username resend and an API key as the password. MAIL_FROM is required.
 """
 
 import logging

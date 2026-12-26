@@ -20,7 +20,7 @@ variable "manual_secrets" {
     so they stay out of Terraform state. See infra/scripts/seed-secrets.sh.
   EOT
   type        = set(string)
-  default     = ["secret-key", "sharing-encryption-key", "openai-api-key", "docling-service-api-key"]
+  default     = ["secret-key", "sharing-encryption-key", "openai-api-key", "docling-service-api-key", "smtp-password"]
 }
 
 variable "billing_account" {

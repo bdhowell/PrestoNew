@@ -395,29 +395,29 @@ class ContentRouteTests(unittest.TestCase):
         )
         self.assertEqual(events[0], {
             "type": "start", "total": 2, "uploaded": 1, "extracted": 1,
-            "estimate_word": "zero point seven",
+            "estimate_seconds": 20, "estimate_word": "zero point three",
         })
+        # Graphics are evaluated concurrently, so results arrive as they finish.
+        by_category = {events[index]["source"]["category"]: events[index] for index in (2, 4)}
+        self.assertEqual(set(by_category), {"uploaded", "extracted"})
+        uploaded = by_category["uploaded"]
+        self.assertEqual(uploaded["source"]["type"], "tables")
+        self.assertEqual(uploaded["complexity"]["score"], 0)
+        self.assertFalse(uploaded["complexity"]["too_complex"])
         self.assertEqual(
-            [events[index]["source"]["category"] for index in (2, 4)],
-            ["uploaded", "extracted"],
-        )
-        self.assertEqual(events[2]["source"]["type"], "tables")
-        self.assertEqual(events[2]["complexity"]["score"], 0)
-        self.assertFalse(events[2]["complexity"]["too_complex"])
-        self.assertEqual(
-            events[2]["source"]["table_html"], "<table><tr><td>Data</td></tr></table>",
+            uploaded["source"]["table_html"], "<table><tr><td>Data</td></tr></table>",
         )
         self.assertEqual(evaluate.call_count, 2)
         self.assertEqual(evaluate.call_args.args[1:], (
             "Original research context", "Experimental methods", "Observed results",
         ))
         self.assertEqual(self.sources.save_graphic_evaluation.await_count, 2)
-        self.assertEqual(
-            self.sources.save_graphic_evaluation.await_args_list[0].args,
+        self.assertIn(
             (
                 7, 11, 1, evaluation_result,
                 content.graphic_evaluation_hash("fingerprint", "Experimental methods", "Observed results", None),
             ),
+            [call.args for call in self.sources.save_graphic_evaluation.await_args_list],
         )
         openai_client.assert_called_once_with()
         client.close.assert_called_once_with()
@@ -523,19 +523,19 @@ class ContentRouteTests(unittest.TestCase):
                          {"dpi": 300, "physical_width_mm": 25.4})
         self.assertEqual(events[0], {
             "type": "start", "total": 2, "uploaded": 1, "extracted": 1,
-            "estimate_word": "zero point seven",
+            "estimate_seconds": 20, "estimate_word": "zero point three",
         })
         progress = [event for event in events if event["type"] == "progress"]
         self.assertEqual([(event["current"], event["total"]) for event in progress], [(1, 2), (2, 2)])
         self.assertEqual(evaluate.call_count, 2)
-        self.assertEqual([call.args[2] for call in self.sources.save_graphic_evaluation.await_args_list],
+        self.assertEqual(sorted(call.args[2] for call in self.sources.save_graphic_evaluation.await_args_list),
                          [4, 5])
         rejected = [event for event in events if event["type"] == "result"
                     and event["source"]["sid"] in (2, 3)]
         self.assertEqual(len(rejected), 2)
         self.assertTrue(all(event["evaluation"] is None for event in rejected))
 
-    def test_prefilter_estimate_uses_rounded_pending_count(self) -> None:
+    def test_prefilter_estimate_allows_for_concurrency_and_latex(self) -> None:
         self.sources.source_text.return_value = content.SourceText(1, "Research", "fingerprint", 8)
         self.posters.content.return_value = ([], [])
         self.sources.graphic_source.return_value = (sample_png(), "image/png")
@@ -550,16 +550,119 @@ class ContentRouteTests(unittest.TestCase):
             routes.graphic_evaluation, "evaluate_image",
             return_value=Mock(model_dump=Mock(return_value=evaluation)),
         ):
-            for count, estimate in ((1, "zero point three"), (3, "one"), (4, "one point three")):
-                with self.subTest(count=count):
+            # 20 s per image and 10 s per arXiv formula, four at a time.
+            for count, latex, seconds, estimate in (
+                (1, 0, 20, "zero point three"), (4, 0, 20, "zero point three"),
+                (8, 0, 40, "zero point seven"), (8, 4, 30, "zero point five"),
+            ):
+                with self.subTest(count=count, latex=latex), \
+                        patch.dict(os.environ, {"OPENAI_EVALUATE_CONCURRENCY": "4"}):
                     self.sources.evaluation_sources.return_value = [
-                        content.GraphicEvaluationSource(index, "upload.png", "image/png", None, None, None)
+                        content.GraphicEvaluationSource(
+                            index, "upload.png", "image/png", None, None, None,
+                            exact_latex="E=mc^2" if index < latex else None,
+                        )
                         for index in range(count)
                     ]
                     response = self.client.post("/content/evaluate/11", json={})
                     start = json.loads(response.text.splitlines()[0])
                     self.assertEqual(start["total"], count)
+                    self.assertEqual(start["estimate_seconds"], seconds)
                     self.assertEqual(start["estimate_word"], estimate)
+
+    def _evaluate_pending(self, graphics, evaluate) -> list[dict]:
+        self.sources.source_text.return_value = content.SourceText(1, "Research", "fingerprint", 8)
+        self.posters.content.return_value = ([], [])
+        self.sources.graphic_source.return_value = (sample_png(), "image/png")
+        self.sources.save_graphic_evaluation.return_value = True
+        self.sources.evaluation_sources.return_value = graphics
+        with patch.object(routes.poster_graphics, "image_legibility", return_value={
+            "score": 1.0, "threshold": 0.95, "below_threshold": False,
+        }), patch.object(routes.openai, "OpenAI"), \
+                patch.object(routes.graphic_evaluation, "evaluate_image", side_effect=evaluate):
+            response = self.client.post("/content/evaluate/11", json={})
+        return [json.loads(line) for line in response.text.splitlines()]
+
+    def test_formulas_with_arxiv_latex_are_evaluated_from_their_latex(self) -> None:
+        received = []
+
+        def evaluate(image_url, *args, client, latex=None):
+            received.append(latex)
+            return Mock(model_dump=Mock(return_value={
+                "image_analysis": {"classification": "math expression", "math_expressions": []},
+                "evaluations": {},
+            }))
+
+        events = self._evaluate_pending([
+            content.GraphicEvaluationSource(1, "formula-1.png", "image/png", 9, None, None,
+                                            exact_latex=r"E=mc^2"),
+            content.GraphicEvaluationSource(2, "formula-2.png", "image/png", 9, None, None),
+        ], evaluate)
+        self.assertEqual(events[-1]["type"], "complete")
+        self.assertEqual(sorted(received, key=str), [r"E=mc^2", None])
+
+    def test_formula_drawn_from_latex_skips_image_complexity_and_legibility(self) -> None:
+        self.sources.source_text.return_value = content.SourceText(1, "Research", "fingerprint", 8)
+        self.posters.content.return_value = ([], [])
+        self.sources.graphic_source.return_value = (sample_png(), "image/png")
+        self.sources.save_graphic_evaluation.return_value = True
+        self.sources.evaluation_sources.return_value = [
+            content.GraphicEvaluationSource(1, "formula.png", "image/png", 9, None, None,
+                                            exact_latex=r"E=mc^2"),
+            content.GraphicEvaluationSource(2, "figure.png", "image/png", 9, None, None),
+        ]
+        illegible = {"score": 0.1, "threshold": 0.7, "below_threshold": True}
+        parsed = Mock(model_dump=Mock(return_value={
+            "image_analysis": {"classification": "math expression", "math_expressions": [r"E=mc^2"]},
+            "evaluations": {},
+        }))
+        with patch.object(routes.poster_graphics, "image_legibility", return_value=illegible) as legibility, \
+                patch.object(routes.poster_graphics, "image_complexity", wraps=routes.poster_graphics.image_complexity) \
+                as complexity, patch.object(routes.openai, "OpenAI"), \
+                patch.object(routes.graphic_evaluation, "evaluate_image", return_value=parsed) as evaluate:
+            response = self.client.post("/content/evaluate/11", json={})
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual(events[0]["total"], 1)
+        self.assertEqual(legibility.call_count, 1)
+        self.assertEqual(complexity.call_count, 1)
+        self.assertEqual(evaluate.call_args.kwargs["latex"], r"E=mc^2")
+        results = {event["source"]["sid"]: event for event in events if event["type"] == "result"}
+        self.assertEqual(results[1]["legibility"], routes.DRAWN_FROM_LATEX)
+        self.assertEqual(results[1]["complexity"], routes.DRAWN_FROM_LATEX)
+        self.assertIsNotNone(results[1]["evaluation"])
+        self.assertTrue(results[2]["legibility"]["below_threshold"])
+        self.assertIsNone(results[2]["evaluation"])
+
+    def test_graphics_are_evaluated_a_few_at_a_time(self) -> None:
+        import threading
+        import time as clock
+        lock = threading.Lock()
+        running = peak = 0
+
+        def evaluate(*args, client, **kwargs):
+            nonlocal running, peak
+            with lock:
+                running += 1
+                peak = max(peak, running)
+            clock.sleep(0.05)
+            with lock:
+                running -= 1
+            return Mock(model_dump=Mock(return_value={
+                "image_analysis": {"classification": "image", "math_expressions": []},
+                "evaluations": {},
+            }))
+
+        with patch.dict(os.environ, {"OPENAI_EVALUATE_CONCURRENCY": "2"}):
+            events = self._evaluate_pending([
+                content.GraphicEvaluationSource(index, f"figure-{index}.png", "image/png", 9, None, None)
+                for index in range(6)
+            ], evaluate)
+        self.assertEqual(peak, 2)
+        self.assertEqual(sorted(event["source"]["sid"] for event in events if event["type"] == "result"),
+                         list(range(6)))
+        self.assertEqual([event["current"] for event in events if event["type"] == "progress"],
+                         [1, 2, 3, 4, 5, 6])
+        self.assertEqual(events[-1]["type"], "complete")
 
     def test_graphic_evaluation_reports_current_saved_results(self) -> None:
         evaluation_result = {
@@ -926,7 +1029,8 @@ class ContentRouteTests(unittest.TestCase):
         ), patch.object(
             routes.graphic_evaluation, "evaluate_image",
             side_effect=[parsed, RuntimeError("Interrupted")],
-        ), self.assertLogs("routers.content", "ERROR"):
+        ), self.assertLogs("routers.content", "ERROR"), \
+                patch.dict(os.environ, {"OPENAI_EVALUATE_CONCURRENCY": "1"}):  # first graphic succeeds
             response = self.client.post("/content/evaluate/11", json={})
         self.assertEqual(json.loads(response.text.splitlines()[-1])["type"], "error")
         self.sources.save_graphic_evaluation.assert_awaited_once_with(
@@ -1150,7 +1254,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("s.kind <> 'thumbnail'", statement)
         self.assertIn("coalesce(s.filename, parent.filename, 'Untitled source')", statement)
         self.assertIn("ORDER BY (s.parent IS NOT NULL), s.sid, a.section", statement)
-        self.assertEqual(params, (f"{content.EVALUATED_MATH_FILENAME_PREFIX}%", 7, 11))
+        self.assertEqual(params, (*content.MATH_EXPRESSIONS_PARAMS, 7, 11))
 
     async def test_graphic_sources_include_only_current_assessments(self) -> None:
         store = content.SourceStore()
@@ -1253,7 +1357,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
                 "digest", [], section, rating, "Assessment explanation.",
                 criteria, ["Supported"], ["Limitation"], ["Improvement"],
                 updated, updated, updated, updated,
-                "<table><tr><td>Data</td></tr></table><script>alert(1)</script>", 300.0,
+                "<table><tr><td>Data</td></tr></table><script>alert(1)</script>", 300.0, None,
             )
 
         rows = [
@@ -1261,7 +1365,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
             assessment_row("results", "highly"),
         ]
         stale_rows = [
-            (*row[:17], updated.replace(day=11), row[18], row[19], row[20])
+            (*row[:17], updated.replace(day=11), *row[18:])
             for row in rows
         ]
         cursor.fetchall.side_effect = [rows, stale_rows]
@@ -1306,7 +1410,11 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("s.evaluation", statement)
         self.assertNotIn("evaluation_hash", statement)
         self.assertIn("LEFT JOIN assessment a", statement)
-        self.assertEqual(params, ("evaluation-math-expression-%", 7, 11))
+        self.assertIsNone(graphic.exact_latex)
+        self.assertEqual(
+            params,
+            (*content.MATH_EXPRESSIONS_PARAMS, f"{content.EXACT_MATH_FILENAME_PREFIX}%", 7, 11),
+        )
 
     async def test_thumbnail_replacement_does_not_require_evaluation_columns(self) -> None:
         store = content.SourceStore()
@@ -1673,7 +1781,7 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
             AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock(),
         )
         locked.fetchone.return_value = (
-            1, digest, None, "equation.png", "image/png", "/sources/source", None,
+            1, digest, None, "equation.png", "image/png", "/sources/source", None, None, None, False,
         )
         sections.fetchall.return_value = []
         prior.fetchall.return_value = []
@@ -2128,6 +2236,40 @@ class ProcessingTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(convert.call_args.kwargs["extract_chart_data"])
             self.assertTrue(convert.call_args.kwargs["enrich_formulas"])
 
+    def test_arxiv_latex_replaces_formulas_where_they_sit(self) -> None:
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as directory:
+            Image.new("RGB", (120, 30), "white").save(Path(directory) / "formula.png")
+            manifest = {
+                "output_directory": directory, "warnings": [],
+                "source_texts": [
+                    {"id": "#/texts/0", "text": "We compute:"},
+                    {"id": "#/texts/1", "text": ""},
+                    {"id": "#/texts/2", "text": "Then:"},
+                    {"id": "#/texts/3", "text": ""},
+                ],
+                "elements": [
+                    {"id": "#/texts/1", "kind": "formula", "caption_refs": [], "annotations": [],
+                     "text": "", "assets": ["formula.png"]},
+                    {"id": "#/texts/3", "kind": "formula", "caption_refs": [], "annotations": [],
+                     "text": "", "assets": ["formula.png"]},
+                ],
+            }
+            with patch.dict(os.environ, {"DOCLING_SERVICE_URL": "https://converter.invalid"}), \
+                    patch.object(source_processing.docxtractor, "extract_document", return_value=manifest), \
+                    patch.object(source_processing.arxiv_latex, "formula_latex",
+                                 return_value={"#/texts/1": r"a = \frac{b}{c}"}) as exact:
+                result = source_processing.extract("1706.03762v7.pdf", b"%PDF-1.7")
+            exact.assert_called_once_with("1706.03762v7.pdf", b"%PDF-1.7", manifest["elements"])
+            self.assertEqual(result.text, "We compute:\n\n\\[a = \\frac{b}{c}\\]\n\nThen:\n\n")
+            self.assertEqual([(asset.text, asset.exact_latex) for asset in result.assets],
+                             [(r"a = \frac{b}{c}", True), ("", False)])
+            with patch.dict(os.environ, {"DOCLING_SERVICE_URL": "https://converter.invalid"}), \
+                    patch.object(source_processing.docxtractor, "extract_document", return_value=manifest), \
+                    patch.object(source_processing.arxiv_latex, "formula_latex") as exact:
+                source_processing.extract("notes.docx", b"PK")
+            exact.assert_not_called()
+
     def test_docling_svg_is_stored_as_vector_source(self) -> None:
         from PIL import Image
         with tempfile.TemporaryDirectory() as directory:
@@ -2170,6 +2312,88 @@ class ProcessingTests(unittest.IsolatedAsyncioTestCase):
         describe.assert_awaited_once_with(b"raster")
         self.assertEqual(asset.description, "A figure")
         self.assertEqual(insert.call_args.args[4].data, svg)
+
+    async def test_formula_with_arxiv_latex_gets_an_exact_latex_child(self) -> None:
+        crop = source_processing.Asset("paper-formula-1-1.png", b"png", "image/png", "math expression",
+                                       r"E=mc^2", "Equation", width=40, height=10, exact_latex=True)
+        plain = source_processing.Asset("paper-formula-2-1.png", b"png2", "image/png", "math expression",
+                                        "", "Equation", width=40, height=10)
+        connection = AsyncMock()
+        connection.execute.return_value.fetchone.side_effect = [(11,), ("paper.pdf", "uri", "mixed", False)]
+        store = content.SourceStore()
+        with patch.object(store, "_connect", AsyncMock(return_value=connection)), \
+                patch.object(content, "SourceFiles") as files, \
+                patch.object(content.processing, "extract",
+                             return_value=source_processing.Processed(assets=[crop, plain])), \
+                patch.object(store, "_asset_kind", AsyncMock(return_value="mixed")), \
+                patch.object(store, "_insert_source", AsyncMock(side_effect=[Mock(sid=21), Mock(sid=22)])), \
+                patch.object(store, "_insert_exact_latex", AsyncMock()) as exact:
+            files.return_value.read.return_value = b"pdf"
+            await store.extract(7, 11, 1)
+        exact.assert_awaited_once()
+        self.assertEqual(exact.await_args.args[3:], (11, 21, r"E=mc^2"))
+
+    async def test_exact_latex_child_is_added_once(self) -> None:
+        store = content.SourceStore()
+        connection = AsyncMock()
+        files = Mock()
+        connection.execute.return_value.fetchone.return_value = None
+        with patch.object(store, "_insert_source", AsyncMock()) as insert:
+            await store._insert_exact_latex(connection, files, [], 11, 21, r"E=mc^2")
+            asset = insert.await_args.args[4]
+            self.assertEqual((asset.filename, asset.kind, asset.text, asset.data),
+                             ("arxiv-math-expression-1.tex", "math expression", r"E=mc^2", b"E=mc^2"))
+            self.assertEqual(insert.await_args.args[5], 21)
+            self.assertFalse(insert.await_args.kwargs["deduplicate"])
+            connection.execute.return_value.fetchone.return_value = (1,)
+            await store._insert_exact_latex(connection, files, [], 11, 21, r"E=mc^2")
+            insert.assert_awaited_once()
+
+    async def test_formulas_with_arxiv_latex_are_described_without_a_vision_call(self) -> None:
+        exact = source_processing.Asset("paper-formula-1-1.png", b"png", "image/png", "math expression",
+                                        r"E=mc^2", width=40, height=10, exact_latex=True)
+        figure = source_processing.Asset("paper-picture-2-1.png", b"png2", "image/png", "image",
+                                         width=40, height=10)
+        text = source_processing.Asset("paper.txt", b"text", "text/plain", "text", "Words")
+        with patch.object(content.processing, "describe_image", AsyncMock(return_value="A figure")) as describe:
+            await content._describe_assets([exact, figure, text])
+        describe.assert_awaited_once_with(b"png2")
+        self.assertEqual(exact.description, r"A mathematical formula, in LaTeX from the paper's source: E=mc^2")
+        self.assertEqual(figure.description, "A figure")
+        self.assertEqual(text.description, "")
+
+    async def test_images_are_described_a_few_at_a_time(self) -> None:
+        assets = [source_processing.Asset(f"paper-picture-{number}-1.png", bytes([number]), "image/png",
+                                          "image", width=40, height=10) for number in range(6)]
+        running = peak = 0
+
+        async def describe(data: bytes) -> str:
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(0.01)
+            running -= 1
+            return f"Figure {data[0]}"
+
+        with patch.dict(os.environ, {"OPENAI_DESCRIBE_CONCURRENCY": "2"}), \
+                patch.object(content.processing, "describe_image", side_effect=describe):
+            await content._describe_assets(assets)
+        self.assertEqual(peak, 2)
+        self.assertEqual([asset.description for asset in assets], [f"Figure {number}" for number in range(6)])
+
+    async def test_a_failed_description_fails_extraction_with_its_own_error(self) -> None:
+        assets = [source_processing.Asset(f"paper-picture-{number}-1.png", bytes([number]), "image/png",
+                                          "image", width=40, height=10) for number in range(3)]
+
+        async def describe(data: bytes) -> str:
+            if data == b"\x01":
+                raise source_processing.ProcessingError("The image could not be described.")
+            await asyncio.sleep(0.05)
+            return "A figure"
+
+        with patch.object(content.processing, "describe_image", side_effect=describe):
+            with self.assertRaisesRegex(source_processing.ProcessingError, "could not be described"):
+                await content._describe_assets(assets)
 
     async def test_svg_without_description_or_raster_fails_explicitly(self) -> None:
         asset = source_processing.Asset("figure.svg", b"<svg/>", "image/svg+xml", "svg",
@@ -2908,6 +3132,68 @@ class ContentDatabaseTests(unittest.TestCase):
             self.assertEqual(row[4], content.source_hash(png))
             cached = asyncio.run(self.store.evaluation_sources(7, pid))[0].evaluation
             self.assertEqual(cached["image_analysis"]["classification"], "chart")
+
+    def test_arxiv_latex_wins_over_evaluated_latex_and_survives_evaluation(self) -> None:
+        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "formula.png"
+            path.write_bytes(b"formula image")
+            sid = self.connection.execute(
+                "INSERT INTO source (pid, kind, filename, size, mimetype, width, height, storage_uri, hash) "
+                "VALUES (%s, 'math expression', 'paper-formula-1-1.png', 13, 'image/png', 120, 30, %s, %s) "
+                "RETURNING sid",
+                (pid, str(path), content.source_hash(b"formula image")),
+            ).fetchone()[0]
+            self.connection.execute(
+                "INSERT INTO source (pid, kind, parent, filename, mimetype, size, text) VALUES "
+                "(%s, 'math expression', %s, 'evaluation-math-expression-1.tex', 'text/plain', 8, 'E=mc^{3}')",
+                (pid, sid),
+            )
+            graphics = asyncio.run(self.store.graphic_sources(7, pid))
+            self.assertEqual(graphics[0].math_expressions, ["E=mc^{3}"])
+            with patch.dict(os.environ, {"SOURCES_DIR": str(Path(directory) / "stored"), "GCS_BUCKET": ""}):
+                async def attach() -> None:
+                    connection = await self.store._connect()
+                    async with connection:
+                        for _ in range(2):
+                            await self.store._insert_exact_latex(
+                                connection, content.SourceFiles(), [], pid, sid, "E=mc^2",
+                            )
+                asyncio.run(attach())
+                graphics = asyncio.run(self.store.graphic_sources(7, pid))
+                self.assertEqual(graphics[0].math_expressions, ["E=mc^2"])
+
+                snapshot = asyncio.run(self.store.source_text(7, pid))
+                expected_hash = content.graphic_evaluation_hash(
+                    snapshot.fingerprint, "No Materials and Methods text was provided.",
+                    "No Results text was provided.", content.source_hash(b"formula image"),
+                )
+                criteria = {key: "Assessment." for key in (
+                    "relevance", "technical_accuracy", "specificity", "completeness",
+                    "evidentiary_support", "potential_for_misinterpretation",
+                )}
+                section = {
+                    "rating": "somewhat", "explanation": "An equation.", "criteria": criteria,
+                    "supported_elements": [], "limitations": [], "suggested_improvements": [],
+                }
+                # The model misreads the image as a picture: the paper's LaTeX still stands.
+                result = {
+                    "image_analysis": {"classification": "image", "math_expressions": []},
+                    "evaluations": {"materials_and_methods": section, "results": section},
+                }
+                self.assertTrue(asyncio.run(self.store.save_graphic_evaluation(
+                    7, pid, sid, result, expected_hash,
+                )))
+            children = self.connection.execute(
+                "SELECT filename, text FROM source WHERE parent = %s ORDER BY sid", (sid,),
+            ).fetchall()
+            self.assertEqual(children, [("arxiv-math-expression-1.tex", "E=mc^2")])
+            kind = self.connection.execute("SELECT kind FROM source WHERE sid = %s", (sid,)).fetchone()[0]
+            self.assertEqual(kind, "math expression")
+            graphics = asyncio.run(self.store.graphic_sources(7, pid))
+            self.assertEqual((graphics[0].type, graphics[0].math_expressions), ("math", ["E=mc^2"]))
+            evaluated = asyncio.run(self.store.evaluation_sources(7, pid))[0].evaluation
+            self.assertEqual(evaluated["image_analysis"]["math_expressions"], ["E=mc^2"])
 
     def test_graphic_evaluations_persist_and_are_owner_scoped(self) -> None:
         pid, _ = asyncio.run(self.store.new_or_existing(7))
