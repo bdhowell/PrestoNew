@@ -27,7 +27,7 @@ function node() {
 
 async function evaluate(suitableCount) {
     const nodes = {
-        "#evaluation-poster": {...node(), textContent: '{"pid":1}'},
+        "#evaluation-poster": {...node(), textContent: '{"pid":1,"next_page":"/content/optimize"}'},
         "#evaluation-status": node(),
         "#graphic-evaluations": node(),
         "#evaluation-progress": node(),
@@ -39,7 +39,7 @@ async function evaluate(suitableCount) {
         "#evaluation-divider": node(),
         "#evaluation-details": node(),
         "#retry-evaluation": node(),
-        "#continue-review": node(),
+        "#continue-poster": {...node(), textContent: "Continue to Optimization"},
     };
     const events = Array.from({length: suitableCount + 1}, (_, index) => {
         const rating = index < suitableCount ? "significantly" : "none";
@@ -100,7 +100,7 @@ test("evaluation completion handles suitable counts at and above the word thresh
         const {nodes, messages, errors} = await evaluate(count);
         assert.deepEqual(errors, []);
         assert.equal(nodes["#retry-evaluation"].hidden, true);
-        assert.equal(nodes["#continue-review"].hidden, false);
+        assert.equal(nodes["#continue-poster"].hidden, false);
         assert.match(nodes["#evaluation-status"].textContent, /Graphic review complete:/);
         assert.ok(messages.some(message => message.includes(`${display} may be useful for your poster; one are not suitable`)));
     }
@@ -113,10 +113,10 @@ test("numberToWords returns text for counts above 20 and supports spelling them 
     assert.equal(context.numberToWords(21, false), "twenty one");
 });
 
-test("evaluation offers review without announcing the optimization spell", async () => {
+test("evaluation offers optimization without announcing the optimization spell", async () => {
     const {messages, errors} = await evaluate(0);
     assert.deepEqual(errors, []);
     const spells = messages.filter(message => message.includes("Imagio"));
     assert.equal(spells.length, 0);
-    assert.ok(messages.some(message => message.includes("Continue to Review")));
+    assert.ok(messages.some(message => message.includes("Continue to Optimization")));
 });

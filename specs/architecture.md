@@ -995,14 +995,14 @@ As each item is uploaded and added to the database, display it in the #items-lis
   (`source.usable = false`), including cached and pre-screened results; suitable graphics retain
   their existing usability flag.
   The results page groups uploaded before extracted graphics and continues to
-  `/content/review`; when no eligible graphics exist, Wikkit redirects to
-  `/conferences/query`.
+  `/content/optimize`, or to `/layout/edit` when `BRIANS_ADVANCED_FEATURES` is
+  `false`, including when no eligible graphics exist.
 - While the POST is pending, the browser chooses a new random delay in the
   inclusive 15–30-second range and a random Wikkit message from the list below.
   Completion, failure and leaving the page stop the timers. Failure stays on
   the page with an explicit error and a Try again button; no success redirect
   is returned before persistence completes.
-- Success navigates to `/content/evaluate` before graphic assessment and review.
+- Success navigates to `/content/evaluate` before graphic assessment.
   The evaluation image route is owner-scoped. Apply
   `schema/source-analysis-cleanup.sql` to existing databases and install
   `requirements-content.txt`.

@@ -8,7 +8,7 @@
     const outcome = document.querySelector("#optimization-outcome");
     const reasons = document.querySelector("#optimization-reasons");
     const retry = document.querySelector("#retry-optimization");
-    const next = document.querySelector("#continue-review");
+    const next = document.querySelector("#continue-poster");
     const steps = [...document.querySelectorAll("#optimization-steps [data-stage]")];
     let running = false;
     let leaving = false;

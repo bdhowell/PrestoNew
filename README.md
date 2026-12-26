@@ -90,6 +90,7 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-qrcode.
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-downloads-cleanup.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/download-cooldown.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/sharing.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/review-resumption-cleanup.sql
 ```
 
 The poster-attributes migration moves poster-wide editor settings from the
@@ -101,7 +102,9 @@ attributes for existing posters; new posters receive the same defaults.
 The QR-code section migration renames the legacy `future plans` enum value.
 Apply it before deploying code that uses the `qrcode` section name. The poster
 downloads cleanup removes the obsolete counter; individual downloads remain
-recorded. The download cooldown migration adds the per-poster wait.
+recorded. The download cooldown migration adds the per-poster wait. The review
+resumption cleanup repoints posters saved at the removed `/content/review` page
+to `/content/evaluate`.
 
 After the feature migrations, add the foreign-key and query indexes without
 wrapping the migration in a transaction:
@@ -168,12 +171,11 @@ cannot fit at the minimum height are excluded.
 It returns whether a feasible poster was saved. Server logs identify each
 suitable graphic and its selection status, and record the selected graphic's
 placement scores, recommendation, and fitted width (or failure).
-After graphic assessments finish, Evaluate offers Continue to Review,
+After graphic assessments finish, Evaluate offers Continue to Optimization,
 including when graphics are already evaluated or no graphics exist.
-Review saves the user's section edits before continuing to optimization.
-When `BRIANS_ADVANCED_FEATURES` is `false` (case-insensitive), Review skips
-optimization and continues directly to the poster editor. If unset or any other
-value, the optimization step remains enabled.
+When `BRIANS_ADVANCED_FEATURES` is `false` (case-insensitive), Evaluate skips
+optimization and offers Continue to Poster, which opens the poster editor. If
+unset or any other value, the optimization step remains enabled.
 The dedicated `/content/optimize` page calls `autoposter()` through the
 NDJSON endpoint `POST /content/optimize/{pid}`, then opens the poster layout editor.
 Optimization errors offer both a retry and Continue to Poster for manual editing;
@@ -296,10 +298,8 @@ The graphics evaluation page reuses current assessments for Materials and Method
 and Results. It screens graphics before reporting the evaluation count and
 estimated time. Only pending graphics that pass both thresholds are sent for
 evaluation; rejected graphics are shown
-as unsuitable without an assessment. When finished, it offers Continue to Poster
-on the page and in Wikkit; either proceeds to section review.
-Section review offers "Continue to poster layout" in the initial template flow
-and "Return to poster layout" when revisiting it from the editor.
+as unsuitable without an assessment. When finished, it offers to continue on the
+page and in Wikkit; either proceeds to optimization or the poster editor.
 `/content/evaluate` is its own resumption page: returning after
 an interruption reuses current assessments and finishes the remaining graphics.
 Each image evaluation is recorded in `assessment` for its Materials and Methods

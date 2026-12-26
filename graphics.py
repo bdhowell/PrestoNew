@@ -97,7 +97,7 @@ def encode_qr_png(value: str) -> bytes:
 
 
 def additional_information_qr(value: str) -> str:
-    """Render a QR image for the visible content of the dedicated review section."""
+    """Render a QR image for the visible content of the qrcode section."""
     root = dom.fragment_fromstring(value, create_parent="div")
     if (
         len(root)
@@ -294,7 +294,7 @@ async def embed_sources(rendered: str, uid: int, pid: int) -> str:
 
 
 def suitable_graphics(section: str, graphics: list[GraphicSource]) -> list[GraphicSource]:
-    """Return insertable source types in the review panel's order."""
+    """Return insertable source types in the graphics picker's order."""
     if section in MATH_SECTIONS:
         return [
             graphic for graphic in graphics

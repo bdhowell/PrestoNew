@@ -7,5 +7,5 @@
 /content/extract?from=template  
 /content/elucidate?from=template
 /content/evaluate?from=template
-/content/review?from=template
+/content/optimize?from=template	(skipped when BRIANS_ADVANCED_FEATURES=false)
 /layout/edit

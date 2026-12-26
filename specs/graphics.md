@@ -2,10 +2,9 @@ We're creating logic for inserting and managing graphics within different sectio
 
 A section is active when the user has clicked into the contentEditable portion of the poster.
 
-On `/content/review`, the final section is named "(Additional Information QR code)" and its
-name cannot be changed. Non-empty text in that section is encoded locally
+Non-empty text in the generated `qrcode` section is encoded locally
 and displayed above centered text in the "Additional Information" section, scaled to fit
-the available space within its padding and margins. The input section is not rendered as a
+the available space within its padding and margins. The `qrcode` section is not rendered as a
 separate poster section.
 
 When #image is clicked:

@@ -60,7 +60,7 @@ class PosterOptimizationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Compare layouts", await self.page.locator("#optimization-status").inner_text())
         self.assertIn("Validate and save", await self.page.locator("#optimization-remaining").inner_text())
         self.assertNotIn("Select and place", await self.page.locator("#optimization-remaining").inner_text())
-        self.assertTrue(await self.page.locator("#continue-review").is_hidden())
+        self.assertTrue(await self.page.locator("#continue-poster").is_hidden())
         message = await self.page.evaluate("messages[0]")
         self.assertIn("Alex &lt;Morgan&gt;", message)
         self.assertIn("major spell: <strong>Imagio Ipsum altiore</strong>", message)
@@ -74,12 +74,12 @@ class PosterOptimizationPageTests(unittest.IsolatedAsyncioTestCase):
                 violations: {}, evaluations: 42, termination: 'step_limit'});
             finishOptimizationStream();
         }""")
-        await self.page.locator("#continue-review").wait_for(state="visible")
+        await self.page.locator("#continue-poster").wait_for(state="visible")
         self.assertTrue(await self.page.locator("#retry-optimization").is_hidden())
         self.assertIn("A feasible layout was saved", await self.page.locator("#optimization-outcome").inner_text())
 
     async def test_infeasible_result_explains_constraints_and_offers_retry_and_editing(self) -> None:
-        await self.page.route("https://optimize.test/**", lambda route: route.fulfill(body="Review"))
+        await self.page.route("https://optimize.test/**", lambda route: route.fulfill(body="Editor"))
         await self.page.goto("https://optimize.test/content/optimize?from=template")
         await self.load_page([{
             "type": "complete", "feasible": False, "saved": False,
@@ -121,7 +121,7 @@ class PosterOptimizationPageTests(unittest.IsolatedAsyncioTestCase):
                 self.assertAlmostEqual(boxes["leftOffset"], boxes["rightOffset"], delta=1)
                 self.assertGreaterEqual(boxes["gap"], 24)
                 self.assertTrue(boxes["fits"])
-        await self.page.locator("#continue-review").click()
+        await self.page.locator("#continue-poster").click()
         await self.page.wait_for_url("https://optimize.test/layout/edit?from=template")
 
     async def test_error_details_are_safe_and_retry_clears_previous_outcome(self) -> None:
@@ -146,6 +146,6 @@ class PosterOptimizationPageTests(unittest.IsolatedAsyncioTestCase):
     async def test_interrupted_optimization_offers_editing_without_automatic_rerun(self) -> None:
         await self.load_page([{"type": "progress", "stage": "search"}])
         await self.page.locator("#retry-optimization").wait_for(state="visible")
-        self.assertTrue(await self.page.locator("#continue-review").is_visible())
+        self.assertTrue(await self.page.locator("#continue-poster").is_visible())
         self.assertIn("No result was confirmed", await self.page.locator("#optimization-details").inner_text())
         self.assertEqual(await self.page.evaluate("requests.length"), 1)

@@ -646,11 +646,6 @@ async def update_content(request: Request) -> JSONResponse:
     pid = data.get("pid")
     if pid is not None and (type(pid) is not int or pid <= 0):
         raise HTTPException(422, "Choose a valid poster.")
-    expected = data.get("expected")
-    if expected is not None and (
-        not isinstance(expected, str) or len(expected) > 100_000
-    ):
-        raise HTTPException(422, "The original section content is invalid or too long.")
 
     try:
         poster = await owned(request, pid, draft=True)
@@ -661,21 +656,16 @@ async def update_content(request: Request) -> JSONResponse:
         cleaned = graphics.clean_section(value, sources=sources, section=which)
         if which == "qrcode":
             graphics.additional_information_qr(cleaned)
-        if "expected" in data:
-            saved = await posters.store().save_section_if_unchanged(
-                uid_for(request), poster.pid, which, cleaned, expected,
-            )
-        else:
-            saved = await posters.store().save_section(
-                uid_for(request), poster.pid, which, cleaned,
-            )
+        saved = await posters.store().save_section(
+            uid_for(request), poster.pid, which, cleaned,
+        )
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     except STORAGE_ERRORS:
         logger.exception("Could not save poster section %s", which)
         raise HTTPException(503, "Your changes could not be saved.") from None
     if not saved:
-        raise HTTPException(409, "The section changed or this poster can no longer be edited. "
+        raise HTTPException(409, "This poster can no longer be edited. "
                                 "Copy your edits and reload before trying again.")
     return JSONResponse({"ok": True, "content": cleaned}, headers=PRIVATE)
 

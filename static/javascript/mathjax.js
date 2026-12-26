@@ -3,7 +3,7 @@
 
     const scrollTimers = new WeakMap();
     const scrollAnimations = new WeakMap();
-    const mathGraphics = ".graphic-math, .review-graphic-math, mjx-container";
+    const mathGraphics = ".graphic-math, mjx-container";
 
     function scheduleScrollReturn(element) {
         clearTimeout(scrollTimers.get(element));
