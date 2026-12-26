@@ -639,6 +639,7 @@ class ContentRouteTests(unittest.TestCase):
         self.assertIsNone(events[1]["evaluation"])
         client.assert_not_called()
         self.sources.save_graphic_evaluation.assert_not_awaited()
+        self.sources.mark_graphic_unusable.assert_awaited_once_with(7, 11, 1, None)
 
     def test_graphic_evaluation_reports_invalid_raster(self) -> None:
         self.sources.evaluation_sources.return_value = [
@@ -678,6 +679,7 @@ class ContentRouteTests(unittest.TestCase):
         client.assert_not_called()
         evaluate.assert_not_called()
         self.sources.save_graphic_evaluation.assert_not_awaited()
+        self.sources.mark_graphic_unusable.assert_awaited_once_with(7, 11, 1, None)
 
     def test_new_low_legibility_graphic_is_not_evaluated_or_saved(self) -> None:
         self.sources.evaluation_sources.return_value = [
@@ -703,13 +705,72 @@ class ContentRouteTests(unittest.TestCase):
         evaluate.assert_not_called()
         self.sources.save_graphic_evaluation.assert_not_awaited()
 
+    def test_unsuitable_graphics_are_marked_unusable_before_completion(self) -> None:
+        def assessment(methods: str, results: str) -> dict:
+            return {
+                "image_analysis": {"classification": "image", "math_expressions": []},
+                "evaluations": {
+                    "materials_and_methods": {"rating": methods},
+                    "results": {"rating": results},
+                },
+            }
+
+        self.sources.evaluation_sources.return_value = [
+            content.GraphicEvaluationSource(1, "complex.png", "image/png", None, None, "one"),
+            content.GraphicEvaluationSource(2, "cached.png", "image/png", None,
+                                            assessment("weakly", "somewhat"), "two"),
+            content.GraphicEvaluationSource(3, "new.png", "image/png", None, None, "three"),
+            content.GraphicEvaluationSource(4, "suitable.png", "image/png", None,
+                                            assessment("weakly", "significantly"), "four"),
+        ]
+        self.sources.source_text.return_value = content.SourceText(1, "Research", "fingerprint", 8)
+        self.posters.content.return_value = ([], [])
+        self.sources.graphic_source.side_effect = lambda uid, pid, sid: (bytes([sid]), "image/png")
+        self.sources.save_graphic_evaluation.return_value = True
+        self.sources.mark_graphic_unusable.return_value = True
+        with patch.object(routes.poster_graphics, "image_complexity", side_effect=lambda data, **kwargs: {
+            "score": 0.6 if data == b"\x01" else 0.1, "threshold": 0.5,
+            "too_complex": data == b"\x01",
+        }), patch.object(routes.poster_graphics, "image_legibility", return_value={
+            "score": 1.0, "threshold": 0.95, "below_threshold": False,
+        }), patch.object(routes.openai, "OpenAI"), patch.object(
+            routes.graphic_evaluation, "evaluate_image",
+            return_value=Mock(model_dump=Mock(return_value=assessment("none", "weakly"))),
+        ):
+            response = self.client.post("/content/evaluate/11", json={})
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual(events[-1]["type"], "complete")
+        self.assertEqual(
+            [call.args for call in self.sources.mark_graphic_unusable.await_args_list],
+            [(7, 11, 1, "one"), (7, 11, 2, "two"), (7, 11, 3, "three")],
+        )
+
+    def test_cannot_complete_when_marking_unsuitable_graphic_fails(self) -> None:
+        self.sources.evaluation_sources.return_value = [
+            content.GraphicEvaluationSource(1, "complex.png", "image/png", None, None, "digest"),
+        ]
+        self.sources.source_text.return_value = content.SourceText(1, "Research", "fingerprint", 8)
+        self.posters.content.return_value = ([], [])
+        self.sources.graphic_source.return_value = (sample_png(), "image/png")
+        self.sources.mark_graphic_unusable.return_value = False
+        with patch.object(routes.poster_graphics, "image_complexity", return_value={
+            "score": 0.6, "threshold": 0.5, "too_complex": True,
+        }), patch.object(routes.poster_graphics, "image_legibility", return_value={
+            "score": 1.0, "threshold": 0.95, "below_threshold": False,
+        }), self.assertLogs("routers.content", "ERROR"):
+            response = self.client.post("/content/evaluate/11", json={})
+        self.assertEqual(json.loads(response.text.splitlines()[-1])["type"], "error")
+
     def test_jpeg_chart_is_scored_again_after_png_normalization(self) -> None:
         import cv2
         import numpy as np
 
         evaluation_result = {
             "image_analysis": {"classification": "chart", "math_expressions": []},
-            "evaluations": {},
+            "evaluations": {
+                "materials_and_methods": {"rating": "significantly"},
+                "results": {"rating": "none"},
+            },
         }
         self.sources.evaluation_sources.return_value = [
             content.GraphicEvaluationSource(1, "chart.jpg", "image/jpeg", None, None, None),
@@ -723,9 +784,10 @@ class ContentRouteTests(unittest.TestCase):
         with patch.object(routes.poster_graphics, "image_complexity", side_effect=[
             {"score": 0.001, "threshold": 0.01, "too_complex": False},
             {"score": 0, "threshold": 0.01, "too_complex": False},
-        ]), patch.object(routes.poster_graphics, "image_legibility", return_value={
-            "score": 1.0, "threshold": 0.95, "below_threshold": False,
-        }), \
+        ]), patch.object(routes.poster_graphics, "image_legibility", side_effect=[
+            {"score": 1.0, "threshold": 0.95, "below_threshold": False},
+            {"score": 0.8, "threshold": 0.95, "below_threshold": True},
+        ]), \
                 patch.object(routes.openai, "OpenAI"), \
                 patch.object(routes.graphic_evaluation, "evaluate_image",
                              return_value=Mock(model_dump=Mock(return_value=evaluation_result))):
@@ -733,7 +795,11 @@ class ContentRouteTests(unittest.TestCase):
         events = [json.loads(line) for line in response.text.splitlines()]
         self.assertEqual(events[2]["complexity"]["score"], 0)
         self.assertFalse(events[2]["complexity"]["too_complex"])
+        self.assertTrue(events[2]["legibility"]["below_threshold"])
         self.assertEqual(self.sources.graphic_source.await_count, 2)
+        self.sources.mark_graphic_unusable.assert_awaited_once_with(
+            7, 11, 1, content.source_hash(sample_png()),
+        )
 
     def test_graphic_evaluation_recalculates_saved_results_without_latex_field(self) -> None:
         legacy_result = {
@@ -2312,6 +2378,84 @@ class ContentDatabaseTests(unittest.TestCase):
 
     def setUp(self) -> None:
         test_posters.PosterDatabaseTests.setUp(self)
+
+    def test_mark_graphic_unusable_checks_access_and_digest(self) -> None:
+        pid = test_posters.PosterDatabaseTests.create(self, "Evaluation")
+        sid, updated = self.connection.execute(
+            "INSERT INTO source (pid, kind, size, mimetype, hash) "
+            "VALUES (%s, 'image', 1, 'image/png', 'original') RETURNING sid, updated", (pid,),
+        ).fetchone()
+        self.assertFalse(asyncio.run(self.store.mark_graphic_unusable(8, pid, sid, "original")))
+        self.assertFalse(asyncio.run(self.store.mark_graphic_unusable(7, pid, sid, "stale")))
+        self.assertEqual(
+            self.connection.execute("SELECT usable FROM source WHERE sid = %s", (sid,)).fetchone(),
+            (True,),
+        )
+        self.assertTrue(asyncio.run(self.store.mark_graphic_unusable(7, pid, sid, "original")))
+        self.assertEqual(
+            self.connection.execute("SELECT usable, updated FROM source WHERE sid = %s", (sid,)).fetchone(),
+            (False, updated),
+        )
+        self.connection.execute("UPDATE source SET usable = TRUE WHERE sid = %s", (sid,))
+        test_posters.PosterDatabaseTests.purchase(self, pid)
+        self.assertFalse(asyncio.run(self.store.mark_graphic_unusable(7, pid, sid, "original")))
+        self.assertEqual(
+            self.connection.execute("SELECT usable FROM source WHERE sid = %s", (sid,)).fetchone(),
+            (True,),
+        )
+
+    def test_graphic_evaluation_persists_unusable_verdicts(self) -> None:
+        pid = test_posters.PosterDatabaseTests.create(self, "Evaluation")
+        criteria = {
+            key: "Assessment." for key in (
+                "relevance", "technical_accuracy", "specificity", "completeness",
+                "evidentiary_support", "potential_for_misinterpretation",
+            )
+        }
+        section = {
+            "rating": "weakly", "explanation": "Limited support.", "criteria": criteria,
+            "supported_elements": [], "limitations": [], "suggested_improvements": [],
+        }
+        result = {
+            "image_analysis": {"classification": "image", "math_expressions": []},
+            "evaluations": {"materials_and_methods": section, "results": section},
+        }
+        application = FastAPI()
+        application.include_router(routes.router)
+        poster_store = AsyncMock(spec=posters.PosterStore)
+        poster_store.content.return_value = ([], [])
+        with tempfile.TemporaryDirectory() as directory:
+            ids = []
+            for name in ("complex", "irrelevant"):
+                data = name.encode()
+                path = Path(directory) / f"{name}.png"
+                path.write_bytes(data)
+                ids.append(self.connection.execute(
+                    "INSERT INTO source (pid, kind, filename, size, mimetype, width, height, storage_uri, hash) "
+                    "VALUES (%s, 'image', %s, %s, 'image/png', 10, 10, %s, %s) RETURNING sid",
+                    (pid, path.name, len(data), str(path), content.source_hash(data)),
+                ).fetchone()[0])
+            with patch.object(routes, "selected_draft", AsyncMock(return_value=(7, pid))), \
+                    patch.object(content, "store", return_value=self.store), \
+                    patch.object(posters, "store", return_value=poster_store), \
+                    patch.object(routes.poster_graphics, "image_complexity", side_effect=lambda data, **kwargs: {
+                        "score": 0.6 if data == b"complex" else 0.1, "threshold": 0.5,
+                        "too_complex": data == b"complex",
+                    }), patch.object(routes.poster_graphics, "image_legibility", return_value={
+                        "score": 1.0, "threshold": 0.95, "below_threshold": False,
+                    }), patch.object(routes.openai, "OpenAI"), patch.object(
+                        routes.graphic_evaluation, "evaluate_image",
+                        return_value=Mock(model_dump=Mock(return_value=result)),
+                    ):
+                response = TestClient(application).post(f"/content/evaluate/{pid}", json={})
+            events = [json.loads(line) for line in response.text.splitlines()]
+            self.assertEqual(events[-1]["type"], "complete")
+            self.assertEqual(
+                self.connection.execute(
+                    "SELECT sid, usable FROM source WHERE sid = ANY(%s) ORDER BY sid", (ids,),
+                ).fetchall(),
+                [(sid, False) for sid in ids],
+            )
 
     def test_upscaling_advances_optimization_snapshot_and_allows_save(self) -> None:
         pid = test_posters.PosterDatabaseTests.create(self, "Optimization")

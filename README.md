@@ -171,6 +171,9 @@ placement scores, recommendation, and fitted width (or failure).
 After graphic assessments finish, Evaluate offers Continue to Review,
 including when graphics are already evaluated or no graphics exist.
 Review saves the user's section edits before continuing to optimization.
+When `BRIANS_ADVANCED_FEATURES` is `false` (case-insensitive), Review skips
+optimization and continues directly to the poster editor. If unset or any other
+value, the optimization step remains enabled.
 The dedicated `/content/optimize` page calls `autoposter()` through the
 NDJSON endpoint `POST /content/optimize/{pid}`, then opens the poster layout editor.
 Optimization errors offer both a retry and Continue to Poster for manual editing;

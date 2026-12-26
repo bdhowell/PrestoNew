@@ -1,4 +1,5 @@
 import asyncio
+import os
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
@@ -143,6 +144,21 @@ class ReviewRouteTests(unittest.TestCase):
                 response = self.client.get(f"/content/review{query}")
                 self.assertIn('id="review-continue">Continue to optimization</button>', response.text)
 
+    def test_review_respects_advanced_features_flag(self) -> None:
+        for value in (None, "false", "FaLsE", "true", ""):
+            with self.subTest(value=value), patch.dict(os.environ):
+                if value is None:
+                    os.environ.pop("BRIANS_ADVANCED_FEATURES", None)
+                else:
+                    os.environ["BRIANS_ADVANCED_FEATURES"] = value
+                response = self.client.get("/content/review?from=template")
+                disabled = value is not None and value.lower() == "false"
+                destination = "/layout/edit" if disabled else "/content/optimize"
+                label = "poster" if disabled else "optimization"
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(f'data-next-page="{destination}"', response.text)
+                self.assertIn(f'id="review-continue">Continue to {label}</button>', response.text)
+
     def test_return_to_upload_preserves_template_flow(self) -> None:
         for path in ("/content/extract", "/content/elucidate"):
             for query, href in (("?from=template", "/content/upload?from=template"),
@@ -264,6 +280,13 @@ class ReviewRenderedBrowserTests(unittest.IsolatedAsyncioTestCase):
             await page.wait_for_url("**/layout/edit?from=template")
             await page.goto("http://testserver/content/review")
             self.assertEqual(await button.inner_text(), "Continue to optimization")
+            with patch.dict(os.environ, {"BRIANS_ADVANCED_FEATURES": "FaLsE"}):
+                await page.goto("http://testserver/content/review?from=template")
+                self.assertEqual(await button.inner_text(), "Continue to poster")
+                requests.clear()
+                await button.click()
+                await page.wait_for_url("**/layout/edit?from=template")
+                self.assertFalse(any(path.startswith("/content/optimize") for path in requests))
             self.assertEqual(errors, [])
 
     async def test_math_graphics_are_typeset_when_panel_is_shown(self) -> None:

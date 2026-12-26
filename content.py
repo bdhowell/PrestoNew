@@ -1153,6 +1153,22 @@ class SourceStore(PosterStore):
             ))
         return graphics
 
+    async def mark_graphic_unusable(
+        self, uid: int, pid: int, sid: int, expected_digest: str | None,
+    ) -> bool:
+        connection = await self._connect()
+        async with connection:
+            cursor = await connection.execute(
+                "UPDATE source s SET usable = FALSE FROM poster p "
+                "WHERE s.pid = p.pid AND p.pid = %s AND s.sid = %s "
+                "AND s.hash IS NOT DISTINCT FROM %s "
+                "AND poster_access(p.uid, p.pid, %s, TRUE) "
+                "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
+                "RETURNING s.sid",
+                (pid, sid, expected_digest, uid),
+            )
+            return await cursor.fetchone() is not None
+
     async def save_graphic_evaluation(
         self, uid: int, pid: int, sid: int, result: dict[str, object],
         expected_hash: str,

@@ -392,6 +392,22 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
             and has_classification(graphic)
         )
 
+    def is_suitable(evaluation: dict[str, object] | None) -> bool:
+        evaluations = evaluation.get("evaluations") if evaluation else None
+        if not isinstance(evaluations, dict):
+            return False
+        for section in ("materials_and_methods", "results"):
+            assessment = evaluations.get(section)
+            if isinstance(assessment, dict) and assessment.get("rating") in (
+                "significantly", "highly", "definitively",
+            ):
+                return True
+        return False
+
+    async def mark_unusable(graphic: content.GraphicEvaluationSource, digest: str | None) -> None:
+        if not await content.store().mark_graphic_unusable(uid, pid, graphic.sid, digest):
+            raise content.SourceConflictError("The poster or its graphics changed during evaluation.")
+
     def graphic_source_payload(
         graphic: content.GraphicEvaluationSource, evaluation: dict[str, object] | None,
     ) -> dict[str, object]:
@@ -427,6 +443,11 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                     dpi=graphic.dpi, physical_width_mm=physical_width_mm,
                 )
                 screened[graphic.sid] = (complexity, legibility)
+                if (
+                    complexity["too_complex"] or legibility["below_threshold"]
+                    or (is_current(graphic) and not is_suitable(graphic.evaluation))
+                ):
+                    await mark_unusable(graphic, graphic.digest)
                 if (
                     not is_current(graphic)
                     and not complexity["too_complex"]
@@ -500,10 +521,12 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                         "The poster or its graphics changed during evaluation."
                     )
                 analysis = evaluation_result.get("image_analysis")
+                digest = graphic.digest
                 if mimetype == "image/jpeg" and isinstance(analysis, dict) and analysis.get("classification") == "chart":
                     normalized = await content.store().graphic_source(uid, pid, graphic.sid)
                     if normalized is None:
                         raise ValueError(f"Graphic source {graphic.sid} is no longer available.")
+                    digest = content.source_hash(normalized[0])
                     physical_width_mm = None
                     if graphic.parent is not None and graphic.dpi is not None:
                         width, _ = await run_in_threadpool(source_processing.image_dimensions, normalized[0])
@@ -516,6 +539,8 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                         poster_graphics.image_legibility, normalized[0], normalized[1],
                         dpi=graphic.dpi, physical_width_mm=physical_width_mm,
                     )
+                if complexity["too_complex"] or legibility["below_threshold"] or not is_suitable(evaluation_result):
+                    await mark_unusable(graphic, digest)
                 yield json.dumps({
                     "type": "result",
                     "source": graphic_source_payload(graphic, evaluation_result),
@@ -647,6 +672,7 @@ async def review_page(request: Request) -> Response:
         logger.exception("Could not load poster sections and graphics for review")
         raise HTTPException(503, "Your sections and graphics could not be loaded. Please try again.") from None
     values = dict(saved)
+    optimize = os.environ.get("BRIANS_ADVANCED_FEATURES", "").lower() != "false"
     response = render_page(
         request, "content/review.html", "content-review",
         "<p>Here is my draft of each of the sections of your poster. "
@@ -658,7 +684,8 @@ async def review_page(request: Request) -> Response:
             "user-name", identity.DEFAULT_NAME,
         ),
         pid=pid,
-        next_page="/content/optimize",
+        next_page="/content/optimize" if optimize else "/layout/edit",
+        optimize=optimize,
         graphics=graphics,
         graphics_data=[asdict(graphic) for graphic in graphics],
         sections=[
