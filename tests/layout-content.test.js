@@ -27,6 +27,11 @@ function harness({pendingFit = false, suppress = false, feasible = true, unsaved
     const messages = [];
     const status = {textContent: ""};
     const body = {inert: false, dataset: {userName}};
+    const poster = {inert: false};
+    const toolbarControl = {inert: false};
+    const previouslyInertControl = {inert: true};
+    const graphicControls = {inert: false};
+    const chat = {inert: false};
     let click;
     let reloads = 0;
     const button = {
@@ -61,7 +66,11 @@ function harness({pendingFit = false, suppress = false, feasible = true, unsaved
             getElementById: id => id === "layout" ? layout
                 : id === "auto-fit" ? button
                 : id === "methods" ? section : id === "content-save-status" ? status : null,
-            querySelectorAll: () => [editor],
+            querySelectorAll: selector => selector === ".content[contenteditable='true'][data-section]"
+                ? [editor]
+                : selector === "#poster-container, #editor-controls > :not(#content-save-status), "
+                    + "#graphics-dialog, #graphics-preview, #font-dialog, #theme-dialog, .graphic-controls"
+                    ? [poster, toolbarControl, previouslyInertControl, graphicControls] : [],
             dispatchEvent() {},
         },
         Event,
@@ -96,6 +105,7 @@ function harness({pendingFit = false, suppress = false, feasible = true, unsaved
     });
     return {
         window, saves, fits, requests, errors, timers, body, button, status, messages,
+        poster, toolbarControl, previouslyInertControl, graphicControls, chat,
         clickAutoFit: () => click?.(),
         get reloads() { return reloads; },
         beforeUnload() {
@@ -129,7 +139,11 @@ test("Auto-fit button saves text then optimizes once and reloads canonical layou
     h.input("Edited text");
     const optimization = h.clickAutoFit();
     h.clickAutoFit();
-    assert.equal(h.body.inert, true);
+    assert.equal(h.body.inert, false);
+    assert.equal(h.poster.inert, true);
+    assert.equal(h.toolbarControl.inert, true);
+    assert.equal(h.graphicControls.inert, true);
+    assert.equal(h.chat.inert, false);
     assert.equal(h.button.disabled, true);
     assert.equal(h.beforeUnload().defaultPrevented, true);
     await settle();
@@ -137,7 +151,10 @@ test("Auto-fit button saves text then optimizes once and reloads canonical layou
     await optimization;
     assert.deepEqual(h.requests.map(request => request.url), ["/layout/content", "/magic/1/optimize"]);
     assert.equal(h.reloads, 1);
-    assert.equal(h.body.inert, false);
+    assert.equal(h.poster.inert, false);
+    assert.equal(h.toolbarControl.inert, false);
+    assert.equal(h.previouslyInertControl.inert, true);
+    assert.equal(h.graphicControls.inert, false);
     assert.equal(h.button.disabled, false);
 });
 
@@ -147,7 +164,10 @@ test("infeasible Auto-fit does not reload and restores editing", async () => {
     assert.equal(h.reloads, 0);
     assert.match(h.status.textContent, /No feasible optimized layout/);
     assert.equal(h.errors.length, 1);
-    assert.equal(h.body.inert, false);
+    assert.equal(h.poster.inert, false);
+    assert.equal(h.toolbarControl.inert, false);
+    assert.equal(h.previouslyInertControl.inert, true);
+    assert.equal(h.graphicControls.inert, false);
     assert.equal(h.beforeUnload().defaultPrevented, false);
 });
 
@@ -156,6 +176,10 @@ test("toolbar announces its distinct personalized spell before calling autofit",
     const h = harness({userName: "Alex <Morgan>", announcement: announcement.promise});
     const optimization = h.clickAutoFit();
     await settle();
+    assert.equal(h.body.inert, false);
+    assert.equal(h.chat.inert, false);
+    assert.equal(h.poster.inert, true);
+    assert.equal(h.status.textContent, "Optimizing poster layout...");
     assert.equal(h.messages.length, 1);
     assert.match(h.messages[0], /Alex &lt;Morgan&gt;, I&rsquo;m casting a spell: <strong>Imagio cantio perspicuitas<\/strong>/);
     assert.match(h.messages[0], /effective and engaging/);
