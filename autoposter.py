@@ -1151,6 +1151,9 @@ async def _optimization_settings(evaluator: NativeEvaluator, *, uid: int, pid: i
         asset = await content.store().graphic_source(uid, pid, int(match[1]))
         if asset is None:
             raise ValueError(f"Graphic source {match[1]} is unavailable.")
+        if asset[1] == "image/svg+xml":
+            _, _, preview = await run_in_threadpool(source_processing.generated_svg_preview, asset[0])
+            asset = (preview, "image/png")
         ratio = image["ratio"]
         if not math.isfinite(ratio) or ratio <= 0 or not math.isfinite(width) or width <= 0:
             raise ValueError(f"Graphic {image['id']} has invalid dimensions.")
