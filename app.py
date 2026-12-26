@@ -3,7 +3,7 @@
 import logging
 import mimetypes
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,6 +15,16 @@ from uvicorn.logging import AccessFormatter
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+log_level = os.environ.get("LOG_LEVEL", "INFO").upper()
+log_format = "%(asctime)s %(levelname)s: %(name)s: %(message)s"
+log_date_format = "%Y-%m-%d %H:%M:%S"
+root_logger = logging.getLogger()
+if root_logger.handlers:
+    root_logger.setLevel(log_level)
+    for handler in root_logger.handlers:
+        handler.setFormatter(logging.Formatter(log_format, datefmt=log_date_format))
+else:
+    logging.basicConfig(level=log_level, format=log_format, datefmt=log_date_format)
 
 # Without this only warnings reach the console (and Cloud Logging): the
 # application's own info messages, such as arXiv formula matches, are dropped.
@@ -63,7 +73,7 @@ from sessions import RedisSessionMiddleware, configured_session_store
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     SourceFiles().prepare_directories()
     yield
 

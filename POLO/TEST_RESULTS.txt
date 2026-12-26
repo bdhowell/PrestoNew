@@ -1,0 +1,24 @@
+test_four_native_layouts_and_repeatability (test_native_optimizer.NativeTests.test_four_native_layouts_and_repeatability) ... ok
+test_native_update_event_and_stale_commit (test_native_optimizer.NativeTests.test_native_update_event_and_stale_commit) ... ok
+test_persisted_native_settings_replay (test_native_optimizer.NativeTests.test_persisted_native_settings_replay) ... ok
+test_sample_native_and_payload (test_native_optimizer.NativeTests.test_sample_native_and_payload) ... ok
+test_actual_rendered_scale_and_occupancy (test_poster_optimizer.OptimizerTests.test_actual_rendered_scale_and_occupancy) ... ok
+test_budget_and_initial_validation (test_poster_optimizer.OptimizerTests.test_budget_and_initial_validation) ... ok
+test_no_coupling_stalls (test_poster_optimizer.OptimizerTests.test_no_coupling_stalls) ... ok
+test_priority_and_coupling (test_poster_optimizer.OptimizerTests.test_priority_and_coupling) ... ok
+test_remeasures_on_update (test_poster_optimizer.OptimizerTests.test_remeasures_on_update) ... ok
+test_update_and_failure (test_poster_optimizer.OptimizerTests.test_update_and_failure) ... ok
+test_actual_markup (test_sample_poster.SampleTests.test_actual_markup) ... ok
+test_editor_revision_guard (test_sample_poster.SampleTests.test_editor_revision_guard) ... ok
+test_all_four_templates (test_template_optimizer.TemplateTests.test_all_four_templates) ... ok
+test_detects_overflow_and_bad_legibility (test_template_optimizer.TemplateTests.test_detects_overflow_and_bad_legibility) ... ok
+test_requires_legibility_limits (test_template_optimizer.TemplateTests.test_requires_legibility_limits) ... ok
+test_update_refreshes_and_publishes (test_template_optimizer.TemplateTests.test_update_refreshes_and_publishes) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 11.305s
+
+OK
+Native sample: True {}
+
+Sample fixture feasible: True violations: {}

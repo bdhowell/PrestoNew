@@ -52,6 +52,10 @@ editor viewport resize with the panel.
 - PostgreSQL 14 or newer, with the pgvector extension
 - A database role that can create tables, indexes, functions, and types
 
+Application logs include a timestamp and default to `INFO`. Set `LOG_LEVEL` (for
+example, `warning`) to change their level. The Docker startup command also uses
+it for Uvicorn logs.
+
 Homebrew's pgvector is built only for PostgreSQL 17 and 18. For PostgreSQL 14,
 build it from source and load the schema:
 
@@ -128,6 +132,8 @@ and orientation, including square sizes, and offers Return to Poster on the page
 and in Wikkit. A successful change returns to the editor; the setup flow continues
 to content upload. On the template page, select a design and use Continue or
 Return to save it and proceed.
+Template preview section labels are enlarged and use discretionary soft hyphens
+to wrap at syllable boundaries in narrow sections; saved poster headings are unchanged.
 
 The editor balances authors across the available header lines when the layout or
 author font size changes.
@@ -144,6 +150,63 @@ including shared and purchased posters, saved font sizes, and pane sizing.
 
 ### Poster auto-fit
 
+`autoposter.autofit(pid, uid=uid)` runs the POLO native layout optimizer on an
+isolated, authorized print preview. It searches pane sizing, supported section
+boundaries, fonts, and graphic dimensions, without rewriting scientific text or
+changing graphic placement. Feasible results are saved atomically; changed,
+purchased, or noneditable posters are rejected. Infeasible results include
+violations and have no patch or saved changes.
+
+`autoposter.autoposter(pid, uid=uid)` first inserts suitable Results/Methods
+graphics on that same preview, then optimizes and saves them with the layout.
+Its snapshot includes upscaled sources created by that run, while other poster
+changes during preparation or optimization invalidate the result.
+Graphic selection halves the physical size until the first illegible size or
+the minimum printed height (`GRAPHIC_MINIMUM_HEIGHT` pixels at
+`PRINTED_IMAGE_DENSITY` DPI), retaining the last legible size. Graphics that
+cannot fit at the minimum height are excluded.
+It returns whether a feasible poster was saved. Server logs identify each
+suitable graphic and its selection status, and record the selected graphic's
+placement scores, recommendation, and fitted width (or failure).
+After graphic assessments finish, Evaluate offers Continue to Review,
+including when graphics are already evaluated or no graphics exist.
+Review saves the user's section edits before continuing to optimization.
+When `BRIANS_ADVANCED_FEATURES` is `false` (case-insensitive), Review skips
+optimization and continues directly to the poster editor. If unset or any other
+value, the optimization step remains enabled.
+The dedicated `/content/optimize` page calls `autoposter()` through the
+NDJSON endpoint `POST /content/optimize/{pid}`, then opens the poster layout editor.
+Optimization errors offer both a retry and Continue to Poster for manual editing;
+an infeasible result leaves the saved poster
+unchanged and displays a warning before the layout editor.
+Wikkit addresses the user by name and announces the major spell **Imagio Ipsum
+altiore** on the optimization page. Live milestones describe preview preparation,
+graphic selection, legibility checks, layout search, and validation/saving, with
+a summary of the steps still to come. The final details show unmet constraints,
+the number of layouts evaluated, and why the search stopped; errors identify
+the failed stage and an actionable reason when available. Interrupted optimization
+is not automatically restarted. Navigation preserves `from=template`.
+
+The default policy uses 60% minimum section occupancy and POLO's 75-125% font
+range. Graphic minimum widths are measured with the existing vision-legibility
+check at physical print size; fixed QR codes and equations retain their sizes.
+Resizable graphics are bounded by the poster dimensions, and legibility probes
+stay within the 16-million-pixel simulation limit. If no tested size is legible
+and a larger fitting size exceeds that limit, optimization reports the limit
+rather than assuming the graphic is illegible.
+Calls may supply `NativeSettings` and `Options` for explicit limits and budgets.
+Searches default to 350 evaluations and a 120-second preview deadline.
+The toolbar Auto-fit button calls `autofit` through `POST /magic/{pid}/optimize`.
+It saves pending text, cancels background text-fit work without undoing applied
+revisions, and prevents editing during optimization. Pending or failed sizing
+and font saves must finish first. A successful optimization reloads the editor
+to adopt the saved layout; failures and infeasible results leave editing
+available without reloading. Ordinary editor changes do not trigger POLO.
+Before toolbar optimization, Wikkit addresses the user by name and announces
+**Imagio cantio perspicuitas** instead. Both announcements explain that the spell
+ensures an effective, engaging poster, may take several minutes, and asks the
+user to be patient and keep the browser window open while Wikkit works.
+
 For HTML inspection, open `/layout/edit?suppress=true` (or `suppress=yes`) to
 disable layout profiling, its warnings, and auto-fit until the page is reloaded
 without that parameter. Content editing and saving remain available.
@@ -153,8 +216,8 @@ and caches suggestions without changing the poster. The section context menu
 applies a ready suggestion or moves a pending section to the front of the queue.
 Background suggestions do not trigger a leave-page warning; unsaved text or
 text saves still in progress do.
-The Auto-fit button requests the queued suggestions. If a section has changed
-since its suggestion was made, the editor asks before overwriting it.
+The section context menu requests these text-fit suggestions. If a section has
+changed since its suggestion was made, the editor asks before overwriting it.
 Literature Cited, Acknowledgements, and Additional Information are still checked
 for overflow, but are never queued for auto-fit. Their Auto-fit, Resize graphics,
 and Adjust text content actions ask the author to adjust the section manually.
@@ -170,7 +233,7 @@ queue are undone newest-first before profiling and building a new queue. The
 editor asks separately before undoing an application whose section has since
 been edited. Declining preserves that section. Purchased posters cannot be changed.
 
-Auto-fit uses `gpt-4o-mini` for shortening and clarity evaluation
+Section text fitting uses `gpt-4o-mini` for shortening and clarity evaluation
 (`OPENAI_API_KEY` required). It measures each candidate in Playwright and accepts
 only non-overflowing revisions with a `good` or `excellent` clarity rating and no more
 than `AUTOFIT_MINIMUM_WORD_PERCENTAGE` percent unused vertical space (default 15,

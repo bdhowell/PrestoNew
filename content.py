@@ -34,6 +34,16 @@ class SourceConflictError(RuntimeError):
     """The poster or its source text changed while analysis was running."""
 
 
+class OptimizationConflictError(SourceConflictError):
+    """The optimization input changed during graphic preparation."""
+
+
+@dataclass
+class OptimizationSnapshot:
+    pid: int
+    fingerprint: str
+
+
 class SourceDeletionError(RuntimeError):
     """A poster's source file could not be removed."""
 
@@ -716,13 +726,18 @@ class SourceStore(PosterStore):
 
     async def add_upscaled(
         self, uid: int, sid: int, original: bytes, data: bytes,
-        size: tuple[int, int], scale: float,
+        size: tuple[int, int], scale: float, *,
+        optimization: OptimizationSnapshot | None = None,
     ) -> Source:
         files = SourceFiles()
         connection = await self._connect()
         written: list[str] = []
+        fingerprint = optimization.fingerprint if optimization is not None else ""
         try:
             async with connection:
+                if optimization is not None:
+                    # Keep concurrent writes out of both the old and advanced snapshots.
+                    await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 cursor = await connection.execute(
                     "SELECT s.pid, s.kind, s.filename, s.text, s.description, s.extracted, "
                     "s.dpi, s.hash FROM source s JOIN poster p USING (pid) "
@@ -734,6 +749,13 @@ class SourceStore(PosterStore):
                 if row is None:
                     raise SourceConflictError("Source is no longer available for editing.")
                 pid, kind, filename, text, description, extracted, dpi, digest = row
+                if optimization is not None:
+                    if pid != optimization.pid or await self._optimization_snapshot(
+                        connection, uid, pid,
+                    ) != optimization.fingerprint:
+                        raise OptimizationConflictError(
+                            "The poster changed before optimization. Retry with a fresh layout."
+                        )
                 if digest != source_hash(original):
                     raise SourceConflictError("Source image changed while it was being upscaled.")
                 asset = processing.Asset(
@@ -750,6 +772,12 @@ class SourceStore(PosterStore):
                     "FROM source parent WHERE source.sid = %s AND parent.sid = %s",
                     (result.sid, sid),
                 )
+                if optimization is not None:
+                    fingerprint = await self._optimization_snapshot(connection, uid, pid)
+                    if fingerprint is None:
+                        raise OptimizationConflictError(
+                            "The poster changed before optimization. Retry with a fresh layout."
+                        )
         except BaseException:
             for uri in written:
                 try:
@@ -757,6 +785,8 @@ class SourceStore(PosterStore):
                 except (OSError, GoogleAPIError, GoogleAuthError):
                     logger.exception("Could not remove failed upscaled source %s", uri)
             raise
+        if optimization is not None:
+            optimization.fingerprint = fingerprint
         return result
 
     async def extract(self, uid: int, pid: int, sid: int) -> None:
@@ -1199,6 +1229,65 @@ class SourceStore(PosterStore):
             ))
         return graphics
 
+    async def mark_graphic_unusable(
+        self, uid: int, pid: int, sid: int, expected_digest: str | None,
+        expected_hash: str | None = None,
+    ) -> bool:
+        connection = await self._connect()
+        async with connection:
+            if expected_hash is not None:
+                cursor = await connection.execute(
+                    "SELECT s.hash FROM source s JOIN poster p USING (pid) "
+                    "WHERE p.pid = %s AND s.sid = %s "
+                    "AND poster_access(p.uid, p.pid, %s, TRUE) "
+                    "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
+                    "FOR UPDATE OF p, s", (pid, sid, uid),
+                )
+                row = await cursor.fetchone()
+                if row is None or row[0] != expected_digest:
+                    return False
+                if await self._graphic_evaluation_hash(connection, uid, pid, row[0]) != expected_hash:
+                    return False
+                cursor = await connection.execute(
+                    "SELECT count(*) FROM assessment a JOIN source s ON s.sid = a.sid "
+                    "WHERE a.sid = %s AND a.section IN ('materials and methods', 'results') "
+                    "AND a.rating NOT IN ('significantly', 'highly', 'definitively') "
+                    "AND a.created >= s.updated "
+                    "AND NOT EXISTS (SELECT 1 FROM source root WHERE root.pid = s.pid "
+                    "AND root.parent IS NULL AND root.kind NOT IN ('thumbnail', 'qrcode') "
+                    "AND root.updated > a.created) "
+                    "AND NOT EXISTS (SELECT 1 FROM section WHERE section.pid = s.pid "
+                    "AND section.which IN ('materials and methods', 'results') "
+                    "AND section.updated > a.created)", (sid,),
+                )
+                if (await cursor.fetchone())[0] != 2:
+                    return False
+            cursor = await connection.execute(
+                "UPDATE source s SET usable = FALSE FROM poster p "
+                "WHERE s.pid = p.pid AND p.pid = %s AND s.sid = %s "
+                "AND s.hash IS NOT DISTINCT FROM %s "
+                "AND poster_access(p.uid, p.pid, %s, TRUE) "
+                "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
+                "RETURNING s.sid",
+                (pid, sid, expected_digest, uid),
+            )
+            return await cursor.fetchone() is not None
+
+    async def _graphic_evaluation_hash(
+        self, connection: psycopg.AsyncConnection, uid: int, pid: int, digest: str | None,
+    ) -> str:
+        snapshot = await self.source_text(uid, pid, connection)
+        cursor = await connection.execute(
+            "SELECT which::text, content FROM section WHERE pid = %s "
+            "AND which IN ('materials and methods', 'results')", (pid,),
+        )
+        sections = dict(await cursor.fetchall())
+        methods = elucidation.plain_text(sections.get("materials and methods", "")) \
+            or "No Materials and Methods text was provided."
+        results = elucidation.plain_text(sections.get("results", "")) \
+            or "No Results text was provided."
+        return graphic_evaluation_hash(snapshot.fingerprint, methods, results, digest)
+
     async def save_graphic_evaluation(
         self, uid: int, pid: int, sid: int, result: dict[str, object],
         expected_hash: str,
@@ -1225,17 +1314,7 @@ class SourceStore(PosterStore):
                 row = await cursor.fetchone()
                 if row is None:
                     return False
-                snapshot = await self.source_text(uid, pid, connection)
-                cursor = await connection.execute(
-                    "SELECT which::text, content FROM section WHERE pid = %s "
-                    "AND which IN ('materials and methods', 'results')", (pid,),
-                )
-                sections = dict(await cursor.fetchall())
-                methods = elucidation.plain_text(sections.get("materials and methods", "")) \
-                    or "No Materials and Methods text was provided."
-                results = elucidation.plain_text(sections.get("results", "")) \
-                    or "No Results text was provided."
-                current_hash = graphic_evaluation_hash(snapshot.fingerprint, methods, results, row[1])
+                current_hash = await self._graphic_evaluation_hash(connection, uid, pid, row[1])
                 if current_hash != expected_hash:
                     return False
                 evaluations = result.get("evaluations")
@@ -1364,11 +1443,14 @@ class SourceStore(PosterStore):
                 await connection.execute(
                     "UPDATE source SET kind = CASE "
                     "WHEN %s = 'image' AND kind = 'logo' THEN kind ELSE %s END, "
-                    "description = %s, updated = now() "
+                    "description = %s, usable = CASE WHEN %s THEN usable ELSE FALSE END, updated = now() "
                     "WHERE pid = %s AND sid = %s",
                     (
                         classification, classification,
-                        image_analysis.get("description") or row[6], pid, sid,
+                        image_analysis.get("description") or row[6],
+                        any(assessment[4] in ("significantly", "highly", "definitively")
+                            for assessment in assessment_rows),
+                        pid, sid,
                     ),
                 )
                 for assessment in assessment_rows:

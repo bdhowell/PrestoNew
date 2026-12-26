@@ -121,6 +121,7 @@
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             geometry = measure();
             if (printRender) {
+                layout.dataset.initialGeometry = JSON.stringify(geometry);
                 apply();
                 return;
             }

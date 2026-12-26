@@ -85,6 +85,12 @@
         }
     }
 
+    if (document.body.dataset.optimizerPreview === "true"
+        && document.body.dataset.printRender === "true") {
+        update();
+        return;
+    }
+
     slider.addEventListener("input", () => {
         const bounds = viewport.getBoundingClientRect();
         const before = canvas.getBoundingClientRect();

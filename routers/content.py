@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+from contextlib import suppress
 import time
 from dataclasses import asdict
 from html import escape
@@ -25,8 +26,10 @@ from fastapi.responses import (
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
 from markupsafe import Markup
+from playwright.async_api import Error as PlaywrightError
 from starlette.concurrency import run_in_threadpool
 
+import autoposter
 import common
 import content
 import editing
@@ -414,6 +417,27 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
             and has_classification(graphic)
         )
 
+    def is_suitable(evaluation: dict[str, object] | None) -> bool:
+        evaluations = evaluation.get("evaluations") if evaluation else None
+        if not isinstance(evaluations, dict):
+            return False
+        for section in ("materials_and_methods", "results"):
+            assessment = evaluations.get(section)
+            if isinstance(assessment, dict) and assessment.get("rating") in (
+                "significantly", "highly", "definitively",
+            ):
+                return True
+        return False
+
+    async def mark_unusable(
+        graphic: content.GraphicEvaluationSource, digest: str | None, *, assessment: bool = False,
+    ) -> None:
+        args = (uid, pid, graphic.sid, digest)
+        if assessment:
+            args += (expected_hashes[graphic.sid],)
+        if not await content.store().mark_graphic_unusable(*args):
+            raise content.SourceConflictError("The poster or its graphics changed during evaluation.")
+
     def graphic_source_payload(
         graphic: content.GraphicEvaluationSource, evaluation: dict[str, object] | None,
     ) -> dict[str, object]:
@@ -455,6 +479,10 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                     dpi=graphic.dpi, physical_width_mm=physical_width_mm,
                 )
                 screened[graphic.sid] = (complexity, legibility)
+                if complexity["too_complex"] or legibility["below_threshold"]:
+                    await mark_unusable(graphic, graphic.digest)
+                elif is_current(graphic) and not is_suitable(graphic.evaluation):
+                    await mark_unusable(graphic, graphic.digest, assessment=True)
                 if (
                     not is_current(graphic)
                     and not complexity["too_complex"]
@@ -535,10 +563,12 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                             "The poster or its graphics changed during evaluation."
                         )
                     analysis = evaluation_result.get("image_analysis")
+                    digest = graphic.digest
                     if mimetype == "image/jpeg" and isinstance(analysis, dict) and analysis.get("classification") == "chart":
                         normalized = await content.store().graphic_source(uid, pid, graphic.sid)
                         if normalized is None:
                             raise ValueError(f"Graphic source {graphic.sid} is no longer available.")
+                        digest = content.source_hash(normalized[0])
                         physical_width_mm = None
                         if graphic.parent is not None and graphic.dpi is not None:
                             width, _ = await run_in_threadpool(source_processing.image_dimensions, normalized[0])
@@ -551,6 +581,8 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
                             poster_graphics.image_legibility, normalized[0], normalized[1],
                             dpi=graphic.dpi, physical_width_mm=physical_width_mm,
                         )
+                    if complexity["too_complex"] or legibility["below_threshold"]:
+                        await mark_unusable(graphic, digest)
                     return {
                         "type": "result",
                         "source": graphic_source_payload(graphic, evaluation_result),
@@ -593,6 +625,75 @@ async def evaluate_graphics(request: Request, pid: int) -> StreamingResponse:
     return StreamingResponse(events(), media_type="application/x-ndjson")
 
 
+@router.get("/optimize")
+async def optimize_page(request: Request) -> Response:
+    if getattr(request.state, "user_id", None) is None:
+        return RedirectResponse("/account/signin", status_code=303)
+    try:
+        _, pid = await selected_draft(request)
+        await common.resume(request)
+    except STORAGE_ERRORS:
+        logger.exception("Could not load poster for optimization")
+        raise HTTPException(503, "Your poster could not be loaded. Please try again.") from None
+    return render_page(request, "content/optimize.html", "content-optimize", pid=pid)
+
+
+@router.post("/optimize/{pid}")
+async def optimize_poster(request: Request, pid: int) -> StreamingResponse:
+    logger.info("Starting optimization for poster %s", pid)
+    await read_json(request)
+    uid, selected_pid = await selected_draft(request)
+    if pid != selected_pid:
+        raise HTTPException(409, "The selected poster changed. Reload before optimizing.")
+
+    async def events():
+        queue: asyncio.Queue[dict | None] = asyncio.Queue()
+        stage = "preview"
+
+        async def report(event: dict) -> None:
+            nonlocal stage
+            if event["type"] == "progress":
+                stage = event["stage"]
+            await queue.put(event)
+
+        async def optimize() -> None:
+            try:
+                await autoposter.autoposter(pid, uid=uid, on_event=report)
+            except (*STORAGE_ERRORS, PlaywrightError, RuntimeError, ValueError, TimeoutError, HTTPException) as error:
+                logger.exception("Could not optimize poster %s", pid)
+                if isinstance(error, HTTPException):
+                    reason = str(error.detail)
+                elif isinstance(error, TimeoutError):
+                    reason = "The optimization time limit was reached."
+                elif isinstance(error, ValueError):
+                    reason = str(error)
+                elif isinstance(error, PlaywrightError):
+                    reason = "The isolated poster preview could not be rendered or measured."
+                elif isinstance(error, RuntimeError):
+                    reason = "The optimizer could not complete its layout checks."
+                else:
+                    reason = "A storage or external service required for optimization was unavailable."
+                await report({
+                    "type": "error", "stage": stage,
+                    "detail": "Your poster could not be optimized. Try again, or continue to edit your poster.",
+                    "reason": reason,
+                })
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(optimize())
+        try:
+            while (event := await queue.get()) is not None:
+                yield json.dumps(event) + "\n"
+            await task
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")
+
+
 REVIEW_SECTIONS = (
     ("title", "Title"), ("abstract", "Abstract"), ("introduction", "Introduction"),
     ("materials and methods", "Materials and Methods"), ("results", "Results"),
@@ -630,6 +731,7 @@ async def review_page(request: Request) -> Response:
         logger.exception("Could not load poster sections and graphics for review")
         raise HTTPException(503, "Your sections and graphics could not be loaded. Please try again.") from None
     values = dict(saved)
+    optimize = os.environ.get("BRIANS_ADVANCED_FEATURES", "").lower() != "false"
     response = render_page(
         request, "content/review.html", "content-review",
         "<p>Here is my draft of each of the sections of your poster. "
@@ -641,8 +743,8 @@ async def review_page(request: Request) -> Response:
             "user-name", identity.DEFAULT_NAME,
         ),
         pid=pid,
-        next_page="/layout/edit",
-        from_template=request.query_params.get("from") == "template",
+        next_page="/content/optimize" if optimize else "/layout/edit",
+        optimize=optimize,
         graphics=graphics,
         graphics_data=[asdict(graphic) for graphic in graphics],
         sections=[

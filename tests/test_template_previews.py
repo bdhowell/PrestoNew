@@ -1,7 +1,12 @@
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
+from lxml import etree, html
 from playwright.sync_api import sync_playwright
+
+import posters
+from tests import test_layout
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -20,6 +25,66 @@ class TemplatePreviewTests(unittest.TestCase):
         )
         self.page.goto("http://poster.test/")
         self.page.unroute("http://poster.test/**")
+
+    def test_enlarged_preview_labels_wrap_without_horizontal_clipping(self) -> None:
+        routes = test_layout.LayoutRouteTests()
+        routes.setUp()
+        self.addCleanup(routes.doCleanups)
+        syllable_wrapped = False
+        for template in posters.TEMPLATES:
+            for width, height in ((48, 36), (36, 48)):
+                with self.subTest(template=template, dimensions=(width, height)):
+                    routes.store.get.return_value = replace(test_layout.DRAFT, width=width, height=height)
+                    response = routes.client.get(f"/layout/template-preview/{template}")
+                    self.assertEqual(response.status_code, 200)
+                    document = html.fromstring(response.text)
+                    for script in document.xpath("//script"):
+                        script.getparent().remove(script)
+                    for link in document.xpath("//link"):
+                        href = link.get("href", "")
+                        if link.get("rel") == "stylesheet" and href.startswith("/static/"):
+                            style = etree.Element("style")
+                            style.text = (ROOT / href.lstrip("/")).read_text()
+                            link.getparent().replace(link, style)
+                        else:
+                            link.getparent().remove(link)
+                    self.page.set_viewport_size({"width": 360, "height": round(360 * height / width)})
+                    self.page.set_content(html.tostring(document, encoding="unicode"))
+                    for script in ("layout-zoom", "layout-authors", "layout-geometry", "layout-resize"):
+                        self.page.add_script_tag(path=str(ROOT / f"static/javascript/{script}.js"))
+                    self.page.evaluate("() => window.posterSizingReady")
+                    measurements = self.page.locator("#layout .section > .header").evaluate_all("""headings =>
+                        headings.map(heading => {
+                            const tops = new Set();
+                            const node = heading.firstChild;
+                            for (let index = 0; index < node.length; index++) {
+                                const range = document.createRange();
+                                range.setStart(node, index);
+                                range.setEnd(node, index + 1);
+                                if (node.textContent[index] !== '\\u00ad') {
+                                    for (const rect of range.getClientRects()) tops.add(Math.round(rect.top));
+                                }
+                            }
+                            return {
+                                label: heading.textContent,
+                                lines: tops.size,
+                                width: heading.clientWidth,
+                                scrollWidth: heading.scrollWidth,
+                                bottom: heading.getBoundingClientRect().bottom,
+                                sectionBottom: heading.closest('.section').getBoundingClientRect().bottom,
+                                fontRatio: parseFloat(getComputedStyle(heading).fontSize)
+                                    / parseFloat(getComputedStyle(heading.closest('.section')).fontSize),
+                            };
+                        })
+                    """)
+                    for measurement in measurements:
+                        self.assertGreaterEqual(measurement["fontRatio"], 2, measurement)
+                        self.assertLessEqual(measurement["scrollWidth"], measurement["width"] + 1, measurement)
+                        self.assertLessEqual(measurement["bottom"], measurement["sectionBottom"] + 1, measurement)
+                        syllable_wrapped |= (
+                            " " not in measurement["label"] and measurement["lines"] > 1
+                        )
+        self.assertTrue(syllable_wrapped, "Narrow sections should wrap within a syllabified word.")
 
     def test_selection_forwards_origin_and_navigates(self) -> None:
         posted = []

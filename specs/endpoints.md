@@ -19,7 +19,8 @@ flowchart LR
     Extract --> Analyze["/content/elucidate"]
     Analyze --> Evaluate["/content/evaluate"]
     Evaluate --> Review["/content/review"]
-    Review --> Editor["/layout/edit"]
+    Review --> Optimize["/content/optimize: insert graphics + optimize"]
+    Optimize --> Editor["/layout/edit"]
     Editor --> Purchase["/account/purchase"]
     Purchase --> Download["/account/download"]
 ```
@@ -92,7 +93,9 @@ parameter and response details.
 | POST | `/content/extracted` | Check extraction results and continue. |
 | GET, POST | `/content/elucidate` | Show and run source-content analysis. |
 | GET | `/content/evaluate` | Show graphic-evaluation progress. |
-| POST | `/content/evaluate/{pid}` | Evaluate the selected poster's graphics. |
+| POST | `/content/evaluate/{pid}` | Evaluate graphics and stream assessments; does not optimize the poster. |
+| GET | `/content/optimize` | Show Wikkit's optimization announcement, live steps, remaining work and final details. |
+| POST | `/content/optimize/{pid}` | Stream `autoposter()` milestones and feasibility diagnostics after Review and before layout editing; failures permit retry or manual editing. |
 | GET | `/content/review` | Review generated poster sections and graphics. |
 | GET | `/content/{sid}/thumbnail` | Return a source graphic thumbnail. |
 | GET | `/content/{sid}/image` | Return a source graphic image. |
@@ -117,6 +120,7 @@ parameter and response details.
 | GET | `/layout/source?sid={sid}` | Return an uploaded source file. |
 | GET, POST | `/layout/dimensions` | Show and save poster dimensions. |
 | GET | `/magic/{pid}/profile` | Measure the poster's section and graphic profile. |
+| POST | `/magic/{pid}/optimize` | Call `autofit()` for the toolbar Auto-fit button; atomically save a feasible optimized layout. |
 | POST | `/magic/{pid}/auto-fit` | Run auto-fit, or apply directly when no run ID is supplied. |
 | POST | `/magic/{pid}/auto-fit/start` | Start an auto-fit run. |
 | POST | `/magic/{pid}/auto-fit/apply` | Apply an auto-fit suggestion. |

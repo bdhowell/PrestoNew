@@ -10,8 +10,13 @@ function node() {
     return {
         children: [],
         textContent: "",
+        get innerHTML() {
+            return this.textContent.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+        },
         hidden: false,
         append(...children) { this.children.push(...children); },
+        prepend(...children) { this.children.unshift(...children); },
+        remove() {},
         replaceChildren(...children) { this.children = children; },
         addEventListener() {},
         setAttribute() {},
@@ -56,7 +61,9 @@ async function evaluate(suitableCount, classification = "figure") {
     const messages = [];
     const errors = [];
     const context = vm.createContext({
-        document: {querySelector: selector => nodes[selector], createElement: node},
+        document: {
+            querySelector: selector => nodes[selector], createElement: node,
+        },
         window: {
             addEventListener() {},
             wikkit: {
@@ -106,6 +113,14 @@ test("numberToWords returns text for counts above 20 and supports spelling them 
     assert.equal(context.numberToWords(21, false), "twenty one");
 });
 
+test("evaluation offers review without announcing the optimization spell", async () => {
+    const {messages, errors} = await evaluate(0);
+    assert.deepEqual(errors, []);
+    const spells = messages.filter(message => message.includes("Imagio"));
+    assert.equal(spells.length, 0);
+    assert.ok(messages.some(message => message.includes("Continue to Review")));
+});
+
 test("an equation below the rating bar is labelled supporting, other graphics not suitable", async () => {
     for (const [classification, text, className] of [
         ["math expression", "A supporting equation, not one of the key ones.", "evaluation-verdict supporting"],
@@ -113,7 +128,8 @@ test("an equation below the rating bar is labelled supporting, other graphics no
     ]) {
         const {nodes, errors} = await evaluate(0, classification);
         assert.deepEqual(errors, []);
-        const verdict = nodes["#evaluation-summary"].children.find(child => child.className?.startsWith("evaluation-verdict"));
+        const summary = nodes["#graphic-evaluations"].children[0].children[0];
+        const verdict = summary.children.find(child => child.className?.startsWith("evaluation-verdict"));
         assert.equal(verdict.textContent, text);
         assert.equal(verdict.className, className);
     }

@@ -989,8 +989,11 @@ As each item is uploaded and added to the database, display it in the #items-lis
   uploaded and extracted PNG/JPEG sources one at a time, persists each
   results in `assessment` rows linked to each source image, and reports progress
   to Wikkit. Assessments are reused only while source and section timestamps
-  remain current. A graphic is suitable when either
-  its Materials and Methods or Results rating is at least `significantly`.
+  remain current. A graphic is suitable when it passes the complexity and
+  legibility thresholds and either its Materials and Methods or Results rating
+  is at least `significantly`. Unsuitable graphics are marked unusable
+  (`source.usable = false`), including cached and pre-screened results; suitable graphics retain
+  their existing usability flag.
   The results page groups uploaded before extracted graphics and continues to
   `/content/review`; when no eligible graphics exist, Wikkit redirects to
   `/conferences/query`.

@@ -806,6 +806,77 @@ class PosterDatabaseTests(unittest.TestCase):
             "INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (pid,)
         )
 
+    def optimization_values(self):
+        return {
+            "sizing": posters.LayoutSizing(left=.04),
+            "fonts": posters.FontSizing(sections=.95, title=1.1),
+            "geometry": posters.LayoutGeometry(
+                scale=.8, header=.1, layout=.8, columns=[.25, .5, .25],
+                rows=[.8, .2], vertical={}, horizontal={},
+            ),
+            "sections": {"results": "<p>Optimized graphic content.</p>"},
+        }
+
+    def test_optimization_commit_persists_all_groups_and_preserves_other_attributes(self):
+        pid = self.create("Research")
+        self.connection.execute(
+            "UPDATE poster SET attributes = %s WHERE pid = %s",
+            (posters.Jsonb({"custom": True, "layout-resizing": {"central": {"left": .1}}}), pid),
+        )
+        snapshot = asyncio.run(self.store.optimization_snapshot(7, pid))
+        values = self.optimization_values()
+        self.assertTrue(asyncio.run(self.store.save_optimization(
+            7, pid, "arena", snapshot, **values,
+        )))
+        attributes = self.connection.execute(
+            "SELECT attributes FROM poster WHERE pid = %s", (pid,),
+        ).fetchone()[0]
+        self.assertEqual(attributes["layout-resizing"]["arena"], values["sizing"].model_dump())
+        self.assertEqual(attributes["layout-resizing"]["central"], {"left": .1})
+        self.assertEqual(attributes["layout-geometry"]["arena"], values["geometry"].model_dump())
+        self.assertEqual(attributes["font-sizing"], values["fonts"].model_dump())
+        self.assertTrue(attributes["custom"])
+        self.assertEqual(asyncio.run(self.store.content(7, pid))[0], list(values["sections"].items()))
+        self.assertFalse(asyncio.run(self.store.save_optimization(
+            7, pid, "arena", snapshot, **values,
+        )))
+
+    def test_optimization_rejects_changed_content_sources_authors_and_purchases(self):
+        for change in ("content", "source", "author", "purchase"):
+            with self.subTest(change=change):
+                pid = self.create("Research")
+                snapshot = asyncio.run(self.store.optimization_snapshot(7, pid))
+                if change == "content":
+                    asyncio.run(self.store.save_section(7, pid, "results", "New text"))
+                elif change == "source":
+                    self.connection.execute(
+                        "INSERT INTO source (pid, kind, size, mimetype) VALUES (%s, 'image', 10, 'image/png')",
+                        (pid,),
+                    )
+                elif change == "author":
+                    self.connection.execute("INSERT INTO authors (pid, name) VALUES (%s, 'New author')", (pid,))
+                else:
+                    self.purchase(pid)
+                self.assertFalse(asyncio.run(self.store.save_optimization(
+                    7, pid, "arena", snapshot, **self.optimization_values(),
+                )))
+                self.assertNotIn("font-sizing", self.connection.execute(
+                    "SELECT attributes FROM poster WHERE pid = %s", (pid,),
+                ).fetchone()[0])
+                self.assertIsNone(asyncio.run(self.store.optimization_snapshot(8, pid)))
+
+    def test_optimization_failure_rolls_back_content_and_settings(self):
+        pid = self.create("Research")
+        snapshot = asyncio.run(self.store.optimization_snapshot(7, pid))
+        values = self.optimization_values()
+        values["sections"]["invalid section"] = "Invalid"
+        with self.assertRaises(psycopg.Error):
+            asyncio.run(self.store.save_optimization(7, pid, "arena", snapshot, **values))
+        self.assertEqual(asyncio.run(self.store.content(7, pid))[0], [])
+        self.assertNotIn("font-sizing", self.connection.execute(
+            "SELECT attributes FROM poster WHERE pid = %s", (pid,),
+        ).fetchone()[0])
+
     def test_sharing_migration_preserves_existing_invitations(self) -> None:
         pid = self.create("Research")
         self.connection.execute("ALTER TABLE sharing DROP COLUMN message")
