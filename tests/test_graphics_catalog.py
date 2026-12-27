@@ -340,12 +340,17 @@ class GraphicsCatalogRouteTests(unittest.TestCase):
     def test_catalog_omits_complex_raster_but_not_svg(self) -> None:
         self.sources.graphic_sources.return_value[0] = content.GraphicSource(
             21, "formula.png", type="math", complexity=0.8,
+            assessments={"results": {"rating": "highly"}},
         )
         self.sources.graphic_sources.return_value[1] = content.GraphicSource(
             22, "chart.png", complexity=0.8,
+            assessments={"results": {"rating": "highly"}},
         )
         self.sources.graphic_sources.return_value.append(
-            content.GraphicSource(23, "vector.svg", mimetype="image/svg+xml", type="svg")
+            content.GraphicSource(
+                23, "vector.svg", mimetype="image/svg+xml", type="svg",
+                assessments={"results": {"rating": "highly"}},
+            )
         )
         with patch.dict(os.environ, {"IMAGE_COMPLEXITY_THRESHOLD": "0.01"}):
             response = self.client.get("/layout/graphics", params={"pid": 11, "section": "results"})

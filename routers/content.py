@@ -315,7 +315,7 @@ async def evaluate_page(request: Request) -> Response:
         logger.exception("Could not load poster graphics for evaluation")
         raise HTTPException(503, "Your graphics could not be loaded. Please try again.") from None
 
-    optimize = os.environ.get("BRIANS_ADVANCED_FEATURES", "").lower() != "false"
+    optimize = os.environ.get("ENABLE_POLO", "").lower() != "false"
     return render_page(
         request, "content/evaluate.html", "content-evaluate",
         pid=pid,

@@ -19,7 +19,7 @@ flowchart LR
     Extract --> Analyze["/content/elucidate"]
     Analyze --> Evaluate["/content/evaluate"]
     Evaluate --> Optimize["/content/optimize: insert graphics + optimize"]
-    Evaluate -->|"BRIANS_ADVANCED_FEATURES=false"| Editor
+    Evaluate -->|"ENABLE_POLO=false"| Editor
     Optimize --> Editor["/layout/edit"]
     Editor --> Purchase["/account/purchase"]
     Purchase --> Download["/account/download"]

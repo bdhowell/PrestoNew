@@ -175,7 +175,7 @@ suitable graphic and its selection status, and record the selected graphic's
 placement scores, recommendation, and fitted width (or failure).
 After graphic assessments finish, Evaluate offers Continue to Optimization,
 including when graphics are already evaluated or no graphics exist.
-When `BRIANS_ADVANCED_FEATURES` is `false` (case-insensitive), Evaluate skips
+When `ENABLE_POLO` is `false` (case-insensitive), Evaluate skips
 optimization and offers Continue to Poster, which opens the poster editor. If
 unset or any other value, the optimization step remains enabled.
 The dedicated `/content/optimize` page calls `autoposter()` through the
@@ -549,3 +549,10 @@ Run session integration tests against an isolated Redis database:
 TEST_REDIS_URL=redis://localhost:6379/15 bin/python -m unittest tests.test_sessions
 node --test tests/sessions.test.js
 ```
+
+## Test suites
+
+From the repository root, run `bin/python -m pytest` and
+`node --test tests/*.test.js`. PostgreSQL and Redis integration tests require
+dedicated test services and explicit test URLs; the paid end-to-end test is
+also opt-in. See the relevant test modules for their requirements.

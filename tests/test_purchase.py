@@ -514,10 +514,6 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                             style.text = (poster_rendering.ROOT / link.get("href").lstrip("/")).read_text()
                             link.getparent().replace(link, style)
                     await page.set_content(html.tostring(document, encoding="unicode"))
-                    await page.locator("#poster-canvas").evaluate("""element => {
-                        element.style.width = `${element.offsetWidth + 48}px`;
-                        element.style.height = `${element.offsetHeight + 48}px`;
-                    }""")
                     for name in ("layout-zoom", "layout-authors", "layout-geometry", "layout-resize"):
                         await page.add_script_tag(
                             path=str(poster_rendering.ROOT / f"static/javascript/{name}.js"),

@@ -14,9 +14,9 @@ try:
 except ImportError:
     sync_playwright = None
 
-ROOT = Path(os.environ.get('POSTER_TEMPLATE_DIR', Path(__file__).parent / 'templates'))
-if not ROOT.exists():
-    ROOT = Path(__file__).parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(os.environ.get('POSTER_TEMPLATE_DIR', PROJECT_ROOT / 'templates' / 'layouts'))
+CSS_ROOT = PROJECT_ROOT / 'static' / 'css'
 
 FONT = SizeRange(20, 28, 32, 2, .5)
 TITLE = SizeRange(40, 58, 76, 4, 1)
@@ -39,7 +39,7 @@ def fixture(template):
             blocks.append(section(names[0]) if len(names)==1 else '<div class="section-parent">'+''.join(map(section,names))+'</div>')
         return f'<div {attrs}>'+''.join(blocks)+'</div>'
     markup = re.sub(r'<div ([^>]*data-sections="([^"]+)"[^>]*)></div>', populate, markup)
-    styles='\n'.join((ROOT / x).read_text() for x in ('layout.css','graphics.css',template+'.css'))
+    styles='\n'.join((CSS_ROOT / x).read_text() for x in ('layout.css','graphics.css',f'layouts/{template}.css'))
     return f'''<!doctype html><html><head><style>{styles}
     #poster-canvas {{ width:1800px;height:1600px;transform:scale(.5); --gutter: 24px;
     --body-font-face:Arial;--heading-font-face:Arial;--border-width:1px;--border-color:black;--background-color:white; }}

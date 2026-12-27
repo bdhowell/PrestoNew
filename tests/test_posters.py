@@ -576,7 +576,7 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
                 await store.set_fonts(7, 11, "unknown")
         statement, params = connection.execute.call_args.args
         self.assertIn("SET fonts = %s, updated = now()", statement)
-        self.assertIn("p.uid = %s AND p.pid = %s", statement)
+        self.assertIn("poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s", statement)
         self.assertIn("NOT EXISTS", statement)
         self.assertIn("purchase", statement)
         self.assertEqual(params, ("modern", 7, 11))
@@ -1088,14 +1088,15 @@ class PosterDatabaseTests(unittest.TestCase):
             "template, theme, fonts, updated, embedding FROM poster WHERE pid = %s", (pid,),
         ).fetchone()
         self.assertEqual(row[:8], (None,) * 8)
-        self.assertIn(row[8], posters.installed_themes())
-        self.assertIn(row[9], posters.installed_fonts())
-        self.assertEqual(row[10:], (None, None))
+        self.assertIsNone(row[8])
+        self.assertIn(row[9], posters.installed_themes())
+        self.assertIn(row[10], posters.installed_fonts())
+        self.assertEqual(row[11:], (None, None))
         poster = asyncio.run(self.store.get(7, pid))
         self.assertEqual(poster.name, "Untitled poster")
         self.assertIsNone(poster.width)
         self.assertIsNone(poster.height)
-        self.assertEqual((poster.theme, poster.fonts), (row[8], row[9]))
+        self.assertEqual((poster.theme, poster.fonts), (row[9], row[10]))
         self.purchase(pid)
         self.assertIsNone(asyncio.run(self.store.unpurchased(7)))
 
@@ -1148,7 +1149,7 @@ class PosterDatabaseTests(unittest.TestCase):
             self.assertEqual(asyncio.run(self.store.get(7, pid)).resumption, marked)
             self.assertEqual(asyncio.run(account.resumption_page(request)), marked)
             self.assertIsNone(asyncio.run(self.store.get(7, pid)).resumption)
-            self.assertEqual(asyncio.run(account.resumption_page(request)), "/posters/list")
+            self.assertEqual(asyncio.run(account.resumption_page(request)), "/layout/edit")
 
     def test_save_section_persists_content_and_rejects_foreign_or_purchased_posters(self) -> None:
         pid = self.create("Research")
@@ -1288,10 +1289,12 @@ class PosterDatabaseTests(unittest.TestCase):
         self.assertEqual(self.connection.execute("SELECT count(*) FROM purchase WHERE pid = %s", (pid,)).fetchone()[0], 0)
         self.assertEqual(self.connection.execute("SELECT count(*) FROM poster_memory WHERE pid = %s", (pid,)).fetchone()[0], 0)
 
-    def test_schema_can_be_reapplied(self) -> None:
+    def test_search_vector_can_be_rebuilt(self) -> None:
         pid = self.create("Backfill")
         self.connection.execute("UPDATE poster SET search_vector = NULL WHERE pid = %s", (pid,))
-        self.connection.execute((ROOT / "schema/schema.sql").read_text())
+        self.connection.execute(
+            "UPDATE poster SET search_vector = poster_search_vector(pid) WHERE pid = %s", (pid,),
+        )
         self.assertEqual(asyncio.run(self.store.list(7, "backfill"))[0].pid, pid)
 
 

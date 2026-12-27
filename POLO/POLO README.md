@@ -31,7 +31,7 @@ Untouched canonical section text is retained rather than serialized from the
 rendered DOM.
 
 Evaluate leads to `/content/optimize` (or directly to `/layout/edit` when
-`BRIANS_ADVANCED_FEATURES` is `false`), whose streaming `POST /content/optimize/{pid}` calls
+`ENABLE_POLO` is `false`), whose streaming `POST /content/optimize/{pid}` calls
 `autoposter()` before opening `/layout/edit`.
 The optional async `on_event` callback reports actual preview, graphic-selection,
 legibility, search and save milestones; `autoposter()` also reports final
@@ -207,12 +207,10 @@ Protect against both cross-tab/server conflicts and the client edit race during 
 ## 6. Run tests
 
 ```sh
-python -m pip install playwright
-python -m playwright install chromium
-python -m unittest -v
+bin/python -m pytest POLO
 ```
 
-If using system Chromium, set `CHROMIUM_PATH` if it is not on PATH. Tests need no production network or database access. The sample fixture uses the supplied section markup, the actual supplied `themes.css`, and a replacement graphic and locally available fonts; real source media, actual author font rendering and MathJax are not fully reproduced. Minimum occupancy was disabled and font sizes fixed in the native sample test to isolate geometry and allow the 180-evaluation search to be reproducible. This fixture reached feasibility; it does not prove that the production poster is physically legible or optimally designed. The other tests cover all four template structures, repeatability, physical scale, native settings replay, stale-result suppression and the original optimization core. See `TEST_RESULTS.txt`.
+Run this from the repository root with Playwright and Chromium installed. If using system Chromium, set `CHROMIUM_PATH` if it is not on PATH. The tests need no production network or database access. They use the current application templates, styles and editor scripts. The two saved-poster sample tests require `POLO/templates/sample_poster_fragment.html` and are skipped when it is unavailable; real source media, actual author font rendering and MathJax are not fully reproduced. The other tests cover all four template structures, repeatability, physical scale, native settings replay, stale-result suppression and the original optimization core. `TEST_RESULTS.txt` records a historical run with the sample fixture.
 
 ## 7. Remaining inputs for complete production integration
 

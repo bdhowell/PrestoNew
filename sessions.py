@@ -216,7 +216,25 @@ class RedisSessionMiddleware:
         if scope["type"] == "http" and path == "/account/signout":
             await store.delete(connection.cookies.get(self.cookie_name))
             scope["session"] = {}
-            await self.app(scope, receive, send)
+
+            async def send_signed_out(message: Message) -> None:
+                if message["type"] == "http.response.start":
+                    cookie = SimpleCookie()
+                    cookie[self.cookie_name] = ""
+                    morsel = cookie[self.cookie_name]
+                    morsel["path"] = "/"
+                    morsel["httponly"] = True
+                    morsel["samesite"] = "strict"
+                    morsel["max-age"] = 0
+                    if self.secure:
+                        morsel["secure"] = True
+                    headers = MutableHeaders(scope=message)
+                    headers.append("set-cookie", morsel.OutputString())
+                    headers["cache-control"] = "no-store"
+                    headers.add_vary_header("Cookie")
+                await send(message)
+
+            await self.app(scope, receive, send_signed_out)
             return
         # WebSocket handshakes are not protected by cookie SameSite semantics.
         if scope["type"] == "websocket":

@@ -44,7 +44,7 @@ class NativeTests(unittest.TestCase):
                     Object.assign(w.style,{width:`${g.width}px`,height:`${g.height}px`});}
             }""",patch)
         for js in ('layout-authors.js','layout-geometry.js','layout-resize.js'):
-            self.page.add_script_tag(path=str(ROOT/'native'/js))
+            self.page.add_script_tag(path=str(ROOT.parent/'static'/'javascript'/js))
         self.page.evaluate('()=>window.posterSizingReady')
 
     def native_settings(self, d, *, fixed_fonts=False):
@@ -68,8 +68,11 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(patch['sizing']['left'],0)
                 self.assertEqual(patch['font_sizing']['sections'],v['body_font']/100)
 
+    @unittest.skipUnless((ROOT/'templates/sample_poster_fragment.html').is_file(),
+                         'saved poster sample fixture is not available')
     def test_sample_native_and_payload(self):
-        styles='\n'.join((ROOT/'templates'/n).read_text() for n in ('main.css','layout.css','graphics.css','alternate.css','fonts.css'))+(ROOT/'native/themes.css').read_text()
+        css=ROOT.parent/'static/css'
+        styles='\n'.join((css/n).read_text() for n in ('main.css','layout.css','graphics.css','layouts/alternate.css','fonts.css','themes.css'))
         markup=(ROOT/'templates/sample_poster_fragment.html').read_text()
         self.boot('<!doctype html><style>'+styles+'</style><body class="blue editorial corners-square colored-section-headers">'+markup+'</body>')
         e=NativeEvaluator(self.page); d=e.discover(); settings=self.native_settings(d, fixed_fonts=True)

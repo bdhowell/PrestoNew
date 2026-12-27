@@ -481,6 +481,10 @@ input[name="height"] {
 }
 
 @media print {
+    #poster-content[data-fixed-geometry="true"] .layout .section {
+        overflow-y: hidden;
+    }
+
     .resize-overlay {
         display: none;
     }

@@ -10,9 +10,12 @@ class SampleTests(unittest.TestCase):
     tearDownClass = classmethod(browser_fixture.TemplateTests.tearDownClass.__func__)
     setUp = browser_fixture.TemplateTests.setUp
     tearDown = browser_fixture.TemplateTests.tearDown
+    @unittest.skipUnless((Path(__file__).parent/'templates/sample_poster_fragment.html').is_file(),
+                         'saved poster sample fixture is not available')
     def test_actual_markup(self):
         root=Path(__file__).parent/'templates'
-        styles='\n'.join((root/x).read_text() for x in ('main.css','layout.css','graphics.css','alternate.css','fonts.css'))
+        css=Path(__file__).resolve().parent.parent/'static/css'
+        styles='\n'.join((css/x).read_text() for x in ('main.css','layout.css','graphics.css','layouts/alternate.css','fonts.css'))
         markup=(root/'sample_poster_fragment.html').read_text()
         self.page.set_content('<!doctype html><style>'+styles+':root{--background-color:white;--border-width:2px;--border-color:black;--border-radius:0;--text-color:black;--header-font-color:black}</style><body class="editorial">'+markup+'</body>')
         adapter=TemplateEvaluator(self.page)

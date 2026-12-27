@@ -1045,7 +1045,10 @@ class AutoFitDatabaseTests(unittest.TestCase):
         cls.addClassCleanup(cls.cleanup_schema)
         cls.connection.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(cls.schema)))
         cls.connection.execute("""
-            CREATE TABLE poster (pid INTEGER PRIMARY KEY, uid INTEGER, updated TIMESTAMPTZ, embedding TEXT);
+            CREATE TABLE poster (
+                pid INTEGER PRIMARY KEY, uid INTEGER, updated TIMESTAMPTZ, embedding TEXT,
+                attributes JSONB NOT NULL DEFAULT '{}'::jsonb
+            );
             CREATE TABLE purchase (pid INTEGER REFERENCES poster(pid));
             CREATE TABLE userposter (
                 pid INTEGER REFERENCES poster(pid), uid INTEGER, settings JSONB,
@@ -1072,7 +1075,7 @@ class AutoFitDatabaseTests(unittest.TestCase):
 
     def setUp(self):
         self.connection.execute("TRUNCATE poster CASCADE")
-        self.connection.execute("INSERT INTO poster VALUES (11, 7, now(), NULL)")
+        self.connection.execute("INSERT INTO poster (pid, uid, updated, embedding) VALUES (11, 7, now(), NULL)")
         self.connection.execute("""
             INSERT INTO section VALUES
                 (11, 'results', 'Original full source text', now(), NULL),

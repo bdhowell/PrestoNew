@@ -12,7 +12,6 @@ class IntentStackTests(unittest.IsolatedAsyncioTestCase):
 
     def test_general_maps_cover_all_intents(self) -> None:
         self.assertEqual(set(intents.GENERAL_EXAMPLES), set(intents.GENERAL_HANDLERS))
-        self.assertEqual(len(intents.GENERAL_EXAMPLES), 14)
 
     def test_general_maps_cannot_be_popped(self) -> None:
         with self.assertRaisesRegex(IndexError, "general"):

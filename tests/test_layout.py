@@ -266,10 +266,10 @@ class LayoutRouteTests(unittest.TestCase):
         response = self.client.post(
             "/layout/content", json={"section": "results", "content": "<div>Edited</div>"},
         )
-        self.assertEqual(response.json(), {"ok": True, "content": "&lt;div&gt;Edited&lt;/div&gt;"})
+        self.assertEqual(response.json(), {"ok": True, "content": "<div>Edited</div>"})
         self.assertEqual(response.headers["cache-control"], "private, no-store")
         self.store.save_section.assert_awaited_once_with(
-            7, 11, "results", "&lt;div&gt;Edited&lt;/div&gt;",
+            7, 11, "results", "<div>Edited</div>",
         )
 
     def test_headers_include_measured_widths_for_every_template(self) -> None:
@@ -548,11 +548,11 @@ class LayoutRouteTests(unittest.TestCase):
         )
 
     def test_grouped_sections_and_logo_are_rendered_into_a_fresh_template(self) -> None:
-        self.store.get.return_value = replace(DRAFT, template="arena", logo=b"image", logotype="png")
+        self.store.get.return_value = replace(DRAFT, template="central", logo=b"image", logotype="png")
         first = self.client.get("/layout/edit").text
         self.assertIn('/layout/logo?pid=11', first)
         self.assertIn('id="citations-acknowledgements-information-parent"', first)
-        self.assertIn('href="/static/css/layouts/arena.css"', first)
+        self.assertIn('href="/static/css/layouts/central.css"', first)
         self.store.content.return_value = ([("title", "Changed")], [])
         second = self.client.get("/layout/edit").text
         self.assertNotIn("References", second)

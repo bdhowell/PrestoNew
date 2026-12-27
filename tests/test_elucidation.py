@@ -57,8 +57,8 @@ class ElucidationModelTests(unittest.IsolatedAsyncioTestCase):
         author_schema = schema["$defs"]["Author"]
         self.assertEqual(set(author_schema["required"]), {"name", "institution", "errata"})
         self.assertFalse(author_schema["additionalProperties"])
-        self.assertIn("9th grade", kwargs["instructions"])
-        self.assertIn("not more than four sentences", kwargs["instructions"])
+        self.assertIn("reading level of the New York Times", kwargs["instructions"])
+        self.assertIn("not more than three sentences", kwargs["instructions"])
 
     async def test_refusal_incomplete_malformed_and_missing_field_responses_fail_explicitly(self) -> None:
         client = AsyncMock()
@@ -136,6 +136,9 @@ class ElucidationModelTests(unittest.IsolatedAsyncioTestCase):
 class ElucidationRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         test_content.ContentRouteTests.setUp(self)
+        environment = patch.dict(os.environ, {"SOURCE_TEXT_MIN_LENGTH": "4000"})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.snapshot = content.SourceText(1, "x" * 4000, "fingerprint", 4000)
         self.sources.source_text.return_value = self.snapshot
         self.result = poster_content()
@@ -244,7 +247,7 @@ class ElucidationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot.text, "Research\n\nA & B")
         self.assertEqual(snapshot.character_count, 13)
         statement, params = connection.execute.call_args.args
-        self.assertIn("p.uid = %s AND p.pid = %s AND s.parent IS NULL", statement)
+        self.assertIn("poster_access(p.uid, p.pid, %s) AND p.pid = %s AND s.parent IS NULL", statement)
         self.assertEqual(params, (7, 11))
         first_hash = snapshot.fingerprint
         connection.execute.return_value.fetchall.return_value[0] = (1, "study.md", "Changed", "text/markdown", True)

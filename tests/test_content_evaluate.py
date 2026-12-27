@@ -774,7 +774,7 @@ class PosterFlowBrowserTests(unittest.IsolatedAsyncioTestCase):
 
             await page.route("**/*", serve)
             for flag, optimizes in (("true", True), ("FaLsE", False)):
-                with self.subTest(flag=flag), patch.dict(os.environ, {"BRIANS_ADVANCED_FEATURES": flag}):
+                with self.subTest(flag=flag), patch.dict(os.environ, {"ENABLE_POLO": flag}):
                     requests.clear()
                     await page.goto("http://testserver/layout/template?from=dimensions")
                     await page.locator('[data-template="central"]').click()

@@ -126,7 +126,7 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
                 self.assertAlmostEqual(geometry["left"], geometry["borderLeft"], delta=0.1)
                 self.assertAlmostEqual(geometry["right"], geometry["borderRight"], delta=0.1)
 
-    async def test_header_options_preserve_section_content_top(self) -> None:
+    async def test_poster_header_option_preserves_section_content_top(self) -> None:
         await self.page.set_content("""<body class="blue">
             <div class="layout" style="width: 450px">
                 <div class="section">
@@ -162,10 +162,12 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
                             section.querySelector('.content p').getBoundingClientRect().top
                             - section.getBoundingClientRect().top)
                     """)
-                baseline = positions["blue colored-poster-header colored-section-headers"]
-                for classes, values in positions.items():
+                for classes, baseline_classes in (
+                    ("blue colored-poster-header", "blue"),
+                    ("blue colored-poster-header colored-section-headers", "blue colored-section-headers"),
+                ):
                     with self.subTest(font_size=font_size, heading=heading, classes=classes):
-                        for actual, expected in zip(values, baseline):
+                        for actual, expected in zip(positions[classes], positions[baseline_classes]):
                             self.assertAlmostEqual(actual, expected, delta=0.1)
 
     async def test_header_options_preserve_section_content_insets(self) -> None:
@@ -211,12 +213,14 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
                     };
                 }""")
                 with self.subTest(classes=classes, section=await section.get_attribute("id")):
-                    self.assertAlmostEqual(geometry["left"], 48, delta=0.1)
-                    self.assertAlmostEqual(geometry["right"], 48, delta=0.1)
-                    if classes == "blue colored-poster-header colored-section-headers":
-                        self.assertAlmostEqual(geometry["heading"], 48, delta=0.1)
+                    colored = "colored-section-headers" in classes
+                    is_information = await section.get_attribute("id") == "information"
+                    left = 24 if is_information else 80
+                    self.assertAlmostEqual(geometry["left"], left if colored else 48, delta=0.1)
+                    self.assertAlmostEqual(geometry["right"], 80 if colored else 48, delta=0.1)
+                    self.assertAlmostEqual(geometry["heading"], 48, delta=0.1)
 
-    async def test_section_header_text_aligns_with_content_in_all_header_styles(self) -> None:
+    async def test_section_header_and_content_insets_follow_header_style(self) -> None:
         await self.page.set_content("""<body class="blue">
             <div class="layout" style="width: 900px">
                 <div class="section">
@@ -236,7 +240,8 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
                 heading = await self.page.locator(".header span").bounding_box()
                 content = await self.page.locator(".content p").bounding_box()
                 with self.subTest(classes=classes, font_size=font_size):
-                    self.assertAlmostEqual(heading["x"], content["x"], delta=0.1)
+                    offset = 32 if "colored-section-headers" in classes else 0
+                    self.assertAlmostEqual(heading["x"] + offset, content["x"], delta=0.1)
 
     async def test_flush_header_preserves_height_and_aligns_text_with_body(self) -> None:
         await self.page.set_content("""<body class="blue colored-section-headers">
@@ -265,23 +270,21 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
             self.assertAlmostEqual(
                 text["y"] - bounds["y"], baseline_text["y"] - baseline["y"], delta=0.1,
             )
-            self.assertAlmostEqual(text["x"], body_left, delta=0.1)
+            self.assertAlmostEqual(text["x"] + 32, body_left, delta=0.1)
             self.assertEqual(await self.page.locator(".content").evaluate(
                 "el => getComputedStyle(el).paddingTop",
-            ), "11.2px")
+            ), "48px")
             self.assertEqual(await heading.evaluate(
                 "el => getComputedStyle(el).marginBottom",
             ), "0px")
             self.assertEqual(await heading.evaluate(
                 "el => getComputedStyle(el).paddingRight",
-            ), await self.page.locator(".content").evaluate(
-                "el => getComputedStyle(el).paddingRight",
-            ))
+            ), "48px")
             await self.page.locator("body").evaluate("el => el.classList.remove('colored-poster-header')")
             self.assertEqual(await heading.bounding_box(), baseline)
             self.assertEqual(await self.page.locator(".content").evaluate(
                 "el => getComputedStyle(el).paddingTop",
-            ), "11.2px")
+            ), "48px")
             self.assertEqual(await heading.evaluate(
                 "el => getComputedStyle(el).marginBottom",
             ), "0px")
@@ -331,7 +334,7 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
                 self.assertAlmostEqual(geometry["width"], geometry["innerWidth"], delta=1)
                 self.assertEqual(geometry["overflow"], "hidden")
                 self.assertEqual(geometry["radius"], "0px")
-                self.assertEqual(geometry["padding"], "48px")
+                self.assertEqual(geometry["padding"], "80px")
             row = self.page.locator(".section-parent:not(.vertical)")
             self.assertEqual(await row.evaluate("el => getComputedStyle(el).overflow"), "hidden")
             self.assertEqual(await row.locator(".section").first.evaluate(
@@ -341,7 +344,7 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await section.evaluate("el => getComputedStyle(el).paddingTop"), "0px")
             self.assertEqual(await section.locator(".content").evaluate(
                 "el => getComputedStyle(el).paddingLeft",
-            ), "48px")
+            ), "80px")
             self.assertEqual(await section.locator(".header").evaluate(
                 "el => getComputedStyle(el).backgroundColor",
             ), "rgb(35, 99, 165)")
@@ -1523,7 +1526,9 @@ class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
         await self.page.set_content(
             '<div class="content" contenteditable="true" data-section="results">'
             "Sample text</div>"
-            + (ROOT / "templates/layoutfoot.html").read_text()
+            + Environment(autoescape=True).from_string(
+                (ROOT / "templates/layoutfoot.html").read_text(),
+            ).render(poster={"pid": 11, "owner": True, "purchased": False})
         )
         await self.page.evaluate("""() => {
             document.getElementById('theme-dialog').remove();
