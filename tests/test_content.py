@@ -97,6 +97,29 @@ class ContentRouteTests(unittest.TestCase):
                         7, 11, f"http://testserver{path}?{query}{marker}",
                     )
 
+    def test_return_to_upload_preserves_template_flow(self) -> None:
+        for path in ("/content/extract", "/content/elucidate"):
+            for query, href in (("?from=template", "/content/upload?from=template"),
+                                ("", "/content/upload")):
+                with self.subTest(path=path, query=query):
+                    response = self.client.get(path + query)
+                    self.assertIn(f'href="{href}">Back to source uploads</a>', response.text)
+
+    def test_evaluate_continues_to_the_page_selected_by_advanced_features(self) -> None:
+        for value in (None, "false", "FaLsE", "true", ""):
+            with self.subTest(value=value), patch.dict(os.environ):
+                if value is None:
+                    os.environ.pop("BRIANS_ADVANCED_FEATURES", None)
+                else:
+                    os.environ["BRIANS_ADVANCED_FEATURES"] = value
+                response = self.client.get("/content/evaluate?from=template")
+                disabled = value is not None and value.lower() == "false"
+                destination = "/layout/edit" if disabled else "/content/optimize"
+                label = "Poster" if disabled else "Optimization"
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(f'{{"next_page": "{destination}", "pid": 11}}', response.text)
+                self.assertIn(f">Continue to {label}</button>", response.text)
+
     def test_elucidation_page_shows_wikkit_writing_graphic(self) -> None:
         response = self.client.get("/content/elucidate")
         self.assertEqual(response.status_code, 200)
@@ -450,7 +473,7 @@ class ContentRouteTests(unittest.TestCase):
         self.assertEqual(events[-1]["reason"], "Invalid source")
         self.assertEqual(events[-1]["stage"], "preview")
 
-    def test_infeasible_optimization_is_reported_before_review(self):
+    def test_infeasible_optimization_is_reported(self):
         async def optimize(pid, *, uid, on_event):
             await on_event({"type": "progress", "stage": "search"})
             await on_event({

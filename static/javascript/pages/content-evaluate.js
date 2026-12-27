@@ -8,7 +8,7 @@
     const meter = document.querySelector("#evaluation-progress-meter");
     const remaining = document.querySelector("#evaluation-remaining");
     const retry = document.querySelector("#retry-evaluation");
-    const next = document.querySelector("#continue-review");
+    const next = document.querySelector("#continue-poster");
     const results = new Map();
     const panels = new Map();
     let panelSequence = 0;
@@ -260,7 +260,7 @@
             stopCountdown();
             terminalEventReceived = true;
             status.textContent = "Poster preparation complete.";
-            completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate. Next, you can review your poster sections.</p>";
+            completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate.</p>";
         } else if (event.type === "progress") {
             processing = {index: event.current};
             status.textContent = `I am reviewing image ${event.current} of ${event.total}.`;
@@ -310,16 +310,16 @@
         }
     }
 
-    async function promptForReview(message) {
+    async function promptToContinue(message) {
         try {
-            await window.wikkit.say(message + '<button data-sends="ok">Continue to Review</button>');
+            await window.wikkit.say(`${message}<button data-sends="ok">${next.textContent}</button>`);
             if (leaving) return;
             await window.wikkit.requestResponse();
-            if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin("/content/review")});
+            if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin(poster.next_page)});
         } catch (error) {
             if (!leaving) {
-                console.error("Wikkit could not continue to poster review", error);
-                status.textContent = "Graphic review complete. Use Continue to Review below.";
+                console.error("Wikkit could not continue to the next page", error);
+                status.textContent = `Graphic review complete. Use ${next.textContent} below.`;
             }
         }
     }
@@ -370,7 +370,7 @@
             }
             if (completionMessage !== null) {
                 next.hidden = false;
-                void promptForReview(completionMessage);
+                void promptToContinue(completionMessage);
             }
         } catch (error) {
             stopCountdown();
@@ -406,7 +406,7 @@
     }
 
     retry.addEventListener("click", () => evaluate());
-    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin("/content/review")));
+    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin(poster.next_page)));
     window.addEventListener("pagehide", () => {
         leaving = true;
         stopCountdown();

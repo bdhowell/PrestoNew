@@ -1,12 +1,11 @@
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
 from lxml import etree, html
 from playwright.sync_api import sync_playwright
 
+import layout
 import posters
-from tests import test_layout
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -26,18 +25,51 @@ class TemplatePreviewTests(unittest.TestCase):
         self.page.goto("http://poster.test/")
         self.page.unroute("http://poster.test/**")
 
+    def test_preview_uses_complementary_theme_colors(self) -> None:
+        document = html.fromstring(layout.render_template_preview("central", "portrait"))
+        for script in document.xpath("//script"):
+            script.getparent().remove(script)
+        for link in document.xpath("//link"):
+            href = link.get("href", "")
+            if link.get("rel") == "stylesheet" and href.startswith("/static/"):
+                style = etree.Element("style")
+                style.text = (ROOT / href.lstrip("/")).read_text()
+                link.getparent().replace(link, style)
+            else:
+                link.getparent().remove(link)
+        self.page.set_content(html.tostring(document, encoding="unicode"))
+
+        for color in ("#2363a5", "#f6e8ac"):
+            with self.subTest(color=color):
+                result = self.page.evaluate("""color => {
+                    document.body.style.setProperty("--palette-color", color);
+                    const reference = document.createElement("div");
+                    reference.style.backgroundColor = `oklch(from ${color} l c calc(h + 180))`;
+                    reference.style.color = `contrast-color(${color})`;
+                    document.body.append(reference);
+                    const expected = getComputedStyle(reference).backgroundColor;
+                    const expectedForeground = getComputedStyle(reference).color;
+                    reference.remove();
+                    return {
+                        actual: getComputedStyle(document.getElementById("poster-content")).backgroundColor,
+                        expected,
+                        title: getComputedStyle(document.getElementById("title")).color,
+                        authors: getComputedStyle(document.getElementById("authors")).color,
+                        expectedForeground,
+                    };
+                }""", color)
+                self.assertNotEqual(result["expected"], "rgba(0, 0, 0, 0)")
+                self.assertEqual(result["actual"], result["expected"])
+                self.assertEqual(result["title"], result["expectedForeground"])
+                self.assertEqual(result["authors"], result["expectedForeground"])
+
     def test_enlarged_preview_labels_wrap_without_horizontal_clipping(self) -> None:
-        routes = test_layout.LayoutRouteTests()
-        routes.setUp()
-        self.addCleanup(routes.doCleanups)
         syllable_wrapped = False
-        for template in posters.TEMPLATES:
-            for width, height in ((48, 36), (36, 48)):
-                with self.subTest(template=template, dimensions=(width, height)):
-                    routes.store.get.return_value = replace(test_layout.DRAFT, width=width, height=height)
-                    response = routes.client.get(f"/layout/template-preview/{template}")
-                    self.assertEqual(response.status_code, 200)
-                    document = html.fromstring(response.text)
+        for template, orientations in posters.TEMPLATES.items():
+            for orientation in orientations:
+                width, height = layout.PREVIEW_SIZES[orientation]
+                with self.subTest(template=template, orientation=orientation):
+                    document = html.fromstring(layout.render_template_preview(template, orientation))
                     for script in document.xpath("//script"):
                         script.getparent().remove(script)
                     for link in document.xpath("//link"):

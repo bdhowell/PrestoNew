@@ -1,7 +1,7 @@
 (() => {
     "use strict";
 
-    const root = document.getElementById("review") || document.getElementById("layout");
+    const root = document.getElementById("layout");
     const status = document.getElementById("content-save-status");
     const pid = Number(root?.dataset.pid);
     const editors = [...document.querySelectorAll("[data-section-alias]")];
@@ -68,10 +68,6 @@
         element.addEventListener("input", () => {
             const state = states.get(element);
             state.dirty = true;
-            const value = element.textContent.trim();
-            const link = element.closest("section[id]")
-                && document.querySelector(`nav[aria-label="Poster sections"] a[href="#${element.closest("section[id]").id}"]`);
-            if (link && value) link.textContent = value;
             clearTimeout(state.timer);
             state.timer = setTimeout(() => {
                 state.timer = null;

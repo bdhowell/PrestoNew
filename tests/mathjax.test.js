@@ -90,7 +90,7 @@ function harness() {
 }
 
 test("math graphics return smoothly on both axes only after five idle seconds", () => {
-    for (const selector of [".graphic-math", ".review-graphic-math", "mjx-container"]) {
+    for (const selector of [".graphic-math", "mjx-container"]) {
         for (const [left, top] of [[120, 80], [120, 0], [0, 80], [-120, 0]]) {
             const h = harness();
             const element = new h.Element(selector);
@@ -128,7 +128,7 @@ test("graphics added later have independent idle timers", () => {
     const first = new h.Element();
     h.scroll(first, 100, 50);
     h.advance(2000);
-    const second = new h.Element(".review-graphic-math");
+    const second = new h.Element("mjx-container");
     h.scroll(second, 20, 30);
     h.advance(3000);
     h.frame(600);
@@ -201,7 +201,7 @@ test("external scrolling during the animation interrupts it", () => {
 
 test("unrelated scrolling and document events are ignored", () => {
     const h = harness();
-    const panel = new h.Element("#review-graphics");
+    const panel = new h.Element("#graphics-grid");
     h.scroll(panel, 100, 50);
     h.dispatch({});
     h.advance(5000);

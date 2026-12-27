@@ -1180,10 +1180,7 @@ class PosterDatabaseTests(unittest.TestCase):
 
         self.assertIn(("qrcode", "https://example.test/old"), asyncio.run(self.store.content(7, pid))[0])
         self.assertTrue(asyncio.run(self.store.save_section(7, pid, "qrcode", "https://example.test/new")))
-        self.assertTrue(asyncio.run(self.store.save_section_if_unchanged(
-            7, pid, "qrcode", "https://example.test/final", "https://example.test/new",
-        )))
-        self.assertIn(("qrcode", "https://example.test/final"), asyncio.run(self.store.content(7, pid))[0])
+        self.assertIn(("qrcode", "https://example.test/new"), asyncio.run(self.store.content(7, pid))[0])
 
     def test_section_alias_persists_without_changing_content(self) -> None:
         pid = self.create("Research")
@@ -1198,18 +1195,21 @@ class PosterDatabaseTests(unittest.TestCase):
         self.assertFalse(asyncio.run(self.store.save_section_alias(7, pid, "results", "Purchased")))
         self.assertEqual(asyncio.run(self.store.section_aliases(7, pid)), {"results": "Outcomes"})
 
-    def test_revision_save_checks_original_and_owner_atomically(self) -> None:
-        pid = self.create("Research")
-        save = self.store.save_section_if_unchanged
-        self.assertTrue(asyncio.run(save(7, pid, "results", "First", None)))
-        self.assertFalse(asyncio.run(save(7, pid, "results", "Stale", None)))
-        self.assertFalse(asyncio.run(save(7, pid, "results", "Stale", "Older")))
-        self.assertFalse(asyncio.run(save(8, pid, "results", "Private", "First")))
-        self.assertTrue(asyncio.run(save(7, pid, "results", "Revised", "First")))
-        self.purchase(pid)
-        self.assertFalse(asyncio.run(save(7, pid, "results", "Purchased", "Revised")))
-        sections, _ = asyncio.run(self.store.content(7, pid))
-        self.assertIn(("results", "Revised"), sections)
+    def test_review_resumption_migration_repoints_only_the_removed_page(self) -> None:
+        migration = (ROOT / "schema/review-resumption-cleanup.sql").read_text()
+        for saved, expected in (
+            ("https://presto.test/content/review?from=template&xyzzy=arpa",
+             "https://presto.test/content/evaluate?from=template&xyzzy=arpa"),
+            ("/content/review", "/content/evaluate"),
+            ("https://presto.test/content/reviews", "https://presto.test/content/reviews"),
+            ("https://presto.test/layout/edit?next=/content/review", "https://presto.test/layout/edit?next=/content/review"),
+            (None, None),
+        ):
+            with self.subTest(saved=saved):
+                pid = self.create("Research")
+                asyncio.run(self.store.set_resumption(7, pid, saved))
+                self.connection.execute(migration)
+                self.assertEqual(asyncio.run(self.store.get(7, pid)).resumption, expected)
 
     def test_fts_tracks_description_sections_authors_and_keyterms(self) -> None:
         pid = self.create("Ocean science")

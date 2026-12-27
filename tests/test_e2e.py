@@ -176,8 +176,8 @@ class AuthorFlowTest(unittest.TestCase):
     def walk_through(self, browser, username: str, email: str, password: str,
                      errors: list[str], expect) -> None:
         """Drive one fresh browser context through the whole authoring flow."""
-        # At Playwright's default 1280x720 the floating Wikkit panel covers the
-        # review page's "Return to poster layout" button, so use a desktop size.
+        # At Playwright's default 1280x720 the floating Wikkit panel can cover
+        # page controls, so use a desktop size.
         context = browser.new_context(base_url=self.base, accept_downloads=True,
                                       viewport={"width": 1920, "height": 1080})
         context.tracing.start(screenshots=True, snapshots=True, sources=True)
@@ -230,12 +230,13 @@ class AuthorFlowTest(unittest.TestCase):
             page.wait_for_url("**/content/evaluate", timeout=10 * MINUTE)
 
             self.step("evaluate graphics (OpenAI)")
-            page.locator("#continue-review").click(timeout=15 * MINUTE)
-            page.wait_for_url("**/content/review")
+            page.locator("#continue-poster").click(timeout=15 * MINUTE)
+            page.wait_for_url(re.compile(r"/content/optimize|/layout/edit"))
 
-            self.step("review sections")
-            page.locator("#review-continue").click()
-            page.wait_for_url("**/layout/edit")
+            if "/content/optimize" in page.url:
+                self.step("optimize the poster")
+                page.locator("#continue-poster").click(timeout=15 * MINUTE)
+                page.wait_for_url("**/layout/edit")
             pid = page.locator("#layout").get_attribute("data-pid")
             self.assertTrue(pid and pid.isdigit(), "The editor has no poster ID")
 

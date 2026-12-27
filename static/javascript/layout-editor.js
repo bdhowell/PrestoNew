@@ -18,18 +18,6 @@
             }
         });
     }
-    const sources = document.getElementById("sources");
-    if (sources) {
-        sources.addEventListener("click", async () => {
-            try {
-                if (window.flushPosterContent) await window.flushPosterContent();
-                window.location.assign("/content/review");
-            } catch (error) {
-                console.error("Could not open poster sections", error);
-                window.wikkit.say("<p>Your poster changes could not be saved. Please try again.</p>");
-            }
-        });
-    }
 
     const dimensions = document.getElementById("dimensions");
     if (dimensions) {

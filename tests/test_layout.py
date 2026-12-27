@@ -227,21 +227,6 @@ class LayoutRouteTests(unittest.TestCase):
             "/layout/content", json={"pid": 12, "section": "results", "content": "Text"},
         ).status_code, 404)
 
-    def test_revision_save_is_conditional_on_original_content(self) -> None:
-        self.store.save_section_if_unchanged.return_value = True
-        data = {"pid": 11, "section": "results", "content": "<p>Revised</p>",
-                "expected": "<p>Original</p>"}
-        self.assertEqual(self.client.post("/layout/content", json=data).status_code, 200)
-        self.store.save_section_if_unchanged.assert_awaited_once_with(
-            7, 11, "results", "<p>Revised</p>", "<p>Original</p>",
-        )
-        self.store.save_section_if_unchanged.return_value = False
-        response = self.client.post("/layout/content", json=data)
-        self.assertEqual(response.status_code, 409)
-        self.assertIn("Copy your edits", response.json()["detail"])
-        data["expected"] = 123
-        self.assertEqual(self.client.post("/layout/content", json=data).status_code, 422)
-
     def test_section_save_rejects_invalid_input_and_cross_origin_requests(self) -> None:
         for data in (
             {"section": "not a section", "content": "text"},
@@ -695,15 +680,53 @@ class LayoutRouteTests(unittest.TestCase):
             '//*[@id="template-selection"]//iframe[@class="template-preview"]',
         )[0]
         self.assertIn("0.75000", preview.get("style"))
-        self.assertEqual(preview.get("src"), "/layout/template-preview/central")
+        self.assertEqual(preview.get("src"), "/layout/template-preview/central/portrait")
         self.assertEqual(preview.get("sandbox"), "allow-scripts allow-same-origin")
         self.assertEqual(
             document.get_element_by_id("template-selection").xpath('.//a[@href]/@href'),
             ["/layout/dimensions?from=editor"],
         )
 
+    def test_template_previews_are_rendered_at_startup_and_only_read_by_requests(self) -> None:
+        import app
+
+        async def start() -> None:
+            async with app.lifespan(app.app):
+                pass
+
+        with (
+            patch.dict(routes.template_previews, clear=True),
+            patch.object(app.SourceFiles, "prepare_directories"),
+        ):
+            self.assertEqual(self.client.get("/layout/template-preview/central/portrait").status_code, 404)
+            asyncio.run(start())
+            self.assertEqual(set(routes.template_previews), {
+                (template, orientation)
+                for template, orientations in posters.TEMPLATES.items() for orientation in orientations
+            })
+            with patch.object(routes, "layout_document", side_effect=AssertionError("Rendered per request")):
+                page = html.fromstring(self.client.get("/layout/template").text)
+                sources = page.xpath('//iframe[@class="template-preview"]/@src')
+                self.assertEqual(len(sources), 3)
+                for source in sources:
+                    response = self.client.get(source)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn("Experiment", response.text)
+            self.store.content.assert_not_awaited()
+            self.balancer.assert_not_awaited()
+
+    def test_template_preview_requires_sign_in_and_a_supported_orientation(self) -> None:
+        routes.prepare_template_previews()
+        for path in ("central/diagonal", "unknown/portrait", "arena/portrait"):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(f"/layout/template-preview/{path}").status_code, 404)
+        self.uid = None
+        response = self.client.get("/layout/template-preview/central/portrait", follow_redirects=False)
+        self.assertEqual((response.status_code, response.headers["location"]), (303, "/account/signin"))
+
     def test_template_preview_uses_the_real_template_markup_and_stylesheet(self) -> None:
-        response = self.client.get("/layout/template-preview/central")
+        routes.prepare_template_previews()
+        response = self.client.get("/layout/template-preview/central/portrait")
         self.assertEqual(response.status_code, 200)
         document = html.fromstring(response.text)
         self.assertTrue(document.xpath(
@@ -713,7 +736,7 @@ class LayoutRouteTests(unittest.TestCase):
             document.xpath('//*[@id="layout"]/*[@data-sections]/@data-sections'),
             ["introduction,methods", "results", "conclusions,citations|acknowledgements|information"],
         )
-        self.assertIn("Experiment", document.get_element_by_id("methods").text_content())
+        self.assertIn("Study design", document.get_element_by_id("methods").text_content())
         self.assertEqual(
             set(document.xpath("//script/@src")),
             {
@@ -732,7 +755,8 @@ class LayoutRouteTests(unittest.TestCase):
         )
 
     def test_template_preview_syllabifies_labels_without_changing_editor_headings(self) -> None:
-        preview = html.fromstring(self.client.get("/layout/template-preview/central").text)
+        routes.prepare_template_previews()
+        preview = html.fromstring(self.client.get("/layout/template-preview/central/portrait").text)
         editor = html.fromstring(self.client.get("/layout/edit").text)
         for section in ("introduction", "methods", "results", "conclusions",
                         "citations", "acknowledgements", "information"):
@@ -742,12 +766,6 @@ class LayoutRouteTests(unittest.TestCase):
                 self.assertIn("\u00ad", label)
                 self.assertEqual(label.replace("\u00ad", ""), original)
                 self.assertNotIn("\u00ad", original)
-        self.store.section_aliases.return_value = {"results": "Custom findings"}
-        preview = html.fromstring(self.client.get("/layout/template-preview/central").text)
-        self.assertEqual(
-            preview.get_element_by_id("results").find('.//div[@class="header"]').text,
-            "Custom findings",
-        )
 
     def test_template_page_cancel_ignores_external_referer(self) -> None:
         document = html.fromstring(self.client.get(
@@ -828,6 +846,9 @@ class LayoutRouteTests(unittest.TestCase):
                 './/span[@class="template-current-label"]',
             )[0].text_content(),
         )
+        preview = current[0].getparent().find('iframe')
+        self.assertEqual(preview.get("src"), "/layout/template-preview/arena/landscape")
+        self.assertIn("1.33333", preview.get("style"))
 
     def test_template_updates_require_matching_orientation_and_preserve_dimensions(self) -> None:
         response = self.client.post(

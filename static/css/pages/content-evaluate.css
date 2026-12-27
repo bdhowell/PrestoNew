@@ -53,7 +53,7 @@ body[data-page="content-evaluate"] > main > h1,
 #evaluation-progress[hidden],
 #graphic-evaluations[hidden],
 #retry-evaluation[hidden],
-#continue-review[hidden] {
+#continue-poster[hidden] {
     display: none;
 }
 

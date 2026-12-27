@@ -533,38 +533,6 @@ def profile_poster(pid:int):
 	}
 ```
 
-## Content Review
-
-Create a new page: `/content/review` that is interposed between `/content/elucidate` and '/conferences/query'
-
-Show each of the sections in a scrollable list for easy navigation and review.
-Give the user the ability to navigate through sections and make adjustments as needed.
-Borrow the text editing interface to support dynamic updates and user interactions for each section.
-Clicking in a section will allow you to edit its content directly.
-
-Sections and the selected draft's uploaded and extracted source graphics appear
-side by side in independently scrollable panes. A narrow vertical divider resizes
-the panes by dragging or with the Left/Right arrow keys (Shift for larger steps).
-Home and End select the 20% and 80% section-width limits. When there are no source
-graphics, the graphics pane displays an explicit empty message.
-Loading these previews uses source identifiers and filenames only, not the
-optional graphic evaluation columns or evaluation results.
-
-After elucidation the review page loads the selected draft's saved sections and
-autosaves edits. Continue waits for outstanding saves before opening
-`/conferences/query`. Failed saves can be retried. Wikkit accepts feedback
-naming exactly one section and shows the current and proposed text for the user
-to accept or reject. Reject leaves the section unchanged; accepting saves the
-revision only if the section has not changed locally or in storage.
-
-Wikki says:
-"""
-Here is my draft of each of the sections of your poster.
-Please take a look at each section and give me feedback or make adjustments as needed.
-When you give me feedback on a particular section, please be sure to include the section name so I know which part you are referring to.
-"""
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 # Asssessing:
 
 #

@@ -30,8 +30,8 @@ written in one transaction. Stale jobs fail with HTTP 409 and save nothing.
 Untouched canonical section text is retained rather than serialized from the
 rendered DOM.
 
-Evaluate leads to `/content/review`. After section edits are saved, Review leads
-to `/content/optimize`, whose streaming `POST /content/optimize/{pid}` calls
+Evaluate leads to `/content/optimize` (or directly to `/layout/edit` when
+`BRIANS_ADVANCED_FEATURES` is `false`), whose streaming `POST /content/optimize/{pid}` calls
 `autoposter()` before opening `/layout/edit`.
 The optional async `on_event` callback reports actual preview, graphic-selection,
 legibility, search and save milestones; `autoposter()` also reports final

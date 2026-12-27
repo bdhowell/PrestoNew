@@ -541,10 +541,6 @@ class AppearanceDialogTests(unittest.IsolatedAsyncioTestCase):
         await self.page.mouse.move(0, 0)
         self.assertEqual(await colors("appearance"), defaults["appearance"])
 
-    async def test_sources_button_redirects_to_content_review(self) -> None:
-        await self.page.locator("#sources").click()
-        await self.page.wait_for_url("https://presto.test/content/review")
-
     async def test_dimensions_button_flushes_and_opens_editor_dimensions(self) -> None:
         await self.page.evaluate(
             "window.flushPosterContent = async () => { sessionStorage.setItem('flushed', 'yes'); }",
@@ -1387,6 +1383,128 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(sizes["panelLeft"], 0, delta=1)
         self.assertAlmostEqual(sizes["panelLeft"], sizes["viewportRight"], delta=1)
         self.assertAlmostEqual(sizes["controlsRight"], self.page.viewport_size["width"], delta=1)
+
+
+class SectionAliasBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_flush_waits_for_edits_made_during_a_save(self) -> None:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            self.addAsyncCleanup(browser.close)
+            page = await browser.new_page()
+            await page.set_content("""<div id="layout" data-pid="11">
+                <div contenteditable="plaintext-only" data-section-alias="results">Results</div>
+                </div><output id="content-save-status"></output>""")
+            await page.evaluate("""() => {
+                window.requests = [];
+                window.fetch = (url, options) => new Promise(resolve => {
+                    const data = JSON.parse(options.body);
+                    window.requests.push({data, finish: () => resolve({
+                        ok: true, json: async () => ({ok: true, alias: data.alias}),
+                    })});
+                });
+            }""")
+            await page.add_script_tag(path=str(ROOT / "static/javascript/section-alias.js"))
+            heading = page.locator("[data-section-alias]")
+            await heading.fill("Findings")
+            await page.wait_for_function("window.requests.length === 1")
+            await heading.fill("Outcomes")
+            await page.evaluate("""() => {
+                window.flushed = false;
+                window.flushPromise = window.sectionAliases.flush().then(() => { window.flushed = true; });
+                window.requests[0].finish();
+            }""")
+            await page.wait_for_function("window.requests.length === 2")
+            self.assertFalse(await page.evaluate("window.flushed"))
+            await page.evaluate("window.requests[1].finish()")
+            await page.evaluate("window.flushPromise")
+            self.assertEqual(await page.evaluate("window.requests.map(item => item.data.alias)"),
+                             ["Findings", "Outcomes"])
+
+    async def test_flush_repeats_pass_when_an_earlier_heading_changes(self) -> None:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            self.addAsyncCleanup(browser.close)
+            page = await browser.new_page()
+            await page.set_content("""<div id="layout" data-pid="11">
+                <div contenteditable="plaintext-only" data-section-alias="results">Results</div>
+                <div contenteditable="plaintext-only" data-section-alias="conclusion">Conclusion</div>
+                </div><output id="content-save-status"></output>""")
+            await page.evaluate("""() => {
+                window.requests = [];
+                window.fetch = (url, options) => new Promise(resolve => {
+                    const data = JSON.parse(options.body);
+                    window.requests.push({data, finish: () => resolve({
+                        ok: true, json: async () => ({ok: true, alias: data.alias}),
+                    })});
+                });
+            }""")
+            await page.add_script_tag(path=str(ROOT / "static/javascript/section-alias.js"))
+            earlier, later = await page.locator("[data-section-alias]").all()
+            await later.fill("Outcome")
+            await page.wait_for_timeout(350)
+            await page.wait_for_function("window.requests.length === 1")
+            await earlier.fill("Findings")
+            await page.evaluate("() => { window.flushPromise = window.sectionAliases.flush(); }")
+            await page.wait_for_function("window.requests.length === 2")
+            await page.evaluate("window.requests[1].finish()")
+            await page.wait_for_timeout(20)
+            await earlier.fill("Study Results")
+            await page.evaluate("window.requests[0].finish()")
+            await page.wait_for_function("window.requests.length === 3")
+            self.assertEqual(await page.evaluate(
+                "window.requests.map(item => item.data.alias)",
+            ), ["Outcome", "Findings", "Study Results"])
+            await page.evaluate("window.requests[2].finish()")
+            await page.evaluate("window.flushPromise")
+
+    async def test_edit_save_validation_and_retry(self) -> None:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            self.addAsyncCleanup(browser.close)
+            page = await browser.new_page()
+            await page.set_content("""
+                <div id="layout" data-pid="11">
+                    <div contenteditable="plaintext-only" data-section-alias="results">Results</div>
+                </div>
+                <output id="content-save-status"></output>
+            """)
+            await page.evaluate("""() => {
+                window.requests = [];
+                window.fail = false;
+                window.fetch = async (url, options) => {
+                    const data = JSON.parse(options.body);
+                    window.requests.push({url, data});
+                    return {ok: !window.fail, json: async () => window.fail
+                        ? {ok: false, detail: 'Save failed'}
+                        : {ok: true, alias: data.alias}};
+                };
+            }""")
+            await page.add_script_tag(path=str(ROOT / "static/javascript/section-alias.js"))
+            heading = page.locator("[data-section-alias]")
+            await heading.fill("  Findings  ")
+            await page.evaluate("window.sectionAliases.flush()")
+            self.assertEqual(await page.evaluate("window.requests"), [{
+                "url": "/layout/section-alias",
+                "data": {"pid": 11, "section": "results", "alias": "Findings"},
+            }])
+            await heading.fill("  ")
+            self.assertFalse(await page.evaluate("""async () => {
+                try { await window.sectionAliases.flush(); return true; }
+                catch { return false; }
+            }"""))
+            self.assertEqual(await heading.get_attribute("aria-invalid"), "true")
+            self.assertEqual(await page.evaluate("window.requests.length"), 1)
+            await heading.fill("Outcomes")
+            await page.evaluate("window.fail = true")
+            self.assertFalse(await page.evaluate("""async () => {
+                try { await window.sectionAliases.flush(); return true; }
+                catch { return false; }
+            }"""))
+            self.assertIn("could not be saved", await page.locator("#content-save-status").inner_text())
+            await page.evaluate("window.fail = false")
+            await page.evaluate("window.sectionAliases.flush()")
+            self.assertEqual(await page.evaluate("window.requests.at(-1).data.alias"), "Outcomes")
+            self.assertIsNone(await heading.get_attribute("aria-invalid"))
 
 
 class SectionFormattingTests(unittest.IsolatedAsyncioTestCase):
