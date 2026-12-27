@@ -36,7 +36,6 @@ async function evaluate(suitableCount, classification = "figure") {
         "#evaluation-summary": node(),
         "#evaluation-panes": node(),
         "#evaluation-preview": node(),
-        "#evaluation-divider": node(),
         "#evaluation-details": node(),
         "#retry-evaluation": node(),
         "#continue-poster": {...node(), textContent: "Continue to Optimization"},

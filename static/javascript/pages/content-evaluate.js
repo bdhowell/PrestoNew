@@ -11,7 +11,6 @@
     const next = document.querySelector("#continue-poster");
     const results = new Map();
     const panels = new Map();
-    let panelSequence = 0;
     let running = false;
     let leaving = false;
     let terminalEventReceived = false;
@@ -31,48 +30,6 @@
         throw error;
     }
     const ratings = ["none", "weakly", "somewhat", "significantly", "highly", "definitively"];
-
-    function setupResizing(panes, divider) {
-        let resizePointer = null;
-        function resizePanes(value) {
-            const share = Math.max(20, Math.min(80, value));
-            panes.style.setProperty("--preview-size", `${share}fr`);
-            panes.style.setProperty("--details-size", `${100 - share}fr`);
-            divider.setAttribute("aria-valuenow", String(Math.round(share)));
-            divider.setAttribute("aria-valuetext", `Graphic ${Math.round(share)}%, details ${100 - Math.round(share)}%`);
-        }
-
-        divider.addEventListener("pointerdown", event => {
-            if (event.button !== 0 || resizePointer !== null) return;
-            resizePointer = event.pointerId;
-            divider.setPointerCapture(event.pointerId);
-            divider.focus();
-            event.preventDefault();
-        });
-        divider.addEventListener("pointermove", event => {
-            if (resizePointer !== event.pointerId) return;
-            const height = panes.clientHeight - divider.offsetHeight;
-            const offset = event.clientY - panes.getBoundingClientRect().top - panes.clientTop
-                - divider.offsetHeight / 2;
-            resizePanes(offset / height * 100);
-        });
-        function finishResize(event) {
-            if (resizePointer !== event.pointerId) return;
-            resizePointer = null;
-            if (divider.hasPointerCapture(event.pointerId)) divider.releasePointerCapture(event.pointerId);
-        }
-        divider.addEventListener("pointerup", finishResize);
-        divider.addEventListener("pointercancel", finishResize);
-        divider.addEventListener("lostpointercapture", finishResize);
-        divider.addEventListener("keydown", event => {
-            if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-            const current = Number(divider.getAttribute("aria-valuenow"));
-            const step = event.shiftKey ? 10 : 1;
-            resizePanes(event.key === "Home" ? 20 : event.key === "End" ? 80
-                : current + (event.key === "ArrowUp" ? -step : step));
-            event.preventDefault();
-        });
-    }
 
     function updateCountdown() {
         const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
@@ -141,25 +98,11 @@
         const summary = element("div", "", "evaluation-metrics");
         const panes = element("div", "", "evaluation-panes");
         const preview = element("div", "", "evaluation-preview");
-        const divider = element("div", "", "evaluation-divider");
         const details = element("div", "", "evaluation-details");
-        const panelId = ++panelSequence;
-        preview.id = `evaluation-preview-${panelId}`;
-        details.id = `evaluation-details-${panelId}`;
         summary.setAttribute("aria-label", "Graphic evaluation summary");
         preview.setAttribute("aria-label", "Evaluated graphic");
         details.setAttribute("aria-label", "Graphic evaluation details");
-        divider.setAttribute("role", "separator");
-        divider.setAttribute("tabindex", "0");
-        divider.setAttribute("aria-orientation", "horizontal");
-        divider.setAttribute("aria-label", "Resize graphic and details");
-        divider.setAttribute("aria-controls", `${preview.id} ${details.id}`);
-        divider.setAttribute("aria-valuemin", "20");
-        divider.setAttribute("aria-valuemax", "80");
-        divider.setAttribute("aria-valuenow", "50");
-        divider.title = "Drag or use arrow keys to resize the graphic and details";
-        setupResizing(panes, divider);
-        panes.append(preview, divider, details);
+        panes.append(preview, details);
         panel.append(summary, panes);
         panels.get(item.source.sid)?.remove();
         panels.set(item.source.sid, panel);
