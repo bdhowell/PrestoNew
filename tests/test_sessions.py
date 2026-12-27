@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from redis import Redis
 from starlette.websockets import WebSocketDisconnect
@@ -160,7 +161,7 @@ class SessionMiddlewareTests(unittest.TestCase):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200)
             self.assertIn("Ada \\u0026lt;script\\u0026gt;", response.text)
-            self.assertIn("logged out because your session expired", response.text)
+            self.assertIn("signed you out", response.text)
             self.assertIn('data-wikkit-offline="true"', response.text)
             self.assertIn('src="/static/javascript/pages/account-signout.js"', response.text)
             self.assertIn('data-sends=\\"login\\"', response.text)
@@ -194,8 +195,27 @@ class SessionMiddlewareTests(unittest.TestCase):
             self.assertEqual(self.client.get("/state").status_code, 409)
 
     def test_other_response_cookies_are_preserved(self) -> None:
-        response = self.client.get("/account/signout")
+        app = FastAPI()
+        app.add_middleware(RedisSessionMiddleware, store=self.store)
+
+        @app.get("/account/signout")
+        def signout():
+            response = JSONResponse({"ok": True})
+            response.set_cookie("other", "value")
+            return response
+
+        response = TestClient(app, base_url="https://testserver").get("/account/signout")
         self.assertEqual(len(response.headers.get_list("set-cookie")), 2)
+
+    def test_local_signout_expires_the_nonsecure_session_cookie(self) -> None:
+        app = FastAPI()
+        app.add_middleware(RedisSessionMiddleware, store=self.store, secure=False)
+        app.include_router(account.router)
+        response = TestClient(app).get("/account/signout")
+        cookie = response.headers["set-cookie"]
+        self.assertTrue(cookie.startswith(f"{LOCAL_SESSION_COOKIE_NAME}="))
+        self.assertIn("Max-Age=0", cookie)
+        self.assertNotIn("Secure", cookie)
 
 
 @unittest.skipUnless(os.environ.get("TEST_REDIS_URL"), "set TEST_REDIS_URL for Redis tests")

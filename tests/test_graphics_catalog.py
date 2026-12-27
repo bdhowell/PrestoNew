@@ -345,7 +345,10 @@ class GraphicsCatalogRouteTests(unittest.TestCase):
             22, "chart.png", complexity=0.8,
         )
         self.sources.graphic_sources.return_value.append(
-            content.GraphicSource(23, "vector.svg", mimetype="image/svg+xml", type="svg")
+            content.GraphicSource(
+                23, "vector.svg", mimetype="image/svg+xml", type="svg",
+                assessments={"results": {"rating": "highly"}},
+            )
         )
         with patch.dict(os.environ, {"IMAGE_COMPLEXITY_THRESHOLD": "0.01"}):
             response = self.client.get("/layout/graphics", params={"pid": 11, "section": "results"})

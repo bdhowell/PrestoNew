@@ -109,9 +109,9 @@ class ContentRouteTests(unittest.TestCase):
         for value in (None, "false", "FaLsE", "true", ""):
             with self.subTest(value=value), patch.dict(os.environ):
                 if value is None:
-                    os.environ.pop("BRIANS_ADVANCED_FEATURES", None)
+                    os.environ.pop("ENABLE_POLO", None)
                 else:
-                    os.environ["BRIANS_ADVANCED_FEATURES"] = value
+                    os.environ["ENABLE_POLO"] = value
                 response = self.client.get("/content/evaluate?from=template")
                 disabled = value is not None and value.lower() == "false"
                 destination = "/layout/edit" if disabled else "/content/optimize"
@@ -1791,6 +1791,12 @@ class SourceStoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(image.size, (96, 48))
             self.assertEqual(image.convert("RGB").getpixel((48, 24)), (255, 0, 0))
 
+    def test_generated_svg_preview_rejects_zero_pixel_dimensions(self) -> None:
+        svg = (b'<svg xmlns="http://www.w3.org/2000/svg" width="0px" height="36px" '
+               b'viewBox="0 0 72 36"/>')
+        with self.assertRaises(source_processing.ProcessingError):
+            source_processing.generated_svg_preview(svg)
+
     @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is required")
     def test_generated_svg_preview_accepts_both_illustration_formats(self) -> None:
         import illustration
@@ -2273,7 +2279,10 @@ class ProcessingTests(unittest.IsolatedAsyncioTestCase):
                     "text": r"x=\frac{1}{2}", "assets": [],
                 }],
             }
-            with patch.dict(os.environ, {"DOCLING_SERVICE_URL": "https://converter.invalid"}), \
+            with patch.dict(os.environ, {
+                    "DOCLING_SERVICE_URL": "https://converter.invalid",
+                    "DOCLING_ENABLE_ENRICHMENT": "true",
+            }), \
                     patch.object(source_processing.docxtractor, "extract_document", return_value=manifest) as convert:
                 result = source_processing.extract("research.pdf", b"%PDF-1.7")
             self.assertEqual(result.text, "Figure 1\n\n\\[E=mc^2\\]\n\n\\[x=\\frac{1}{2}\\]")
@@ -3411,8 +3420,8 @@ class ContentDatabaseTests(unittest.TestCase):
                 (pid, str(path)),
             ).fetchone()[0]
             self.connection.execute(
-                "INSERT INTO section (pid, which, content) VALUES "
-                "(%s, 'materials and methods', 'Methods'), (%s, 'results', 'Results')",
+                "INSERT INTO section (pid, which, content, updated) VALUES "
+                "(%s, 'materials and methods', 'Methods', now()), (%s, 'results', 'Results', now())",
                 (pid, pid),
             )
             graphics = asyncio.run(self.store.evaluation_sources(7, pid))

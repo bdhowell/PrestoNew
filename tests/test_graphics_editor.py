@@ -886,7 +886,7 @@ class GraphicsEditorTests(unittest.IsolatedAsyncioTestCase):
             #poster-canvas { transform: scale(0.75); transform-origin: top left; }
             [data-section="results"] { width: 500px; height: 600px; padding: 0; }
         """)
-        for placement, maximum in (("center", 436), ("left", 468)):
+        for placement, maximum in (("center", 436), ("left", 404)):
             with self.subTest(placement=placement):
                 await self.page.locator('[data-section="results"]').evaluate("""(editor, placement) => {
                     editor.innerHTML = `<span class="graphic" data-sid="22" data-type="png"

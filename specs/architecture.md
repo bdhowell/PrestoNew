@@ -995,7 +995,7 @@ As each item is uploaded and added to the database, display it in the #items-lis
   (`source.usable = false`), including cached and pre-screened results; suitable graphics retain
   their existing usability flag.
   The results page groups uploaded before extracted graphics and continues to
-  `/content/optimize`, or to `/layout/edit` when `BRIANS_ADVANCED_FEATURES` is
+  `/content/optimize`, or to `/layout/edit` when `ENABLE_POLO` is
   `false`, including when no eligible graphics exist.
 - While the POST is pending, the browser chooses a new random delay in the
   inclusive 15–30-second range and a random Wikkit message from the list below.

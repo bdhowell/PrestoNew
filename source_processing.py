@@ -378,6 +378,16 @@ def generated_svg_preview(data: bytes) -> tuple[int, int, bytes]:
             ):
                 raise ValueError("External SVG references are not supported.")
         width, height = svg_dimensions(data)
+        pixel_dimensions = [
+            re.fullmatch(r"\s*(\d+(?:\.\d+)?)px\s*", root.get(name, ""))
+            for name in ("width", "height")
+        ]
+        if pixel_dimensions[0] is not None and pixel_dimensions[1] is not None:
+            pixel_width = float(pixel_dimensions[0].group(1))
+            pixel_height = float(pixel_dimensions[1].group(1))
+            if not all(math.isfinite(value) and value > 0 for value in (pixel_width, pixel_height)):
+                raise ProcessingError("The generated SVG has invalid pixel dimensions.")
+            width, height = math.ceil(pixel_width), math.ceil(pixel_height)
         ratio = min(1.0, 2048 / max(width, height))
         preview = subprocess.run(
             ["rsvg-convert", "--format", "png", "--width", str(max(1, round(width * ratio))),
