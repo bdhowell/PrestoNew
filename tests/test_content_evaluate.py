@@ -224,7 +224,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(result["gap"], -1)
             self.assertAlmostEqual(result["actual"], result["target"], delta=2)
 
-    async def test_live_progress_and_resizable_results(self) -> None:
+    async def test_live_progress_and_results(self) -> None:
         await self.page.set_content(EVALUATION_MARKUP)
         await self.page.evaluate("""() => {
             document.body.classList.add('wikkit-page');
@@ -283,18 +283,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator(".evaluation-preview img").first.get_attribute("src"), "/content/1/image")
         self.assertIn("Details for 1.", await self.page.locator(".evaluation-details").first.inner_text())
 
-        divider = self.page.locator(".evaluation-divider").first
-        await divider.focus()
-        await self.page.keyboard.press("Shift+ArrowDown")
-        self.assertEqual(await divider.get_attribute("aria-valuenow"), "60")
-        await divider.scroll_into_view_if_needed()
-        box = await divider.bounding_box()
-        await self.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-        await self.page.mouse.down()
-        await self.page.mouse.move(box["x"] + box["width"] / 2, box["y"] - 50)
-        await self.page.mouse.up()
-        resized = await divider.get_attribute("aria-valuenow")
-        self.assertLess(int(resized), 60)
+        self.assertEqual(await self.page.locator(".evaluation-panes").first.locator(":scope > *").count(), 2)
 
         await self.page.clock.run_for(1000)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
@@ -311,7 +300,6 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             ["/content/2/image", "/content/1/image", "/content/99/image"])
         self.assertIn("Details for 2.", await self.page.locator(".evaluation-details").nth(0).inner_text())
         self.assertIn("Details for 1.", await self.page.locator(".evaluation-details").nth(1).inner_text())
-        self.assertEqual(await self.page.locator(".evaluation-divider").nth(1).get_attribute("aria-valuenow"), resized)
         await emit(result(1))
         await self.page.wait_for_function(
             "document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/1/image'")
@@ -530,7 +518,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
                             "limitations": [], "suggested_improvements": [],
                         },
                         "results": {
-                            "rating": "highly", "explanation": "", "supported_elements": [],
+                            "rating": "highly", "explanation": "Detailed results. " * 200, "supported_elements": [],
                             "limitations": [], "suggested_improvements": [],
                         },
                     },
@@ -548,6 +536,48 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         """), await self.page.locator(".graphic-evaluation").evaluate("""parent =>
             getComputedStyle(parent).font
         """))
+        sizes = await self.page.locator(".evaluation-panes").evaluate("""panes => {
+            const preview = panes.querySelector('.evaluation-preview');
+            const details = panes.querySelector('.evaluation-details');
+            const table = preview.querySelector('table');
+            const padding = parseFloat(getComputedStyle(preview).paddingTop)
+                + parseFloat(getComputedStyle(preview).paddingBottom);
+            return {preview: preview.offsetHeight, table: table.offsetHeight,
+                details: details.offsetHeight, padding};
+        }""")
+        self.assertAlmostEqual(sizes["preview"], sizes["table"] + sizes["padding"], delta=1)
+        self.assertGreater(sizes["details"], sizes["preview"])
+        await self.page.locator(".graphic-table table").evaluate(
+            "(table, height) => table.style.height = `${height}px`", sizes["details"] + 200)
+        self.assertEqual(await self.page.locator(".evaluation-details").evaluate(
+            "details => details.offsetHeight"), sizes["details"])
+
+        await self.page.locator(".evaluation-preview").evaluate("""async preview => {
+            const image = new Image();
+            image.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"></svg>';
+            await image.decode();
+            preview.replaceChildren(image);
+        }""")
+        image_sizes = await self.page.locator(".evaluation-preview").evaluate("""preview => {
+            const image = preview.querySelector('img');
+            return {preview: preview.offsetHeight, width: image.offsetWidth, height: image.offsetHeight};
+        }""")
+        self.assertAlmostEqual(image_sizes["height"], image_sizes["width"] / 2, delta=1)
+        self.assertAlmostEqual(image_sizes["preview"], image_sizes["height"] + sizes["padding"], delta=1)
+        self.assertEqual(await self.page.locator(".evaluation-details").evaluate(
+            "details => details.offsetHeight"), sizes["details"])
+        short_sizes = await self.page.locator(".evaluation-panes").evaluate("""panes => {
+            const preview = panes.querySelector('.evaluation-preview');
+            const details = panes.querySelector('.evaluation-details');
+            preview.innerHTML = '<table><tr><td>Short table</td></tr></table>';
+            details.innerHTML = '<div>Brief details.</div>';
+            return {
+                preview: preview.offsetHeight, table: preview.firstElementChild.offsetHeight,
+                details: details.offsetHeight, content: details.firstElementChild.offsetHeight,
+            };
+        }""")
+        self.assertAlmostEqual(short_sizes["preview"], short_sizes["table"] + sizes["padding"], delta=1)
+        self.assertAlmostEqual(short_sizes["details"], short_sizes["content"] + sizes["padding"], delta=1)
 
     async def test_already_evaluated_graphics_offer_optimization(self) -> None:
         await self.load_page([
