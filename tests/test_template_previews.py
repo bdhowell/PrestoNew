@@ -123,34 +123,111 @@ class TemplatePreviewTests(unittest.TestCase):
 
         def save(route) -> None:
             posted.append(route.request.post_data_json)
-            route.fulfill(json={"ok": True, "redirect": "/content/upload"})
+            if len(posted) == 1:
+                route.fulfill(status=503, json={"detail": "Template save failed."})
+            else:
+                route.fulfill(json={"ok": True, "redirect": "/content/upload"})
 
         self.page.route("**/layout/template", save)
         self.page.route("**/content/upload", lambda route: route.fulfill(body="Upload"))
         self.page.set_content("""
             <section id="template-selection" data-pid="11" data-from-dimensions="true">
-                <button data-template="central" data-available="true" aria-pressed="false">Central</button>
+                <div class="template-card">
+                    <div class="template-preview"></div>
+                    <button class="template-card-select" data-template="central"
+                            data-available="true" aria-pressed="false">Central</button>
+                </div>
+                <div class="template-card">
+                    <div class="template-preview"></div>
+                    <button class="template-card-select" data-template="vertical"
+                            data-available="true" aria-pressed="false">Vertical</button>
+                </div>
                 <p id="template-selection-status"></p>
-                <button id="template-selection-continue" disabled>Continue</button>
+                <template id="template-selection-chat-action">
+                    <button id="template-selection-continue" class="action"
+                            data-does="continue-template-selection" disabled>Content</button>
+                </template>
             </section>
         """)
+        self.page.evaluate("""() => {
+            document.body.dataset.wikkitOffline = "true";
+            document.body.classList.add("wikkit-page");
+        }""")
+        self.page.add_style_tag(path=str(ROOT / "static/css/pages/layout-template-select.css"))
+        self.page.add_script_tag(path=str(ROOT / "static/javascript/wikkit.js"))
+        self.page.evaluate("window.wikkit = connect(() => {})")
         self.page.add_script_tag(path=str(ROOT / "static/javascript/pages/layout-template-select.js"))
 
-        continue_button = self.page.locator("#template-selection-continue")
-        self.assertTrue(continue_button.is_disabled())
+        continue_button = self.page.locator("#chatlog #template-selection-continue")
+        self.assertEqual(continue_button.count(), 0)
+        self.assertEqual(self.page.locator("#template-selection #template-selection-continue").count(), 0)
+        cards = self.page.locator(".template-card")
+        background = cards.nth(0).evaluate("el => getComputedStyle(el).backgroundColor")
+        border = cards.nth(0).locator(".template-preview").evaluate("el => getComputedStyle(el).borderWidth")
         self.page.get_by_role("button", name="Central").click()
+        continue_button.wait_for()
+        self.assertEqual(continue_button.inner_text(), "Content")
+        self.assertTrue(continue_button.is_enabled())
         self.assertEqual(posted, [])
         self.assertEqual(
             self.page.get_by_role("button", name="Central").get_attribute("aria-pressed"),
             "true",
         )
+        self.assertNotEqual(cards.nth(0).evaluate("el => getComputedStyle(el).backgroundColor"), background)
+        self.assertEqual(cards.nth(0).locator(".template-preview").evaluate(
+            "el => getComputedStyle(el).borderWidth",
+        ), border)
+        self.page.get_by_role("button", name="Vertical").click()
+        self.assertEqual(continue_button.count(), 1)
+        self.assertEqual(cards.nth(0).evaluate("el => getComputedStyle(el).backgroundColor"), background)
+        self.assertNotEqual(cards.nth(1).evaluate("el => getComputedStyle(el).backgroundColor"), background)
+        continue_button.click()
+        self.page.get_by_text("Template save failed.").wait_for()
+        self.assertTrue(continue_button.is_enabled())
+        self.page.get_by_role("button", name="Central").click()
         continue_button.click()
         self.page.wait_for_url("**/content/upload")
-        self.assertEqual(posted, [{
-            "pid": 11,
-            "template": "central",
-            "from_dimensions": True,
-        }])
+        self.assertEqual(posted, [
+            {"pid": 11, "template": "vertical", "from_dimensions": True},
+            {"pid": 11, "template": "central", "from_dimensions": True},
+        ])
+
+    def test_changing_selection_while_wikkit_is_busy_shows_one_action(self) -> None:
+        self.page.set_content("""
+            <section id="template-selection" data-pid="11" data-from-dimensions="true">
+                <button data-template="central" data-available="true" aria-pressed="false">Central</button>
+                <button data-template="vertical" data-available="true" aria-pressed="false">Vertical</button>
+                <p id="template-selection-status"></p>
+                <template id="template-selection-chat-action">
+                    <button id="template-selection-continue" disabled>Content</button>
+                </template>
+            </section>
+            <div id="chatlog"></div>
+        """)
+        self.page.evaluate("""() => {
+            window.registerWikkitCommands = () => {};
+            window.sayCalls = 0;
+            window.wikkit = {say: html => {
+                window.sayCalls++;
+                return new Promise(resolve => {
+                    window.showTemplateAction = () => {
+                        document.getElementById("chatlog").innerHTML = html;
+                        resolve();
+                    };
+                });
+            }};
+        }""")
+        self.page.add_script_tag(path=str(ROOT / "static/javascript/pages/layout-template-select.js"))
+        self.page.get_by_role("button", name="Central").click()
+        self.page.get_by_role("button", name="Vertical").click()
+        self.assertEqual(self.page.evaluate("window.sayCalls"), 1)
+        self.assertEqual(self.page.locator("#chatlog button").count(), 0)
+        self.page.evaluate("window.showTemplateAction()")
+        self.page.wait_for_function(
+            "!document.getElementById('template-selection-continue').disabled",
+        )
+        self.assertEqual(self.page.locator("#chatlog button").count(), 1)
+        self.assertEqual(self.page.get_by_role("button", name="Vertical").get_attribute("aria-pressed"), "true")
 
     def test_selection_can_change_and_retry_after_failed_save(self) -> None:
         posted = []
@@ -166,16 +243,18 @@ class TemplatePreviewTests(unittest.TestCase):
         self.page.route("**/layout/edit", lambda route: route.fulfill(body="Poster"))
         self.page.set_content("""
             <section id="template-selection" data-pid="11" data-from-dimensions="false">
-                <button data-template="central" data-available="true" aria-pressed="true">Central</button>
+                <button data-template="central" data-available="true" aria-pressed="false">Central</button>
                 <button data-template="vertical" data-available="true" aria-pressed="false">Vertical</button>
                 <button data-template="arena" data-available="false" aria-pressed="false" disabled>Arena</button>
                 <p id="template-selection-status"></p>
-                <button id="template-selection-continue">Return</button>
+                <button id="template-selection-continue" disabled>Return</button>
             </section>
         """)
         self.page.add_script_tag(path=str(ROOT / "static/javascript/pages/layout-template-select.js"))
 
         continue_button = self.page.locator("#template-selection-continue")
+        self.assertTrue(continue_button.is_disabled())
+        self.page.get_by_role("button", name="Central").click()
         continue_button.click()
         self.page.get_by_text("Template save failed.").wait_for()
         self.assertTrue(continue_button.is_enabled())

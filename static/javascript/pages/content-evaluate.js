@@ -8,7 +8,6 @@
     const meter = document.querySelector("#evaluation-progress-meter");
     const remaining = document.querySelector("#evaluation-remaining");
     const retry = document.querySelector("#retry-evaluation");
-    const next = document.querySelector("#continue-poster");
     const results = new Map();
     const panels = new Map();
     let running = false;
@@ -255,14 +254,15 @@
 
     async function promptToContinue(message) {
         try {
-            await window.wikkit.say(`${message}<button data-sends="ok">${next.textContent}</button>`);
+            await window.wikkit.say(`${message}<button data-sends="ok">${poster.continue_label}</button>`);
             if (leaving) return;
             await window.wikkit.requestResponse();
             if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin(poster.next_page)});
         } catch (error) {
             if (!leaving) {
                 console.error("Wikkit could not continue to the next page", error);
-                status.textContent = `Graphic review complete. Use ${next.textContent} below.`;
+                status.textContent = "Graphic review complete, but Wikkit could not continue. Please try again.";
+                retry.hidden = false;
             }
         }
     }
@@ -271,7 +271,6 @@
         if (running) return;
         running = true;
         retry.hidden = true;
-        next.hidden = true;
         terminalEventReceived = false;
         completionMessage = null;
         controller = new AbortController();
@@ -312,7 +311,6 @@
                 throw new EvaluationInterruptedError("Evaluation connection ended without a completion event.");
             }
             if (completionMessage !== null) {
-                next.hidden = false;
                 void promptToContinue(completionMessage);
             }
         } catch (error) {
@@ -349,7 +347,6 @@
     }
 
     retry.addEventListener("click", () => evaluate());
-    next.addEventListener("click", () => window.location.assign(preserveTemplateOrigin(poster.next_page)));
     window.addEventListener("pagehide", () => {
         leaving = true;
         stopCountdown();

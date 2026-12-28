@@ -4,8 +4,10 @@
     const input = document.querySelector("#source-files");
     const status = document.querySelector("#upload-status");
     const rows = document.querySelector("#items-list tbody");
-    const finish = document.querySelector("#finish-upload");
+    const finishPrompt = JSON.parse(document.querySelector("#finish-prompt").textContent);
     const itemsById = new Map();
+    let hasFinishPrompt = rows.querySelector("tr") !== null;
+    let finishRequestedWhileUploading = false;
     let active = 0;
     let succeeded = 0;
     let failed = 0;
@@ -66,11 +68,14 @@
     async function finished() {
         if (active || finishing) {
             status.textContent = "Please wait for the current uploads to finish.";
+            if (active) {
+                finishRequestedWhileUploading = true;
+            }
             return;
         }
         finishing = true;
         input.disabled = true;
-        finish.disabled = true;
+        let redirected = false;
         try {
             const response = await fetch("/content/finished", {
                 method: "POST", credentials: "same-origin",
@@ -85,7 +90,8 @@
                 throw new Error(reply.detail ?? "Your content could not be checked.");
             }
             if (reply.ok && reply.redirect) {
-                window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin(reply.redirect)});
+                await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin(reply.redirect)});
+                redirected = true;
             }
         } catch (error) {
             console.error("Upload completion failed", error);
@@ -93,11 +99,12 @@
         } finally {
             finishing = false;
             input.disabled = false;
-            finish.disabled = active > 0;
+            if (!redirected && hasFinishPrompt) {
+                window.wikkit.say(finishPrompt);
+            }
         }
     }
 
-    finish.addEventListener("click", finished);
     window.registerWikkitCommands({
         commands: {"finished-uploading": {does: finished}},
     });
@@ -108,10 +115,8 @@
             return;
         }
         active += files.length;
-        finish.disabled = true;
         function updateStatus() {
             status.textContent = `${active} uploading; ${succeeded} uploaded; ${failed} failed.`;
-            finish.disabled = active > 0;
         }
         updateStatus();
         await Promise.all(files.map(async (file) => {
@@ -145,6 +150,11 @@
             } finally {
                 active -= 1;
                 updateStatus();
+                if (!active && ((!hasFinishPrompt && succeeded) || (hasFinishPrompt && finishRequestedWhileUploading))) {
+                    hasFinishPrompt = true;
+                    finishRequestedWhileUploading = false;
+                    window.wikkit.say(finishPrompt);
+                }
             }
         }));
     }

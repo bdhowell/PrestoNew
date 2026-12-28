@@ -29,3 +29,8 @@
 .centered-text {
     text-align: center;
 }
+
+#chatlog .finish-upload-action {
+    display: block;
+    margin-inline: auto;
+}

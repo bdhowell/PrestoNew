@@ -40,9 +40,8 @@
     outline-offset: 3px;
 }
 
-.template-card:has(.template-card-select[aria-pressed="true"]) .template-preview,
-.template-card:has(.template-card-select.current-template[data-available="false"]) .template-preview {
-    border-width: 4px;
+.wikkit-page .template-card:has(.template-card-select[aria-pressed="true"]) {
+    background: #e6def9;
 }
 
 .wikkit-page .template-card-select {
@@ -93,7 +92,7 @@
     display: none;
 }
 
-#template-selection-continue {
+.template-selection-actions > #template-selection-continue {
     position: relative;
     top: -8px;
     min-width: 0;

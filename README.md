@@ -132,13 +132,15 @@ right; active auto-fit requests may need to be retried.
 
 On the dimensions page, choose units and orientation to browse sizes from
 `stipulations/sizes.json`. Metric sizes are also available in millimeters
-(10 mm per cm). Select a size to save it, or enter height x width in Wikkit.
-Dimensions are checked against the poster and conference rules.
+(10 mm per cm). Select a size or set the conference maximum, then use Continue
+in Wikkit's log to proceed to template selection. You can also enter height x
+width in Wikkit. Dimensions are checked against the poster and conference rules.
 From the editor's Dimensions button, the page outlines the current size, units,
 and orientation, including square sizes, and offers Return to Poster on the page
 and in Wikkit. A successful change returns to the editor; the setup flow continues
-to content upload. On the template page, select a design and use Continue or
-Return to save it and proceed.
+to content upload. On the template page, no design is selected initially.
+Select one to reveal Content in Wikkit's log, or use Return on the page when
+editing, to save it and proceed.
 Template previews show sample content at a standard size for the poster's
 orientation. They are rendered once at server start-up, so restart the server after
 changing a layout template. Section labels are enlarged and use discretionary soft

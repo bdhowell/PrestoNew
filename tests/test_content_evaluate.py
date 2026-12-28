@@ -17,7 +17,7 @@ EVALUATION_MARKUP = """
     <main>
     <img class="wizard-banner" width="2400" height="400" alt="Wikkit examining a diagram">
     <h1>Evaluating your graphics</h1>
-    <script id="evaluation-poster" type="application/json">{"pid":11,"next_page":"/content/optimize"}</script>
+    <script id="evaluation-poster" type="application/json">{"pid":11,"next_page":"/content/optimize","continue_label":"Continue to Optimization"}</script>
     <p id="evaluation-status"></p>
     <div id="evaluation-progress" hidden>
         <progress id="evaluation-progress-meter" aria-label="Graphics evaluated"></progress>
@@ -26,7 +26,6 @@ EVALUATION_MARKUP = """
     <div id="graphic-evaluations" tabindex="0" role="region" aria-label="Graphic evaluations" hidden></div>
     <div class="evaluation-actions">
         <button id="retry-evaluation" hidden>Try Again</button>
-        <button id="continue-poster" data-sends="ok" hidden>Continue to Optimization</button>
     </div>
     </main>
 """
@@ -40,8 +39,13 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(browser.close)
         self.page = await browser.new_page()
 
-    async def load_page(self, events: list[dict[str, object]]) -> None:
-        await self.page.set_content(EVALUATION_MARKUP)
+    async def load_page(self, events: list[dict[str, object]], *, poster: bool = False) -> None:
+        markup = EVALUATION_MARKUP
+        if poster:
+            markup = markup.replace("/content/optimize", "/layout/edit").replace(
+                "Continue to Optimization", "Continue to Poster",
+            )
+        await self.page.set_content(markup)
         await self.page.evaluate("""() => {
             document.body.classList.add('wikkit-page');
             document.body.dataset.page = 'content-evaluate';
@@ -54,7 +58,20 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             window.commands = [];
             window.requestCount = 0;
             window.wikkit = {
-                say: message => { messages.push(message); return Promise.resolve(); },
+                say: message => {
+                    messages.push(message);
+                    let log = document.getElementById('chatlog');
+                    if (!log) {
+                        log = document.createElement('div');
+                        log.id = 'chatlog';
+                        log.style.position = 'fixed';
+                        log.style.top = '0';
+                        log.style.right = '0';
+                        document.body.append(log);
+                    }
+                    log.insertAdjacentHTML('beforeend', message);
+                    return Promise.resolve();
+                },
                 execute: command => commands.push(command),
                 requestResponse: () => new Promise(resolve => { window.answerWikkit = resolve; }),
             };
@@ -112,7 +129,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             result(11, "uploaded", "uploaded.png", "weakly", "significantly"),
             {"type": "complete"},
         ])
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
 
         self.assertEqual(await self.page.evaluate("request"), {
             "url": "/content/evaluate/11", "method": "POST", "body": "{}",
@@ -131,9 +148,9 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertEqual(await self.page.locator("#evaluation-status").text_content(),
                          "Graphic review complete: one suitable and one not suitable.")
-        self.assertFalse(await self.page.locator("#continue-poster").is_hidden())
+        self.assertEqual(await self.page.locator("main #continue-poster").count(), 0)
         self.assertEqual(await self.page.evaluate("commands"), [])
-        self.assertIn("graphic one of two.", await self.page.evaluate("messages.join(' ')"))
+        self.assertNotIn("graphic one of two.", await self.page.evaluate("messages.join(' ')"))
         self.assertIn("reviewing two graphics", await self.page.evaluate("messages.join(' ')"))
         self.assertIn("predicting zero point seven minutes", await self.page.evaluate("messages.join(' ')"))
         for width, height, chat_open in ((1280, 800, False), (375, 800, False), (375, 800, True),
@@ -185,15 +202,6 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
                     const root = document.scrollingElement;
                     return [root.scrollWidth - root.clientWidth, root.scrollHeight - root.clientHeight];
                 }"""), [0, 0])
-                action = await self.page.locator("#continue-poster").evaluate("""button => {
-                    const box = button.getBoundingClientRect();
-                    const main = button.closest('main').getBoundingClientRect();
-                    return {top: box.top, bottom: box.bottom, right: box.right,
-                        mainBottom: main.bottom, mainRight: main.right};
-                }""")
-                self.assertGreaterEqual(action["top"], 0, action)
-                self.assertLessEqual(action["bottom"], action["mainBottom"], action)
-                self.assertLessEqual(action["right"], action["mainRight"], action)
                 self.assertGreater(await self.page.locator("#graphic-evaluations").evaluate(
                     "panel => panel.clientHeight"), 50)
                 self.assertEqual(await self.page.locator("main").evaluate(
@@ -225,7 +233,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(result["gap"], -1)
             self.assertAlmostEqual(result["actual"], result["target"], delta=2)
 
-    async def test_live_progress_and_results(self) -> None:
+    async def test_live_countdown_and_results(self) -> None:
         await self.page.set_content(EVALUATION_MARKUP)
         await self.page.evaluate("""() => {
             document.body.classList.add('wikkit-page');
@@ -269,7 +277,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await emit(result(99))
         await emit({"type": "progress", "current": 1, "total": 2, "current_word": "one", "total_word": "two"})
         await self.page.wait_for_function("document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/99/image'")
-        self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "I am reviewing image 1 of 2.")
+        self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "Preparing to evaluate 2 graphics.")
         self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 0)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
                          "(00:40 estimated remaining)")
@@ -277,10 +285,9 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
                          "(00:37 estimated remaining)")
         await emit(result(1))
-        await self.page.wait_for_function("document.querySelector('#evaluation-progress-meter').value === 1")
-        estimate = int((await self.page.locator("#evaluation-remaining").text_content()).split()[0][4:])
-        self.assertIn(estimate, (3, 4))
-        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 1)
+        await self.page.wait_for_function(
+            "document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/1/image'")
+        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 0)
         self.assertEqual(await self.page.locator(".evaluation-preview img").first.get_attribute("src"), "/content/1/image")
         self.assertIn("Details for 1.", await self.page.locator(".evaluation-details").first.inner_text())
 
@@ -288,14 +295,16 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
 
         await self.page.clock.run_for(1000)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
-                         f"(00:{estimate - 1:02d} estimated remaining)")
+                         "(00:36 estimated remaining)")
         await emit({"type": "progress", "current": 2, "total": 2, "current_word": "two", "total_word": "two"})
-        self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "I am reviewing image 2 of 2.")
+        self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "Preparing to evaluate 2 graphics.")
         await self.page.clock.run_for(2000)
         await emit(result(2))
-        await self.page.wait_for_function("document.querySelector('#evaluation-progress-meter').value === 2")
+        await self.page.wait_for_function(
+            "document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/2/image'")
+        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 0)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
-                         "(00:00 estimated remaining)")
+                         "(00:34 estimated remaining)")
         self.assertEqual(await self.page.locator(".evaluation-preview img").evaluate_all(
             "images => images.map(image => image.getAttribute('src'))"),
             ["/content/2/image", "/content/1/image", "/content/99/image"])
@@ -307,7 +316,9 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator(".graphic-evaluation").count(), 3)
         await emit({"type": "complete"})
         await self.page.evaluate("window.finish()")
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.wait_for_function(
+            "document.querySelector('#evaluation-status').textContent.startsWith('Graphic review complete:')"
+        )
 
     async def test_countdown_has_stable_meter_width_across_time_changes(self) -> None:
         await self.page.set_content(EVALUATION_MARKUP)
@@ -393,7 +404,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             },
             {"type": "complete"},
         ])
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         self.assertEqual(await self.page.locator(".evaluation-verdict").text_content(),
                          "Not suitable for the poster.")
         self.assertIn(
@@ -425,7 +436,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             },
             {"type": "complete"},
         ])
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         self.assertEqual(await self.page.locator(".evaluation-verdict").text_content(),
                          "Not suitable for the poster.")
         self.assertIn(
@@ -585,7 +596,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             {"type": "start", "total": 0, "uploaded": 0, "extracted": 0},
             {"type": "already-evaluated"},
         ])
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         self.assertEqual(await self.page.evaluate("commands"), [])
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
         self.assertIn('data-sends="ok">Continue to Optimization</button>', await self.page.evaluate("messages.join(' ')"))
@@ -593,7 +604,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_graphics_offers_optimization(self) -> None:
         await self.load_page([{"type": "start", "total": 0, "uploaded": 0, "extracted": 0},
                               {"type": "empty"}])
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         self.assertIn("I didn&rsquo;t find any graphics", await self.page.evaluate("messages.join(' ')"))
         self.assertNotIn("Imagio", await self.page.evaluate("messages.join(' ')"))
         self.assertEqual(await self.page.evaluate("commands"), [])
@@ -610,7 +621,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
                 JSON.stringify({type: 'already-evaluated'}) + '\\n',
             );
         }""")
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         self.assertEqual(await self.page.evaluate("commands"), [])
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
 
@@ -623,7 +634,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Please try again; completed evaluations have been saved.", message)
         self.assertNotIn("stream", message)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(), "(estimate paused)")
-        self.assertTrue(await self.page.locator("#continue-poster").is_hidden())
+        self.assertEqual(await self.page.locator('#chatlog button[data-sends="ok"]').count(), 0)
         self.assertEqual(await self.page.evaluate("commands"), [])
         await self.page.evaluate("""() => {
             window.fetch = async () => new Response(
@@ -631,14 +642,14 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             );
         }""")
         await self.page.locator("#retry-evaluation").click()
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
 
     async def test_completion_waits_for_wikkit_response_before_continuing(self) -> None:
         await self.load_page([{"type": "complete"}])
         await self.page.wait_for_function("typeof window.answerWikkit === 'function'")
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
-        self.assertTrue(await self.page.locator("#continue-poster").is_visible())
+        self.assertEqual(await self.page.locator("main #continue-poster").count(), 0)
         self.assertEqual(await self.page.evaluate("commands"), [])
         self.assertIn('<button data-sends="ok">Continue to Optimization</button>',
                       await self.page.evaluate("messages.join(' ')"))
@@ -648,34 +659,41 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             {"does": "redirect", "payload": "/content/optimize"},
         ])
 
+    async def test_wikkit_continues_to_poster_when_optimization_is_disabled(self) -> None:
+        await self.load_page([{"type": "complete"}], poster=True)
+        button = self.page.locator('#chatlog button[data-sends="ok"]')
+        await button.wait_for(state="visible")
+        self.assertEqual(await button.text_content(), "Continue to Poster")
+        self.assertEqual(await self.page.locator("main button").count(), 1)
+        await self.page.evaluate("window.answerWikkit('ok')")
+        await self.page.wait_for_function("commands.length === 1")
+        self.assertEqual(await self.page.evaluate("commands"), [
+            {"does": "redirect", "payload": "/layout/edit"},
+        ])
+
     async def test_wikkit_continues_with_template_origin(self) -> None:
         await self.page.route("https://evaluate.test/**", lambda route: route.fulfill(body=""))
         await self.page.goto("https://evaluate.test/content/evaluate?from=template")
         await self.load_page([{"type": "already-evaluated"}])
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         await self.page.evaluate("window.answerWikkit('ok')")
         await self.page.wait_for_function("commands.length === 1")
         self.assertEqual(await self.page.evaluate("commands"), [
             {"does": "redirect", "payload": "/content/optimize?from=template"},
         ])
 
-    async def test_page_button_continues_to_optimization(self) -> None:
-        await self.page.route("https://evaluate.test/**", lambda route: route.fulfill(body="Optimize"))
-        await self.page.goto("https://evaluate.test/")
-        await self.load_page([{"type": "complete"}])
-        await self.page.locator("#continue-poster").click()
-        await self.page.wait_for_url("https://evaluate.test/content/optimize")
-
     async def test_processing_error_shows_retry_but_not_continue(self) -> None:
         await self.load_page([{"type": "error", "detail": "A graphic could not be evaluated."}])
         await self.page.locator("#retry-evaluation").wait_for(state="visible")
-        self.assertTrue(await self.page.locator("#continue-poster").is_hidden())
+        self.assertEqual(await self.page.locator('#chatlog button[data-sends="ok"]').count(), 0)
         self.assertEqual(await self.page.evaluate("commands"), [])
 
     async def test_real_wikkit_button_waits_for_success_and_continues(self) -> None:
-        await self.page.route("https://evaluate.test/**", lambda route: route.fulfill(body="Optimize"))
+        await self.page.route("https://evaluate.test/**", lambda route: route.fulfill(body="Poster"))
         await self.page.goto("https://evaluate.test/")
-        await self.page.set_content(EVALUATION_MARKUP)
+        await self.page.set_content(EVALUATION_MARKUP.replace(
+            "/content/optimize", "/layout/edit",
+        ).replace("Continue to Optimization", "Continue to Poster"))
         await self.page.evaluate("""() => {
             document.body.className = "wikkit-page";
             document.body.dataset.wikkitOffline = "true";
@@ -696,16 +714,15 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/common.js"))
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/pages/content-evaluate.js"))
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
-        self.assertTrue(await self.page.locator("#continue-poster").is_hidden())
         self.assertEqual(await self.page.locator('#chatlog button[data-sends="ok"]').count(), 0)
         await self.page.evaluate("window.finishEvaluation()")
-        await self.page.locator("#continue-poster").wait_for(state="visible")
+        await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         button = self.page.locator('#chatlog button[data-sends="ok"]')
         await button.wait_for(state="visible")
-        self.assertEqual(await button.text_content(), "Continue to Optimization")
+        self.assertEqual(await button.text_content(), "Continue to Poster")
         self.assertEqual(self.page.url, "https://evaluate.test/")
         await button.click()
-        await self.page.wait_for_url("https://evaluate.test/content/optimize")
+        await self.page.wait_for_url("https://evaluate.test/layout/edit")
 
 
 class PosterFlowBrowserTests(unittest.IsolatedAsyncioTestCase):
@@ -788,12 +805,10 @@ class PosterFlowBrowserTests(unittest.IsolatedAsyncioTestCase):
                             await page.evaluate("""() => {
                                 document.querySelector('#graphic-evaluations').hidden = false;
                                 document.querySelector('#graphic-evaluations').textContent = 'Evaluation result';
-                                document.querySelector('#continue-poster').hidden = false;
                             }""")
                             results = await page.locator("#graphic-evaluations").bounding_box()
-                            button = await page.locator("#continue-poster").bounding_box()
                             self.assertGreater(results["height"], 0)
-                            self.assertLessEqual(button["y"] + button["height"], 800)
+                            self.assertEqual(await page.locator("main #continue-poster").count(), 0)
 
     async def test_template_flow_continues_from_evaluation_to_the_editor(self) -> None:
         self.client.app.include_router(layout.router)
@@ -815,14 +830,34 @@ class PosterFlowBrowserTests(unittest.IsolatedAsyncioTestCase):
                 requests.append(url.path + ("?" + url.query if url.query else ""))
                 if url.path == "/static/javascript/wikkit.js":
                     await route.fulfill(content_type="text/javascript", body="""
-                        window.registerWikkitCommands = () => {};
-                        window.connect = () => ({
-                            say: async () => {},
+                        const commands = {};
+                        window.registerWikkitCommands = ({commands: registered}) => Object.assign(commands, registered);
+                        window.connect = () => {
+                            let answer;
+                            return {
+                            say: async html => {
+                                let log = document.getElementById('chatlog');
+                                if (!log) {
+                                    log = document.createElement('div');
+                                    log.id = 'chatlog';
+                                    document.body.append(log);
+                                }
+                                const message = document.createElement('div');
+                                message.innerHTML = html;
+                                log.append(message);
+                                for (const button of message.querySelectorAll('[data-does]')) {
+                                    button.addEventListener('click', () => commands[button.dataset.does].does());
+                                }
+                                for (const button of message.querySelectorAll('[data-sends]')) {
+                                    button.addEventListener('click', () => answer(button.dataset.sends));
+                                }
+                            },
                             execute: async command => {
                                 if (command.does === 'redirect') location.assign(command.payload);
                             },
-                            requestResponse: () => new Promise(() => {}),
-                        });
+                            requestResponse: () => new Promise(resolve => { answer = resolve; }),
+                            };
+                        };
                     """)
                 elif route.request.method == "POST" and url.path == "/layout/template":
                     response = self.client.post(url.path, json=route.request.post_data_json)
@@ -862,17 +897,16 @@ class PosterFlowBrowserTests(unittest.IsolatedAsyncioTestCase):
                     requests.clear()
                     await page.goto("http://testserver/layout/template?from=dimensions")
                     await page.locator('[data-template="central"]').click()
-                    await page.locator("#template-selection-continue").click()
+                    await page.locator("#chatlog #template-selection-continue").click()
                     await page.wait_for_url("**/content/upload?from=template")
-                    await page.locator("#finish-upload").click()
+                    await page.locator('#chatlog button[data-does="finished-uploading"]').click()
                     await page.wait_for_url("**/content/evaluate?from=template")
                     self.assertIn("/content/extract?from=template", requests)
                     self.assertIn("/content/elucidate?from=template", requests)
-                    button = page.locator("#continue-poster")
-                    await button.click()
+                    await page.locator('#chatlog button[data-sends="ok"]').click()
                     if optimizes:
                         await page.wait_for_url("**/content/optimize?from=template")
-                        await button.click()
+                        await page.locator("#continue-poster").click()
                     await page.wait_for_url("**/layout/edit?from=template")
                     self.assertEqual(
                         any(path.startswith("/content/optimize") for path in requests), optimizes,

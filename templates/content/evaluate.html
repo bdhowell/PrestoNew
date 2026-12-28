@@ -13,7 +13,6 @@
 <div id="graphic-evaluations" tabindex="0" role="region" aria-label="Graphic evaluations" hidden></div>
 <div class="evaluation-actions">
     <button id="retry-evaluation" type="button" hidden>Try Again</button>
-    <button id="continue-poster" type="button" data-sends="ok" hidden>Continue to {{ "Optimization" if optimize else "Poster" }}</button>
 </div>
-<script id="evaluation-poster" type="application/json">{{ {"pid": pid, "next_page": next_page} | tojson }}</script>
+<script id="evaluation-poster" type="application/json">{{ {"pid": pid, "next_page": next_page, "continue_label": "Continue to Optimization" if optimize else "Continue to Poster"} | tojson }}</script>
 {% endblock %}

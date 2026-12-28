@@ -50,8 +50,11 @@ FORMATS_MESSAGE = (
     "<p>I can read and consider PDFs, Microsoft Word, Excel, and PowerPoint documents; "
     "Apple Numbers, Pages, and Keynote files, PNG and JPEG (JPG) images, "
     "as well as Markdown (MD) files.</p>"
-    "<p>Go ahead and upload your content. "
-    '<button class="action" data-sends="finished">I&rsquo;m Finished</button></p>'
+)
+UPLOAD_PROMPT = "<p>Go ahead and upload your content.{finish_button}</p>"
+FINISH_BUTTON = (
+    '<br><button class="action finish-upload-action" data-does="finished-uploading">'
+    'I&rsquo;m Finished</button>'
 )
 STORAGE_ERRORS = (psycopg.Error, OSError, GoogleAPIError, GoogleAuthError, openai.OpenAIError, source_processing.ProcessingError)
 
@@ -116,8 +119,11 @@ async def upload_page(request: Request) -> Response:
         raise HTTPException(503, "Your source files could not be loaded. Please try again.") from None
     return render_page(
         request, "content/upload.html", "content-upload",
-        (INTRO if not items else "") + FORMATS_MESSAGE + conversion_notice() + size_warning(items),
+        (INTRO if not items else "") + FORMATS_MESSAGE
+        + UPLOAD_PROMPT.format(finish_button=FINISH_BUTTON if items else "")
+        + conversion_notice() + size_warning(items),
         items=items, accept=",".join(content.FORMATS),
+        finish_prompt=UPLOAD_PROMPT.format(finish_button=FINISH_BUTTON),
     )
 
 

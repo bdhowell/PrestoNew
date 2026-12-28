@@ -566,6 +566,45 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.evaluate("numberToWords(3)"), "three")
         self.assertEqual(self.errors, [])
 
+    async def test_upload_finish_button_is_centered_and_redirects(self) -> None:
+        from routers import content as content_routes
+        from tests.test_content import ITEM
+
+        request = wikkit.Request({
+            "type": "http", "method": "GET", "path": "/content/upload",
+            "headers": [], "query_string": b"", "state": {"user_id": 7},
+        })
+        prompt = content_routes.UPLOAD_PROMPT.format(finish_button=content_routes.FINISH_BUTTON)
+        rendered = wikkit.render_page(
+            request, "content/upload.html", "content-upload", prompt,
+            items=[ITEM], accept=".pdf", finish_prompt=prompt,
+        )
+        posted = []
+
+        async def finish(route) -> None:
+            posted.append(route.request.post_data_json)
+            await route.fulfill(json={"ok": True, "redirect": "/content/extract"})
+
+        await self.page.route("**/content/upload", lambda route: route.fulfill(
+            body=rendered.body, content_type="text/html",
+        ))
+        await self.page.route("**/content/finished", finish)
+        await self.page.route("**/content/extract", lambda route: route.fulfill(body="Extract"))
+        self.prompt_on_connect = False
+        await self.page.goto("http://wikkit.test/content/upload")
+        button = self.page.locator('#chatlog button[data-does="finished-uploading"]')
+        await expect(button).to_be_visible()
+        alignment = await button.evaluate("""button => {
+            const buttonRect = button.getBoundingClientRect();
+            const parentRect = button.parentElement.getBoundingClientRect();
+            return (buttonRect.left + buttonRect.right - parentRect.left - parentRect.right) / 2;
+        }""")
+        self.assertAlmostEqual(alignment, 0, delta=1)
+        await button.click()
+        await self.page.wait_for_url("**/content/extract")
+        self.assertEqual(posted, [{}])
+        self.assertEqual(self.errors, [])
+
     async def test_standard_page_content_uses_dm_sans(self) -> None:
         await self.page.goto("http://wikkit.test/layout/dimensions")
         for selector in ("body", "main"):
@@ -588,6 +627,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.route("**/layout/dimensions", dimensions)
         await self.page.route("**/layout/template*", lambda route: route.fulfill(body="Templates"))
         await self.page.goto("http://wikkit.test/layout/dimensions")
+        await expect(self.page.locator("#dimension-selection-continue")).to_have_count(0)
         choice = self.page.get_by_role("button", name="36 by 24 in, width by height")
         await choice.click()
         await expect(choice).to_have_attribute("aria-pressed", "true")
@@ -595,6 +635,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
             "aria-pressed", "false",
         )
         self.assertEqual(posted, [])
+        await expect(self.page.locator("#chatlog #dimension-selection-continue")).to_have_text("Continue")
         await self.page.locator("#dimension-selection-continue").click()
         await self.page.wait_for_url("**/layout/template?from=dimensions", timeout=2000)
         self.assertEqual(posted, [{"dimensions": "24 in x 36 in"}])
@@ -604,7 +645,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.current_poster = posters.Poster(11, "Poster", None, None, None, None, None, False, None, units="in")
         await self.page.goto("http://wikkit.test/layout/dimensions")
         next_button = self.page.locator("#dimension-selection-continue")
-        await expect(next_button).to_be_disabled()
+        await expect(next_button).to_have_count(0)
         choice = self.page.get_by_role("button", name="36 by 24 in, width by height")
         await choice.click()
         await expect(next_button).to_be_enabled()
@@ -646,48 +687,9 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         await expect(self.page.locator('[data-orientation="landscape"]')).to_have_attribute("aria-pressed", "true")
         await self.page.get_by_role("button", name="portrait", exact=True).click()
         await expect(self.page.locator("#dimension-sizes button").first).to_be_visible()
-        await expect(self.page.locator("#dimension-selection-continue")).to_be_enabled()
-        await self.page.locator("#dimension-selection-continue").click()
-        await self.page.wait_for_url("**/layout/template?from=dimensions")
-        self.assertEqual(self.errors, [])
-
-    async def test_dimension_continue_aligns_with_visible_content(self) -> None:
-        await self.page.goto("http://wikkit.test/layout/dimensions")
-        await self.page.locator("body").evaluate(
-            "element => element.style.setProperty('--chat-window-transition', '0ms')",
-        )
-        await self.page.locator("#dimension-picker-status").evaluate(
-            "element => element.textContent = 'Dimensions could not be saved. Please try again.'",
-        )
-        button = self.page.locator("#dimension-selection-continue")
-        for width in (1280, 390):
-            await self.page.set_viewport_size({"width": width, "height": 900})
-            for panel_open in (False, True):
-                with self.subTest(width=width, panel_open=panel_open):
-                    await self.page.locator("#chatbot").evaluate(
-                        "(element, open) => element.classList.toggle('chat-hidden', !open)", panel_open,
-                    )
-                    await button.scroll_into_view_if_needed()
-                    bounds = await button.evaluate("""button => {
-                        const main = document.querySelector("main").getBoundingClientRect();
-                        const actions = document.querySelector(".dimension-selection-actions").getBoundingClientRect();
-                        const next = button.getBoundingClientRect();
-                        const status = document.querySelector("#dimension-picker-status").getBoundingClientRect();
-                        return {
-                            leftInset: actions.left - main.left,
-                            rightInset: main.right - next.right,
-                            topOffset: next.top - actions.top,
-                            clickable: document.elementFromPoint(
-                                (next.left + next.right) / 2, (next.top + next.bottom) / 2,
-                            ) === button,
-                            overlapsStatus: next.left < status.right && next.right > status.left
-                                && next.top < status.bottom && next.bottom > status.top,
-                        };
-                    }""")
-                    self.assertAlmostEqual(bounds["leftInset"], bounds["rightInset"], places=1)
-                    self.assertAlmostEqual(bounds["topOffset"], -50, places=1)
-                    self.assertTrue(bounds["clickable"])
-                    self.assertFalse(bounds["overlapsStatus"])
+        await expect(self.page.locator("#dimension-selection-continue")).to_have_count(0)
+        await self.page.locator("#dimension-sizes button").first.click()
+        await expect(self.page.locator("#chatlog #dimension-selection-continue")).to_be_enabled()
         self.assertEqual(self.errors, [])
 
     async def test_editor_dimensions_highlight_current_and_return(self) -> None:
@@ -753,7 +755,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.wait_for_url("**/layout/edit")
         self.assertEqual(self.errors, [])
 
-    async def test_maximum_button_submits_and_redirects(self) -> None:
+    async def test_maximum_button_shows_continue_before_redirect(self) -> None:
         self.prompt_on_connect = False
         await self.page.route("**/layout/template*", lambda route: route.fulfill(body="Templates"))
         await self.page.goto("http://wikkit.test/layout/dimensions")
@@ -770,8 +772,11 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.01)
         self.assertIn("ok", self.messages)
         self.socket.send(json.dumps({
-            "command": {"does": "redirect", "payload": "/layout/template?from=dimensions"},
+            "command": {"does": "maximum-dimensions-ready"},
         }))
+        await expect(self.page.locator("#chatlog #dimension-selection-continue")).to_have_text("Continue")
+        self.assertIn("/layout/dimensions", self.page.url)
+        await self.page.locator("#chatlog #dimension-selection-continue").click()
         await self.page.wait_for_url("**/layout/template?from=dimensions")
         self.assertEqual(self.errors, [])
 

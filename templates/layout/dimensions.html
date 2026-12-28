@@ -50,12 +50,11 @@
     </fieldset>
     <p id="dimension-picker-status" role="status" aria-live="polite"></p>
 </section>
+{% if from_editor %}
 <div class="dimension-selection-actions">
-    <button type="button" id="dimension-selection-continue"
-            {% if not from_editor and (poster.width is none or poster.height is none) %}disabled{% endif %}>
-        {{ 'Return to poster layout' if from_editor else 'Continue to template selection' }}
-    </button>
+    <button type="button" id="dimension-selection-continue">Return to poster layout</button>
 </div>
+{% endif %}
 <section id="dimension-correction" hidden aria-label="Correct poster dimensions">
     <div id="poster-preview"><span id="poster-size"></span></div>
     <form id="dimension-form">

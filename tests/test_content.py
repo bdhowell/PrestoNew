@@ -80,6 +80,9 @@ class ContentRouteTests(unittest.TestCase):
         self.assertIn("Apple Numbers, Pages, and Keynote", response.text)
         self.assertIn("Markdown (MD)", response.text)
         self.assertIn('id="items-list"', response.text)
+        self.assertNotIn('id="finish-upload"', response.text)
+        initial_message = json.loads(response.text.split("window.wikkit.say(", 1)[1].split(");", 1)[0])
+        self.assertNotIn('data-does="finished-uploading"', initial_message)
         self.assertIn("/static/javascript/pages/content-upload.js", response.text)
         for suffix in content.FORMATS:
             self.assertIn(suffix, response.text)
@@ -117,8 +120,9 @@ class ContentRouteTests(unittest.TestCase):
                 destination = "/layout/edit" if disabled else "/content/optimize"
                 label = "Poster" if disabled else "Optimization"
                 self.assertEqual(response.status_code, 200)
-                self.assertIn(f'{{"next_page": "{destination}", "pid": 11}}', response.text)
-                self.assertIn(f">Continue to {label}</button>", response.text)
+                self.assertIn(f'"next_page": "{destination}"', response.text)
+                self.assertIn(f'"continue_label": "Continue to {label}"', response.text)
+                self.assertNotIn('id="continue-poster"', response.text)
 
     def test_processing_pages_show_their_wizard_banners(self) -> None:
         for page, graphic in (("extract", "extract"), ("elucidate", "elucidate"), ("evaluate", "evaluate")):
@@ -133,6 +137,11 @@ class ContentRouteTests(unittest.TestCase):
         self.assertIn("&lt;paper&gt;.pdf", response.text)
         self.assertNotIn("upload your source content", response.text)
         self.assertNotIn("Rich Text Format", response.text)
+        initial_message = json.loads(response.text.split("window.wikkit.say(", 1)[1].split(");", 1)[0])
+        self.assertIn(
+            '<br><button class="action finish-upload-action" data-does="finished-uploading">'
+            'I&rsquo;m Finished</button>', initial_message,
+        )
 
     def test_reduced_conversion_notice_is_visible_on_page_and_upload_response(self) -> None:
         for value in ("yes", "true"):
@@ -319,7 +328,7 @@ class ContentRouteTests(unittest.TestCase):
         self.assertIn("&lt;Logo&gt;", response.text)
         self.assertNotIn("second line", response.text)
         self.assertIn("/content/1/thumbnail", response.text)
-        self.assertIn('id="finish-upload"', response.text)
+        self.assertNotIn('id="finish-upload"', response.text)
 
     def test_thumbnail_is_owner_checked_and_reencoded_as_private_png(self) -> None:
         from PIL import Image
