@@ -30,15 +30,15 @@
 }
 
 .poster-items {
-    display: grid;
-    gap: 1.5rem;
-}
-
-.poster-items.grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 20px;
 }
 
 .poster-card {
+    box-sizing: border-box;
+    flex: 0 0 320px;
     padding: 1rem;
     border: 2px solid #bbb;
     border-radius: 0.5rem;
@@ -70,6 +70,7 @@
 .poster-thumbnail {
     position: relative;
     width: 100%;
+    margin-inline: auto;
     aspect-ratio: 1;
     background: #d6d8da;
     overflow: hidden;

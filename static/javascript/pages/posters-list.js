@@ -75,7 +75,7 @@
                 const index = await selectConference(found.conferences);
                 if (index === null) return;
                 const result = await post(`/conferences/poster/${pid}/select`, { index, search_id: found.search_id });
-                button.parentElement.textContent = `Conference: ${result.conference.name}`;
+                button.parentElement.textContent = result.conference.name;
                 await window.wikkit.say("<p>Your conference has been set.</p>");
             } catch (error) {
                 console.error("Conference selection failed", error);

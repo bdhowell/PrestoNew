@@ -255,8 +255,22 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                             await page.locator(".poster-items").evaluate(
                                 "(element, mode) => { element.className = 'poster-items ' + mode; }", mode,
                             )
+                            cards = [await page.locator(f'[data-poster-id="{pid}"]').bounding_box()
+                                     for pid in (11, 13, 12)]
+                            for card_bounds in cards:
+                                self.assertAlmostEqual(card_bounds["width"], 320, delta=0.1)
+                            if width == 1280:
+                                for left, right in zip(cards, cards[1:]):
+                                    self.assertAlmostEqual(right["x"] - (left["x"] + left["width"]), 20, delta=0.1)
+                                    self.assertEqual(left["y"], right["y"])
+                            else:
+                                self.assertGreater(cards[1]["y"], cards[0]["y"])
                             for pid in (11, 13):
                                 card = page.locator(f'[data-poster-id="{pid}"]')
+                                bounds = await card.bounding_box()
+                                thumbnail = await card.locator(".poster-thumbnail").bounding_box()
+                                self.assertAlmostEqual(thumbnail["x"] + thumbnail["width"] / 2,
+                                                       bounds["x"] + bounds["width"] / 2, delta=0.1)
                                 share = await card.locator("[data-share-poster]").bounding_box()
                                 delete = await card.locator("[data-delete-poster]").bounding_box()
                                 buy = await card.locator("[data-buy-poster]").bounding_box()

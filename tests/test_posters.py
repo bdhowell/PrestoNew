@@ -140,7 +140,9 @@ class PosterRouteTests(unittest.TestCase):
             replace(DRAFT, pid=15, owner=False, editor=True),
         ]
         document = html.fromstring(self.client.get("/posters/list").text)
-        self.assertIn("<Science Meeting>", document.xpath('//*[@data-poster-id="11"]')[0].text_content())
+        card = document.xpath('//*[@data-poster-id="11"]')[0]
+        self.assertEqual(card.xpath('.//p[@class="poster-conference"]')[0].text_content().strip(), "<Science Meeting>")
+        self.assertLess(card.text_content().index("<Science Meeting>"), card.text_content().index("Unpurchased poster"))
         self.assertEqual(
             document.xpath("//button[@data-set-conference]/@data-set-conference"), ["12", "15"],
         )

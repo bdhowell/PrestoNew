@@ -609,7 +609,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
             await expect(dialog).to_be_hidden()
             if action == "Cancel":
                 self.assertEqual(len(requests), 1)
-        await expect(self.page.locator('[data-poster-id="11"]')).to_contain_text("Conference: Science <Meeting>")
+        await expect(self.page.locator('[data-poster-id="11"] .poster-conference')).to_have_text("Science <Meeting>")
         self.assertEqual(requests[-1], (
             "/conferences/poster/11/select", {"index": 0, "search_id": "token"},
         ))

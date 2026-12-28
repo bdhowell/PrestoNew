@@ -42,20 +42,23 @@
 {% endif %}
 <div class="poster-items {{ view }}">
 {% for poster in items %}
+    {% set poster_url = '/posters/view?pid=' ~ poster.pid if poster.purchased or not poster.owner else '/posters/' ~ poster.pid ~ '/open' %}
     <article class="poster-card{% if not poster.purchased and poster.owner %} current{% endif %}" data-poster-id="{{ poster.pid }}">
-        <a class="poster-link" href="{{ '/posters/view?pid=' ~ poster.pid if poster.purchased or not poster.owner else '/posters/' ~ poster.pid ~ '/open' }}">
+        <a class="poster-link" href="{{ poster_url }}">
             <div class="poster-thumbnail" aria-hidden="true">
                 <img src="/posters/{{ poster.pid }}/thumbnail" alt="Preview of {{ poster.name }}" loading="lazy" data-thumbnail>
             </div>
             <h2>{{ poster.name }}</h2>
-            <p>{% if not poster.owner %}Shared with you ({{ 'can edit' if poster.editor and not poster.purchased else 'view only' }}){% elif not poster.purchased %}<strong>Unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
         </a>
-        <p>Conference:
-            {% if poster.cid is not none %}{{ poster.conference_name }}{% else %}Not set
+        <p class="poster-conference">
+            {% if poster.cid is not none %}{{ poster.conference_name }}{% else %}Conference: Not set
             {% if poster.editor and not poster.purchased %}
             <button type="button" class="poster-conference-set" data-set-conference="{{ poster.pid }}" aria-label="Set conference for {{ poster.name }}">Set</button>
             {% endif %}{% endif %}
         </p>
+        <a class="poster-link" href="{{ poster_url }}">
+            <p>{% if not poster.owner %}Shared with you ({{ 'can edit' if poster.editor and not poster.purchased else 'view only' }}){% elif not poster.purchased %}<strong>Unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
+        </a>
         {% if not poster.owner and poster.editor and not poster.purchased %}
         <a href="/posters/{{ poster.pid }}/open" aria-label="Edit {{ poster.name }}">Edit</a>
         {% endif %}
