@@ -1,12 +1,9 @@
 {% extends "page.html" %}
 {% block title %}Reviewing content - {{ app_name() }}{% endblock %}
 {% block content %}
+<img class="wizard-banner" src="/static/graphics/wizard-extract.svg" alt="Wikkit reading among books in his laboratory" width="2400" height="400">
 <h1>Reviewing your materials...</h1>
 <p>Your files have finished uploading. Wikkit is reviewing them. Please give him a few moments.</p>
-<p class="centered-text">
-    <img src="/static/graphics/wikkitbooks.png" alt="Wikkit reading from books"
-         width="300" height="300" style="max-width: 100%; height: auto; border-radius: 4px;">
-</p>
 <p id="extraction-status" role="status" aria-live="polite">Wikkit is preparing to read your files.</p>
 <p>Keep this page open while he extracts text, forumlae, tables, charts, and images for your poster.</p>
 <button id="retry-extraction" type="button" hidden disabled>Try again</button>

@@ -82,7 +82,7 @@ body:has(> #chatbot) > #controls {
     flex: none;
     width: 2.00rem;
     height: 2.00rem;
-    background: url("/static/graphics/wikkicon.png") center / contain no-repeat;
+    background: url("/static/graphics/wizard-head.svg") center / contain no-repeat;
 }
 
 #chatbot .chatbot-close {
@@ -188,6 +188,11 @@ body:has(> #chatbot) > #controls {
 
 #chatlog button:not(:last-child) {
     margin-right: 0.35rem;
+}
+
+#chatlog button.continue-action {
+    display: block;
+    margin: 1.3rem auto 0.25rem;
 }
 
 #chatlog button:hover:not(:disabled) {

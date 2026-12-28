@@ -1,0 +1,334 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1000" height="1000" viewBox="0 0 1000 1000" role="img" aria-labelledby="title desc">
+<title id="title">The wizard at his drafting easel</title>
+<desc id="desc">The blue-robed celestial wizard uses a metal architect's square and a pencil to draw a large rectangular box on a thick pad of paper hanging over an oak easel. A drawing compass and vernier calipers lie on a nearby wooden table.</desc>
+<defs>
+    <linearGradient id="robe" x1="0" y1="0" x2="1" y2="0.8">
+      <stop stop-color="#3e8ae2"/><stop offset=".43" stop-color="#2459b3"/><stop offset="1" stop-color="#192e72"/>
+    </linearGradient>
+    <linearGradient id="hat" x1="0" y1=".16" x2=".95" y2=".95">
+      <stop stop-color="#5596ed"/><stop offset=".46" stop-color="#2b63c4"/><stop offset="1" stop-color="#233779"/>
+    </linearGradient>
+    <linearGradient id="brim" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#3979d0"/><stop offset="1" stop-color="#1a2d69"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fff0ad"/><stop offset=".5" stop-color="#f6c75b"/><stop offset="1" stop-color="#d98b38"/>
+    </linearGradient>
+    <linearGradient id="skin" x1=".1" y1="0" x2=".9" y2="1">
+      <stop stop-color="#ffe2bd"/><stop offset="1" stop-color="#d98b68"/>
+    </linearGradient>
+    <linearGradient id="beard" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#fffdf2"/><stop offset=".55" stop-color="#e7edf2"/><stop offset="1" stop-color="#aabbd3"/>
+    </linearGradient>
+    <linearGradient id="staff" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#8c572e"/><stop offset=".4" stop-color="#c9934e"/><stop offset=".65" stop-color="#f1c77c"/><stop offset="1" stop-color="#99592c"/>
+    </linearGradient>
+    <radialGradient id="orb" cx=".35" cy=".28" r=".8">
+      <stop stop-color="#f8ffff"/><stop offset=".25" stop-color="#b2e7ff"/><stop offset=".63" stop-color="#5b9ce8"/><stop offset="1" stop-color="#2e4994"/>
+    </radialGradient>
+    <g id="star">
+      <path fill="url(#gold)" stroke="#fff0ba" stroke-width="1.2" stroke-linejoin="round" d="M0 -15 4.1 -4.7 15 0 4.1 4.7 0 15 -4.1 4.7 -15 0 -4.1 -4.7Z"/>
+    </g>
+    <g id="smallstar"><path fill="#f8d881" d="M0 -6 1.6 -1.6 6 0 1.6 1.6 0 6 -1.6 1.6 -6 0 -1.6 -1.6Z"/></g>
+  
+  <radialGradient id="wall" cx=".5" cy=".48" r=".7">
+    <stop stop-color="#777079"/><stop offset=".55" stop-color="#514d61"/><stop offset="1" stop-color="#242b41"/>
+  </radialGradient>
+  <radialGradient id="light">
+    <stop stop-color="#f9ad55" stop-opacity=".45"/><stop offset=".5" stop-color="#e99850" stop-opacity=".12"/><stop offset="1" stop-color="#d8894d" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="floor" x2="0" y2="1"><stop stop-color="#56424d"/><stop offset="1" stop-color="#302a3d"/></linearGradient>
+  <linearGradient id="wood" x1="0" x2="1" y1="0" y2=".65"><stop stop-color="#b98150"/><stop offset=".28" stop-color="#92603e"/><stop offset=".68" stop-color="#70432f"/><stop offset="1" stop-color="#4d2c29"/></linearGradient>
+  <linearGradient id="woodTop" x1="0" x2=".6" y1="0" y2="1"><stop stop-color="#d2a370"/><stop offset="1" stop-color="#9d6641"/></linearGradient>
+  <linearGradient id="stone" x1="0" x2="1" y1="0" y2=".5"><stop stop-color="#a49a97"/><stop offset="1" stop-color="#675f67"/></linearGradient>
+  <linearGradient id="fire" x1="0" y1="1" x2="0" y2="0"><stop stop-color="#bd4c32"/><stop offset=".52" stop-color="#ff923e"/><stop offset="1" stop-color="#ffe59b"/></linearGradient>
+  <radialGradient id="firebox" cx=".5" cy=".8" r=".65"><stop stop-color="#692e2a"/><stop offset=".55" stop-color="#342931"/><stop offset="1" stop-color="#20222c"/></radialGradient>
+  <linearGradient id="paper" x1="0" y1="0" x2=".9" y2="1"><stop stop-color="#fff2cd"/><stop offset=".55" stop-color="#efd8a4"/><stop offset="1" stop-color="#cfae77"/></linearGradient>
+  <linearGradient id="sea" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#bcd5d0"/><stop offset="1" stop-color="#90b6b5"/></linearGradient>
+  <linearGradient id="land" x1=".15" y1="0" x2=".8" y2="1"><stop stop-color="#eae0b3"/><stop offset="1" stop-color="#c7cb9a"/></linearGradient>
+  <linearGradient id="glass" x1="0" x2="1" y1="0" y2="0"><stop stop-color="#c9e5ea" stop-opacity=".18"/><stop offset=".25" stop-color="#f3ffff" stop-opacity=".45"/><stop offset=".6" stop-color="#cce6e8" stop-opacity=".11"/><stop offset="1" stop-color="#deffff" stop-opacity=".38"/></linearGradient>
+  <linearGradient id="sand" x1=".1" x2=".9" y1="0" y2="1"><stop stop-color="#fff0bd"/><stop offset="1" stop-color="#df9e43"/></linearGradient>
+  <g id="pin">
+    <ellipse cx="5" cy="2.5" rx="5.2" ry="2.8" fill="#415d57" opacity=".24" transform="rotate(25)"/>
+    <path d="M0 1L-4-13" stroke="#68443a" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="-4" cy="-14" r="5.5" fill="#b94f46" stroke="#753c39" stroke-width="1.1"/>
+    <circle cx="-5.5" cy="-15.8" r="1.65" fill="#ffccac"/>
+  </g>
+  <clipPath id="mapClip"><rect x="0" y="0" width="420" height="218" rx="3"/></clipPath>
+
+<linearGradient id="steel" x1="0" y1="0" x2=".8" y2="1">
+ <stop stop-color="#e4e8e9"/><stop offset=".24" stop-color="#b8c6cd"/><stop offset=".5" stop-color="#91a2b0"/><stop offset=".79" stop-color="#63788c"/><stop offset="1" stop-color="#536679"/>
+</linearGradient>
+<linearGradient id="steelLight" x1="0" y1="0" x2=".3" y2="1"><stop stop-color="#f2f0e8"/><stop offset=".4" stop-color="#d0dbdf"/><stop offset="1" stop-color="#8799a7"/></linearGradient>
+<linearGradient id="sheet" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fffaf0"/><stop offset=".6" stop-color="#f8f1df"/><stop offset="1" stop-color="#e8dbbf"/></linearGradient>
+<linearGradient id="sheetCurl" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c9b998"/><stop offset=".4" stop-color="#fff8e8"/><stop offset="1" stop-color="#e3d2ad"/></linearGradient>
+<linearGradient id="windowGlow" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#cfb68c"/><stop offset=".6" stop-color="#8b8fa3"/><stop offset="1" stop-color="#57667c"/></linearGradient>
+</defs>
+<!-- A warm, shadowed chamber -->
+<rect width="1000" height="1000" fill="url(#wall)"/>
+<g opacity=".3" stroke="#b6a2a3" fill="none" stroke-width="1.5">
+  <path d="M0 112H1000M0 248H1000M0 384H1000M0 520H1000M0 656H1000"/>
+  <path d="M115 0V112M363 0V112M602 0V112M850 0V112M242 112V248M484 112V248M731 112V248M972 112V248M115 248V384M363 248V384M602 248V384M850 248V384M242 384V520M484 384V520M731 384V520M972 384V520M115 520V656M363 520V656M602 520V656M850 520V656"/>
+</g>
+<path d="M0 32H1000V52H0Z" fill="#3a303d"/>
+<path d="M0 32H1000" stroke="#9e8077" stroke-width="3"/>
+<path d="M0 768H1000V800H0" fill="#3d3440" stroke="#282534" stroke-width="3"/>
+<path d="M0 772H1000" stroke="#a98670" stroke-width="3" opacity=".55"/>
+<path d="M0 800H1000V1000H0Z" fill="url(#floor)"/>
+<g fill="none" stroke="#3a2d38" stroke-width="2.2" opacity=".67">
+  <path d="M0 842H1000M0 892H1000M0 954H1000M120 800L-45 1000M290 800L210 1000M462 800L449 1000M633 800L690 1000M803 800L930 1000M975 800L1120 1000"/>
+</g>
+<ellipse cx="233" cy="607" rx="289" ry="270" fill="url(#light)"/>
+
+<!-- Workshop window, softly lit from outside -->
+<g transform="translate(35 95)" stroke-linejoin="round">
+ <path d="M0 214V87Q0 0 81 0Q162 0 162 87V214Z" fill="#222d40" stroke="#282433" stroke-width="7"/>
+ <path d="M12 204V87Q12 16 81 16Q150 16 150 87V204Z" fill="url(#windowGlow)" stroke="#9b8170" stroke-width="5"/>
+ <path d="M81 17V204M12 100H150" stroke="#51434a" stroke-width="9"/>
+ <path d="M81 17V204M12 100H150" stroke="#9a8076" stroke-width="2"/>
+ <path d="M8 206H155L166 220H-4Z" fill="url(#stone)" stroke="#514650" stroke-width="3"/>
+ <path d="M18 66L63 33M18 88L68 50" stroke="#f7ddb0" stroke-width="4" opacity=".19" stroke-linecap="round"/>
+</g>
+<!-- A short ledge with rolled architectural plans -->
+<g transform="translate(0 590)" opacity=".87">
+ <path d="M6 49H157V66H6Z" fill="url(#wood)" stroke="#4f3434" stroke-width="3"/>
+ <path d="M15 65H26V98L15 108ZM135 65H146V108L135 98Z" fill="url(#wood)" stroke="#4f3434" stroke-width="3"/>
+ <g transform="translate(52 37) rotate(-9)">
+  <path d="M-36-13H46Q62-13 62 0Q62 13 46 13H-36Z" fill="#d9c396" stroke="#806a55" stroke-width="2"/>
+  <ellipse cx="-36" cy="0" rx="9" ry="13" fill="#f0e2bc" stroke="#806a55" stroke-width="2"/>
+  <path d="M-36-7Q-29-7-30 1Q-31 7-38 5" fill="none" stroke="#a48966" stroke-width="1.5"/>
+  <path d="M8-12V12M15-12V12" stroke="#9e5550" stroke-width="2"/>
+ </g>
+ <g transform="translate(82 13) rotate(8)">
+  <path d="M-31-11H41Q53-11 53 0Q53 11 41 11H-31Z" fill="#d7c6a8" stroke="#806a55" stroke-width="2"/>
+  <ellipse cx="-31" cy="0" rx="8" ry="11" fill="#eee3c9" stroke="#806a55" stroke-width="2"/>
+  <path d="M-30-6Q-25-5-25 2Q-27 6-33 4" fill="none" stroke="#a48966" stroke-width="1.5"/>
+ </g>
+</g>
+<!-- The easel -->
+<g stroke="#482f2d" stroke-width="4" stroke-linejoin="round">
+ <ellipse cx="703" cy="894" rx="241" ry="30" fill="#211e2b" opacity=".36" stroke="none"/>
+ <path d="M692 225L710 226 784 885 763 889Z" fill="#654331"/>
+ <path d="M684 165L710 165 729 799 702 800Z" fill="url(#wood)"/>
+ <path d="M684 164H710V176H684Z" fill="url(#woodTop)"/>
+ <path d="M525 608L555 608 495 907 464 907Z" fill="url(#wood)"/>
+ <path d="M826 607L851 607 939 906 907 906Z" fill="url(#wood)"/>
+ <path d="M530 636L479 895M840 633L922 895" stroke="#deb27b" stroke-width="2.5" opacity=".65"/>
+ <path d="M507 760H873L878 777H503Z" fill="url(#wood)"/>
+ <path d="M469 908H496M907 907H939" stroke="#301f25" stroke-width="5" stroke-linecap="round"/>
+</g>
+<!-- Thick flip-style drafting pad hung over the easel -->
+<g>
+ <rect x="463" y="229" width="476" height="443" rx="6" fill="#242332" opacity=".42" transform="translate(9 10)"/>
+ <rect x="458" y="216" width="483" height="445" rx="6" fill="url(#wood)" stroke="#503730" stroke-width="4"/>
+ <rect x="470" y="226" width="459" height="425" rx="2" fill="#c49e6f" stroke="#dfb786" stroke-width="2"/>
+ <path d="M479 204H921V636L914 656H488L479 644Z" fill="#cabd9e" stroke="#776c5d" stroke-width="2.7"/>
+ <path d="M484 211H918V644H484Z" fill="#e8ddca" stroke="#a39783" stroke-width="2"/>
+ <path d="M488 209H920V640Q917 654 905 658H500Q490 650 488 640Z" fill="#f7edd7" stroke="#94846e" stroke-width="2.3"/>
+ <path d="M481 204H917V624Q917 639 928 642Q911 655 895 647L499 647Q481 641 481 622Z" fill="url(#sheet)" stroke="#9d907a" stroke-width="2.5"/>
+ <path d="M481 625Q489 641 509 641H894Q911 643 925 640Q914 655 895 650H506Q485 647 481 625Z" fill="url(#sheetCurl)" stroke="#ad9d81" stroke-width="1.2"/>
+ <path d="M481 222H917" stroke="#d2c5ae" stroke-width="1.4"/>
+ <!-- Metal top binding and loops -->
+ <rect x="474" y="198" width="451" height="22" rx="5" fill="url(#wood)" stroke="#62432e" stroke-width="3"/>
+ <path d="M481 201H916" stroke="#deb583" stroke-width="2.5"/>
+<path d="M501 220V202Q501 191 507 191Q514 191 514 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M501 205V200Q501 193 507 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/><path d="M551 220V202Q551 191 557 191Q564 191 564 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M551 205V200Q551 193 557 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/><path d="M601 220V202Q601 191 607 191Q614 191 614 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M601 205V200Q601 193 607 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/><path d="M651 220V202Q651 191 657 191Q664 191 664 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M651 205V200Q651 193 657 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/><path d="M701 220V202Q701 191 707 191Q714 191 714 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M701 205V200Q701 193 707 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/><path d="M751 220V202Q751 191 757 191Q764 191 764 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M751 205V200Q751 193 757 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/><path d="M801 220V202Q801 191 807 191Q814 191 814 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M801 205V200Q801 193 807 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/><path d="M851 220V202Q851 191 857 191Q864 191 864 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M851 205V200Q851 193 857 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/><path d="M901 220V202Q901 191 907 191Q914 191 914 202V220" fill="none" stroke="#5b5d65" stroke-width="4.7" stroke-linecap="round"/><path d="M901 205V200Q901 193 907 193" fill="none" stroke="#c4cbd0" stroke-width="1.35" stroke-linecap="round"/>
+ <path d="M464 660H938V680H464Z" fill="url(#woodTop)" stroke="#543831" stroke-width="4" stroke-linejoin="round"/>
+ <path d="M469 663H933" stroke="#dfb17c" stroke-width="2"/>
+ <!-- Actual box on the sheet. Thin graphite layout guide, heavier final strokes. -->
+ <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M545 343H852V554H545Z" stroke="#a79e89" stroke-width="1.25" stroke-dasharray="5 4" opacity=".75"/>
+  <path d="M545 554V343H852V554H638" stroke="#52616e" stroke-width="3.1"/>
+  <path d="M542 340H855M542 346V557" stroke="#a29b8d" stroke-width=".75" opacity=".45"/>
+ </g>
+ <!-- Small pencil witness marks at the corners -->
+ <g stroke="#a59e90" stroke-width="1" fill="none">
+  <path d="M545 332V338M534 343H540M852 332V338M857 343H863M852 559V566M857 554H863"/>
+ </g>
+ <!-- Architect's steel framing square: its inside edges line up with the drawn rectangle -->
+ <path d="M516 360H545V554H852V586H516Z" fill="#6c6664" opacity=".18" transform="translate(5 5)"/>
+ <path d="M516 360H545V554H852V586H516Z" fill="url(#steel)" stroke="#384955" stroke-width="2.4" stroke-linejoin="round"/>
+ <path d="M519 363H542V557H849" fill="none" stroke="#f5f5ec" stroke-width="1.7" stroke-linejoin="round" opacity=".9"/>
+ <path d="M519 583H849" stroke="#52616a" stroke-width="1.4" opacity=".75"/>
+ <g stroke="#374b58" stroke-linecap="square" stroke-width="1.05">
+<path d="M544 366h-15"/><path d="M544 374h-5"/><path d="M544 382h-9"/><path d="M544 390h-5"/><path d="M544 398h-9"/><path d="M544 406h-15"/><path d="M544 414h-9"/><path d="M544 422h-5"/><path d="M544 430h-9"/><path d="M544 438h-5"/><path d="M544 446h-15"/><path d="M544 454h-5"/><path d="M544 462h-9"/><path d="M544 470h-5"/><path d="M544 478h-9"/><path d="M544 486h-15"/><path d="M544 494h-9"/><path d="M544 502h-5"/><path d="M544 510h-9"/><path d="M544 518h-5"/><path d="M544 526h-15"/><path d="M544 534h-5"/><path d="M544 542h-9"/><path d="M552 555v16"/><path d="M560 555v6"/><path d="M568 555v10"/><path d="M576 555v6"/><path d="M584 555v10"/><path d="M592 555v16"/><path d="M600 555v10"/><path d="M608 555v6"/><path d="M616 555v10"/><path d="M624 555v6"/><path d="M632 555v16"/><path d="M640 555v6"/><path d="M648 555v10"/><path d="M656 555v6"/><path d="M664 555v10"/><path d="M672 555v16"/><path d="M680 555v10"/><path d="M688 555v6"/><path d="M696 555v10"/><path d="M704 555v6"/><path d="M712 555v16"/><path d="M720 555v6"/><path d="M728 555v10"/><path d="M736 555v6"/><path d="M744 555v10"/><path d="M752 555v16"/><path d="M760 555v10"/><path d="M768 555v6"/><path d="M776 555v10"/><path d="M784 555v6"/><path d="M792 555v16"/><path d="M800 555v6"/><path d="M808 555v10"/><path d="M816 555v6"/><path d="M824 555v10"/><path d="M832 555v16"/><path d="M840 555v10"/><path d="M848 555v6"/></g>
+ <g font-family="sans-serif" font-size="8" fill="#344854" text-anchor="middle">
+<text x="526" y="368.8">1</text><text x="526" y="408.8">2</text><text x="526" y="448.8">3</text><text x="526" y="488.8">4</text><text x="526" y="528.8">5</text><text x="552" y="580">1</text><text x="592" y="580">2</text><text x="632" y="580">3</text><text x="672" y="580">4</text><text x="712" y="580">5</text><text x="752" y="580">6</text><text x="792" y="580">7</text><text x="832" y="580">8</text></g>
+ <circle cx="529" cy="574" r="5" fill="#fbf2db" stroke="#435360" stroke-width="1.6"/>
+</g>
+<!-- Wizard, with the familiar blue robe and celestial hat -->
+<ellipse cx="264" cy="880" rx="205" ry="32" fill="#221f2b" opacity=".45"/>
+<g transform="translate(-55 111) scale(.9)">
+<!-- Boots tucked beneath the robe -->
+  <g stroke="#192d55" stroke-width="5" stroke-linejoin="round">
+    <path fill="#293852" d="M244 771Q222 791 208 814Q188 838 214 846L326 846Q344 843 338 828L320 783Z"/>
+    <path fill="#293852" d="M443 781 430 825Q422 843 442 846L554 846Q578 841 558 820Q539 802 522 777Z"/>
+    <path fill="none" stroke="#50617b" stroke-width="3" d="M215 834H333M441 834H560"/>
+  </g>
+  <!-- Main robe -->
+  <path d="M304 451Q341 435 375 441Q420 434 464 455Q521 476 537 536Q546 588 551 643Q571 724 600 782Q607 797 588 804Q523 828 384 831Q241 830 174 804Q152 799 166 777Q209 701 220 622L242 530Q254 482 304 451Z" fill="url(#robe)" stroke="#182f69" stroke-width="6" stroke-linejoin="round"/>
+  <!-- Flow of cloth -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M302 552Q287 678 244 790M340 608Q321 728 319 809M458 599Q472 737 511 808M496 570Q511 681 555 789" stroke="#182f69" stroke-width="5" opacity=".55"/>
+    <path d="M290 570Q262 691 215 781M356 668Q349 758 350 801M431 651Q443 753 471 804" stroke="#78b0ed" stroke-width="4" opacity=".45"/>
+  </g>
+  <path d="M177 783Q255 811 382 812Q511 811 586 783L593 799Q510 831 383 831Q250 831 169 800Z" fill="url(#gold)" stroke="#233e77" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M185 792Q262 821 383 820Q506 819 581 791" fill="none" stroke="#fff0ba" stroke-width="2" opacity=".8"/>
+  
+<!-- A belt and buckle angled towards the map -->
+<path d="M254 620Q363 645 502 617L509 647Q368 674 247 650Z" fill="#253762" stroke="#192d55" stroke-width="4"/>
+<path d="M262 631Q374 653 499 627" stroke="#7297d0" stroke-width="2.5" fill="none" opacity=".65"/>
+<g transform="translate(432 622) rotate(-8)">
+ <rect width="55" height="43" rx="8" fill="url(#gold)" stroke="#8e6337" stroke-width="3"/>
+ <rect x="9" y="9" width="37" height="25" rx="4" fill="#253762" stroke="#ffe19a" stroke-width="1.8"/>
+ <path d="M24 21H46" stroke="#ffda75" stroke-width="4" stroke-linecap="round"/>
+</g>
+</g>
+<!-- Far arm extends from shoulder to hold the vertical limb of the square -->
+<path d="M347 530Q385 511 417 482Q456 451 500 446L510 480Q463 502 429 548Q403 583 364 567Q345 554 347 530Z" fill="url(#robe)" stroke="#182f69" stroke-width="4.6" stroke-linejoin="round"/>
+<path d="M376 537Q411 511 456 480" stroke="#83b5ed" stroke-width="3.4" opacity=".52" fill="none" stroke-linecap="round"/>
+<path d="M491 447L507 445Q520 457 519 477L504 485Q508 467 491 447Z" fill="url(#gold)" stroke="#374b7e" stroke-width="2.8" stroke-linejoin="round"/>
+<!-- Fingers visibly pinch the square, keeping it flush against the sheet -->
+<path d="M508 448Q511 438 520 433L535 428Q543 426 546 433Q547 440 537 443L529 446 543 445Q551 444 552 451Q553 458 543 460L532 460 544 462Q550 465 547 471Q544 476 535 476L520 476 511 480Q517 458 508 448Z" fill="url(#skin)" stroke="#815347" stroke-width="2.8" stroke-linejoin="round"/>
+<path d="M528 447L542 445M531 460L543 460" stroke="#ad705b" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<!-- Face, beard and hat from the established character -->
+<g transform="translate(-55 111) scale(.9)">
+<!-- Silver hair at the rear of the head -->
+<path d="M291 327Q308 282 370 285Q442 281 471 323L477 417Q484 458 459 482Q420 506 355 496Q308 487 282 459Q268 439 278 410Q259 385 276 364Q264 343 291 327Z" fill="url(#beard)" stroke="#68788e" stroke-width="4.5" stroke-linejoin="round"/>
+<g stroke="#9caec4" fill="none" stroke-linecap="round" stroke-width="3.2">
+ <path d="M295 348Q281 376 298 402Q285 425 301 448M312 343Q302 366 315 391Q307 418 320 443M334 339Q322 361 334 378"/>
+</g>
+<!-- Three-quarter profile aimed at the drawing -->
+<path d="M348 320Q396 304 449 329Q472 340 479 366L481 387Q486 399 503 410Q512 417 505 426Q498 432 481 429L477 442Q482 451 471 460Q455 474 436 472Q398 475 365 448Q333 418 334 374Q334 345 348 320Z" fill="url(#skin)" stroke="#815347" stroke-width="4" stroke-linejoin="round"/>
+<path d="M351 382Q330 367 323 387Q319 406 336 420Q348 425 355 414" fill="url(#skin)" stroke="#815347" stroke-width="3.5"/>
+<path d="M332 389Q343 386 346 403" fill="none" stroke="#b07a65" stroke-width="3" stroke-linecap="round"/>
+<path d="M424 361Q442 355 464 369" stroke="#fffdf4" stroke-width="11" stroke-linecap="round" fill="none"/>
+<path d="M423 362Q445 356 463 370" fill="none" stroke="#8796aa" stroke-width="2.2" stroke-linecap="round"/>
+<!-- Visible eye, iris to the right and slightly low -->
+<path d="M426 384Q445 373 465 390Q448 398 426 384Z" fill="#fff5e5" stroke="#714a46" stroke-width="2.8" stroke-linejoin="round"/>
+<ellipse cx="456" cy="389" rx="6.3" ry="7.4" fill="#273d59"/>
+<circle cx="457.3" cy="387" r="1.8" fill="#fff"/>
+<path d="M428 384Q444 376 464 390" stroke="#714a46" stroke-width="2.7" stroke-linecap="round" fill="none"/>
+<ellipse cx="433" cy="416" rx="17" ry="8" fill="#e6a18b" opacity=".63"/>
+<!-- Long flowing beard, hanging naturally from the tilted profile -->
+<path d="M355 412Q374 436 402 435Q433 428 459 435Q472 436 482 429Q486 455 464 479Q474 513 451 538Q449 565 420 580Q409 611 378 617Q351 603 345 579Q316 568 311 536Q283 515 297 480Q276 456 303 422Q327 441 355 412Z" fill="url(#beard)" stroke="#68788e" stroke-width="4.5" stroke-linejoin="round"/>
+<g fill="none" stroke="#9caec4" stroke-width="3.2" stroke-linecap="round">
+ <path d="M308 449Q298 482 330 509Q315 540 351 562M334 448Q330 481 354 512Q343 544 373 575M366 452Q364 489 390 519Q375 553 391 601M407 453Q427 490 411 516Q422 549 404 571M451 453Q466 483 440 507Q447 540 430 551"/>
+</g>
+<g stroke="#fffdf5" stroke-width="4" stroke-linecap="round" fill="none" opacity=".7">
+ <path d="M314 454Q308 478 325 493M343 462Q341 490 355 507M379 468Q388 498 379 508M427 467Q441 492 428 512"/>
+</g>
+<!-- Curled moustache and thoughtful mouth -->
+<path d="M483 429Q468 417 449 424Q431 432 415 424Q418 449 443 450Q466 451 481 437Q490 442 499 437Q506 433 507 425Q494 432 483 429Z" fill="#fffdf2" stroke="#8794a7" stroke-width="3" stroke-linejoin="round"/>
+<path d="M430 437Q450 443 467 432" stroke="#c1cad4" stroke-width="2.3" fill="none" stroke-linecap="round"/>
+<path d="M475 454Q466 458 457 454" stroke="#95655d" stroke-width="3" fill="none" stroke-linecap="round"/>
+<!-- Original celestial hat, rotated forward with the head -->
+<g transform="translate(15 7) rotate(10 385 330)">
+<path d="M239 325Q383 349 525 322L512 346Q383 371 253 346Z" fill="#1b2e60" opacity=".38"/>
+<!-- Broad brim and distinctive bent pointed crown -->
+  <path d="M188 292Q243 260 305 267Q387 244 475 262Q530 263 574 287Q599 301 579 318Q534 352 386 349Q239 353 190 326Q168 311 188 292Z" fill="url(#brim)" stroke="#182f69" stroke-width="5.5"/>
+  <path d="M221 301Q385 268 555 300" fill="none" stroke="#6eabef" stroke-width="4" stroke-linecap="round" opacity=".6"/>
+  <path d="M270 289Q286 216 320 157Q356 93 415 62Q451 44 492 45Q462 66 445 102Q428 141 458 176Q482 208 502 285Q396 318 270 289Z" fill="url(#hat)" stroke="#182f69" stroke-width="5.5" stroke-linejoin="round"/>
+  <path d="M290 273Q312 192 352 135Q398 71 465 55Q405 87 386 125Q333 191 321 271Z" fill="#91baf8" opacity=".19"/>
+  <path d="M445 102Q421 139 445 171" fill="none" stroke="#162e6d" opacity=".5" stroke-width="4" stroke-linecap="round"/>
+  <!-- Golden moon high on the crown -->
+  <g transform="translate(394 184) rotate(-18)">
+    <path d="M19 -43A47 47 0 1 0 39 36A39 39 0 0 1 19 -43Z" fill="url(#gold)" stroke="#ffe8a9" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M-14 -30Q-39 -5 -21 21" fill="none" stroke="#fff8d9" stroke-width="3" stroke-linecap="round" opacity=".85"/>
+  </g>
+  <!-- Scattered embroidered celestial decoration -->
+  <use xlink:href="#star" transform="translate(412 99) rotate(14) scale(.76)"/>
+  <use xlink:href="#star" transform="translate(343 159) rotate(-12) scale(.68)"/>
+  <use xlink:href="#star" transform="translate(450 229) rotate(15) scale(.95)"/>
+  <use xlink:href="#star" transform="translate(317 239) rotate(13) scale(.9)"/>
+  <use xlink:href="#star" transform="translate(401 258) rotate(-6) scale(.56)"/>
+  <use xlink:href="#smallstar" transform="translate(365 119)"/>
+  <use xlink:href="#smallstar" transform="translate(438 153)"/>
+  <use xlink:href="#smallstar" transform="translate(343 208)"/>
+  <use xlink:href="#smallstar" transform="translate(379 246)"/>
+  <use xlink:href="#smallstar" transform="translate(476 259)"/>
+  <use xlink:href="#smallstar" transform="translate(300 267)"/>
+  <use xlink:href="#smallstar" transform="translate(430 132)"/>
+  <circle cx="367" cy="228" r="2.3" fill="#f9df9e"/>
+  <circle cx="426" cy="264" r="2" fill="#f9df9e"/>
+  <circle cx="399" cy="126" r="2" fill="#f9df9e"/>
+  <!-- Hat band -->
+  <path d="M275 274Q385 302 496 272L502 285Q505 293 490 298Q386 326 272 299L267 290Z" fill="url(#gold)" stroke="#815b37" stroke-width="2.8" stroke-linejoin="round"/>
+  <path d="M278 281Q381 310 493 280" fill="none" stroke="#fff2c6" stroke-width="2" opacity=".85"/>
+  </g>
+</g>
+<!-- Near arm bends and reaches forward, holding the drawing pencil -->
+<path d="M267 558Q270 533 301 531Q332 530 355 562L395 603Q409 613 426 603L568 526 591 555Q527 618 449 656Q413 676 371 657Q320 638 284 609Q262 590 267 558Z" fill="url(#robe)" stroke="#182f69" stroke-width="4.8" stroke-linejoin="round"/>
+<path d="M290 554Q282 579 307 602Q345 636 386 642M419 632Q493 598 554 552" fill="none" stroke="#82b3ef" stroke-width="3.8" stroke-linecap="round" opacity=".48"/>
+<path d="M557 531L573 521Q592 533 602 554L587 567Q575 546 557 531Z" fill="url(#gold)" stroke="#374b7e" stroke-width="3" stroke-linejoin="round"/>
+<path d="M561 531Q580 540 588 560" fill="none" stroke="#ffe4a0" stroke-width="1.8" opacity=".7"/>
+<!-- Thumb and fingers close around the pencil shaft -->
+<path d="M574 524Q576 514 587 511L600 509Q608 503 614 507Q620 510 617 515L613 520Q624 519 627 526Q629 533 622 539L610 550Q603 555 595 554L587 556Q581 537 574 524Z" fill="url(#skin)" stroke="#815347" stroke-width="2.9" stroke-linejoin="round"/>
+<!-- The pencil is placed along the square's upper edge at the unfinished bottom line -->
+<g transform="translate(638 554) rotate(-34)" stroke-linejoin="round">
+ <path d="M-3.7-65H3.7V-13L0 0-3.7-13Z" fill="#ce9f56" stroke="#76553e" stroke-width="1.3"/>
+ <path d="M-3.7-13L0 0 3.7-13Z" fill="#f7e7b9" stroke="#a18b68" stroke-width=".8"/>
+ <path d="M-1.4-4.8L0 0 1.4-4.8Z" fill="#43505a"/>
+ <path d="M-1.5-64V-14" stroke="#fff0a9" stroke-width="1.2"/>
+ <rect x="-3.7" y="-71" width="7.4" height="7.7" rx="1.6" fill="#b66c64" stroke="#725451" stroke-width="1"/>
+ <path d="M-3.7-64H3.7V-59H-3.7Z" fill="#a6b2b9" stroke="#637584" stroke-width=".8"/>
+</g>
+<path d="M600 514Q607 512 611 518L616 525Q618 531 612 533L604 527 610 534Q614 540 609 543Q603 546 598 538L594 532" fill="url(#skin)" stroke="#815347" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M606 527L611 531" stroke="#ad705b" stroke-width="1.6" stroke-linecap="round"/>
+<!-- Embroidery on the robe beneath the active arms -->
+<g transform="translate(-55 111) scale(.9)">
+<!-- Simple gold embroidery on the robe -->
+  <use xlink:href="#star" transform="translate(276 739) scale(.8) rotate(12)"/>
+  <use xlink:href="#star" transform="translate(456 726) scale(.8) rotate(-9)"/>
+  <use xlink:href="#smallstar" transform="translate(246 767)"/>
+  <use xlink:href="#smallstar" transform="translate(513 763)"/>
+  <use xlink:href="#smallstar" transform="translate(392 758)"/>
+
+</g>
+
+<!-- Foreground drafting table: enough surface shows both measuring instruments -->
+<g transform="translate(620 727)" stroke-linejoin="round">
+ <ellipse cx="184" cy="221" rx="180" ry="25" fill="#201e2a" opacity=".44"/>
+ <g stroke="#442e2c" stroke-width="3.5">
+  <path d="M35 109L57 108 45 224 25 224Z" fill="url(#wood)"/>
+  <path d="M291 108L313 110 339 224 318 224Z" fill="url(#wood)"/>
+  <path d="M53 190H307L312 203H50Z" fill="url(#wood)"/>
+  <path d="M55 3H288L350 78 335 103H10L-5 78Z" fill="url(#woodTop)"/>
+  <path d="M-5 78H350V108H-5Z" fill="url(#wood)"/>
+  <path d="M1 84H344" stroke="#d9a46d" stroke-width="2.5"/>
+  <path d="M16 75H334" stroke="#f1c48b" stroke-width="1.8" opacity=".8"/>
+  <path d="M73 15Q146 8 198 15T285 18M44 44Q138 37 213 43T316 48M24 66Q109 60 159 65T333 69" stroke="#9e6848" stroke-width="1.4" fill="none" opacity=".45"/>
+ </g>
+ <!-- Drawing compass laid open, two legs clearly separated -->
+ <g transform="translate(75 12) rotate(-16)">
+  <path d="M1 5L-37 51M3 5L54 65" stroke="#513b31" stroke-width="10" stroke-linecap="round" opacity=".18" transform="translate(4 3)"/>
+  <path d="M-3 3L8 8-26 52-34 49Z" fill="url(#steelLight)" stroke="#435361" stroke-width="1.8"/>
+  <path d="M9 4L16 9 51 52 43 59Z" fill="url(#steel)" stroke="#435361" stroke-width="1.8"/>
+  <path d="M-29 49L-39 64-25 53Z" fill="#dce2e0" stroke="#44505b" stroke-width="1.1"/>
+  <path d="M43 55L50 50 59 63 55 68Z" fill="#d0a36a" stroke="#755237" stroke-width="1.3"/>
+  <path d="M55 68L59 63 62 72Z" fill="#3f454b"/>
+  <circle cx="5" cy="5" r="11" fill="url(#steelLight)" stroke="#425461" stroke-width="2"/>
+  <circle cx="5" cy="5" r="4.4" fill="#bc905b" stroke="#705435" stroke-width="1.4"/>
+  <path d="M-2-6V-13Q-2-18 5-18Q12-18 12-13V-6Z" fill="#b9884c" stroke="#684d37" stroke-width="1.6"/>
+  <path d="M-1-12H11M-1-9H11" stroke="#ebcb8d" stroke-width="1.3"/>
+  <path d="M-16 24L27 27" stroke="#5c6973" stroke-width="3" stroke-linecap="round"/>
+  <path d="M-16 23L27 26" stroke="#e0e6e3" stroke-width="1"/>
+  <circle cx="5" cy="25" r="5.6" fill="url(#gold)" stroke="#805b3d" stroke-width="1.2"/>
+ </g>
+ <!-- Vernier calipers, horizontal graduated beam with fixed and sliding jaws -->
+ <g transform="translate(163 36) rotate(6)">
+  <path d="M-10-14L7-14 13 3H159V19H13L9 44-4 44-4 20-12 13Z" fill="#4a342a" opacity=".16" transform="translate(4 3)"/>
+  <!-- Fixed jaw at left, inside and outside measuring hooks -->
+  <path d="M-6-17H5L9-5V1H159V15H11L10 34 3 43H-10V35L-1 28V14L-9 7Z" fill="url(#steelLight)" stroke="#455764" stroke-width="1.65"/>
+  <path d="M-6-17L0-22 5-17M-10 43L3 43" stroke="#455764" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M12 3H157" stroke="#fff8e5" stroke-width="1.35"/>
+  <!-- movable slider and opposed jaw -->
+  <path d="M61-6H92V18H70V28L62 35V43H50V35L58 28V15H61Z" fill="url(#steel)" stroke="#455764" stroke-width="1.7"/>
+  <path d="M60-6L66-17H73L73-6" fill="url(#steelLight)" stroke="#455764" stroke-width="1.5"/>
+  <rect x="67" y="-1" width="21" height="11" rx="1" fill="#edf1e8" stroke="#596873" stroke-width="1"/>
+  <circle cx="88" cy="16" r="3.5" fill="url(#gold)" stroke="#71583a" stroke-width="1"/>
+  <g stroke="#455864" stroke-width=".9">
+<path d="M15 3v7"/><path d="M20 3v4"/><path d="M25 3v4"/><path d="M30 3v4"/><path d="M35 3v4"/><path d="M40 3v7"/><path d="M45 3v4"/><path d="M50 3v4"/><path d="M55 3v4"/><path d="M95 3v4"/><path d="M100 3v4"/><path d="M105 3v4"/><path d="M110 3v4"/><path d="M115 3v7"/><path d="M120 3v4"/><path d="M125 3v4"/><path d="M130 3v4"/><path d="M135 3v4"/><path d="M140 3v7"/><path d="M145 3v4"/><path d="M150 3v4"/><path d="M155 3v4"/><path d="M69 1v5"/><path d="M73 1v5"/><path d="M77 1v5"/><path d="M81 1v5"/><path d="M85 1v5"/></g>
+  <path d="M101 12H157" fill="none" stroke="#6d8392" stroke-width=".85"/>
+ </g>
+</g>
+</svg>

@@ -76,6 +76,7 @@ Every page loads Wikkit's code and stylesheet through the shared page template.
 Wikkit creates a draggable, resizable in-page element (#chatbot) with z-index 9999,
 a scrollable chat log, and a fixed-height contentEditable input region.
 There is no iframe.
+Continue buttons in the log are horizontally centered with at least one blank line above them.
 
 User input messages are moved from the contentEditable region to the bottom of the scrollable region before being sent to the server over the websocket.
 Each page opens its own websocket connection to the chatbot and announces its page name.
@@ -87,7 +88,9 @@ into the tab's `sessionStorage` under `wikkit.chatbot`, including live form valu
 Position and dimensions are saved initially and on moves, resizes, and page exit.
 On each new page, Wikkit restores that content and geometry (or uses an empty log/input
 and default geometry). Restored controls have their event handlers reattached.
-Hidden-chat and closed-input state are restored too. Storage failures are logged.
+Hidden-chat state is restored too. The input starts closed and hidden on every page;
+response requests open it, as do the conference query and layout editor after
+their immediate output. Storage failures are logged.
 
 When a page loads, it calls `connect(listen)` to initialize its local Wikkit instance.
 The listen parameter is a callback that delivers chatbot messages to the client page.
@@ -833,8 +836,8 @@ Write a local function that takes a Python text or binary object and produces a 
   `SOURCE_TEXT_MIN_LENGTH` defaults to **4000**;
   exactly the minimum passes. Spreadsheet/table HTML markup, summaries and
   descriptions are not counted, and child text is not counted twice.
-  The Finished button and Wikkit's `I'm Finished` chat button invoke this same
-  endpoint. On the upload page, chat replies are cleaned with
+  Wikkit's `Continue` chat button invokes this same endpoint. On the upload page,
+  chat replies are cleaned with
   `common.clean_response()` against `finished`, `imfinished`, `done`,
   `imdone` and `alldone`; matches run the page's `finished-uploading` command,
   and other replies receive normal intent handling. The upload page waits for

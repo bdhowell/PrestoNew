@@ -1,7 +1,10 @@
 {% extends "page.html" %}
 {% block title %}Find your conference - {{ app_name() }}{% endblock %}
 {% block content %}
-<h1>Find your conference or fair</h1>
+<div class="wizard-page-heading">
+    <img src="/static/graphics/wizard-conference.svg" alt="Wikkit studying a map and calendar" width="1000" height="1000">
+    <h1>Find your conference or fair</h1>
+</div>
 <p id="conferences-status" role="status" aria-live="polite"></p>
 <table id="conferences-list" hidden>
     <caption>Matching conferences and fairs</caption>

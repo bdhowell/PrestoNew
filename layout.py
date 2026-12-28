@@ -1238,6 +1238,7 @@ async def dimensions_workflow(bot: Chatbot) -> None:
             )
         else:
             width = height = None
+            using_maximum = False
             if rules.max_width is not None and rules.max_height is not None:
                 reply = await bot.request_response(
                     f"<p>Okay, {name}, {conference} has a maximum poster height of "
@@ -1249,6 +1250,7 @@ async def dimensions_workflow(bot: Chatbot) -> None:
                 )
                 if (clean_response(reply) or {}).get("response") in ("yes", "idk"):
                     width, height = rules.max_width, rules.max_height
+                    using_maximum = True
             prompt = (
                 f"<p>So what are the dimensions of your poster, {name}? "
                 "Enter height x width in cm, mm, or in. You can always change them later.</p>"
@@ -1262,6 +1264,7 @@ async def dimensions_workflow(bot: Chatbot) -> None:
                             prompt = "<p>No maximum dimensions are available. Please enter height x width and units.</p>"
                             continue
                         width, height = rules.max_width, rules.max_height
+                        using_maximum = True
                         await bot.send({"say": "<p>I&rsquo;ll use the maximum dimensions. You can adjust them later.</p>"})
                     else:
                         try:
@@ -1277,12 +1280,16 @@ async def dimensions_workflow(bot: Chatbot) -> None:
                     await owned(bot.websocket, pid, draft=True)
                     await save_dimensions(uid, pid, width, height, units)
                     await bot.send({"say": "<p>Done!</p>"})
+                    if using_maximum:
+                        await bot.send({"command": {"does": "maximum-dimensions-ready"}})
+                        return
                     break
                 prompt = "<p>" + " ".join(errors) + "</p>"
                 await bot.send({"command": {
                     "does": "correct-dimensions", "payload": dimensions_payload(width, height, units),
                 }})
                 width = height = None
+                using_maximum = False
         await bot.send({"command": {"does": "redirect", "payload": "/layout/template?from=dimensions"}})
     except (psycopg.Error, ValueError, HTTPException):
         logger.exception("Could not set dimensions for poster %s", pid)

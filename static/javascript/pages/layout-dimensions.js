@@ -11,7 +11,7 @@
     const pickerStatus = document.querySelector("#dimension-picker-status");
     const sizeList = document.querySelector("#dimension-sizes");
     const empty = document.querySelector("#dimension-empty");
-    const next = document.querySelector("#dimension-selection-continue");
+    let next = document.querySelector("#dimension-selection-continue");
     const pairs = JSON.parse(picker.dataset.sizes);
     const fromEditor = picker.dataset.fromEditor === "true";
     const current = picker.dataset.current ? JSON.parse(picker.dataset.current) : null;
@@ -23,6 +23,7 @@
     let customInputPending = false;
     let active;
     let timer;
+    let showingChatAction = false;
 
     document.querySelector("#return-to-poster")?.addEventListener("click", () => {
         window.location.assign("/layout/edit");
@@ -41,9 +42,24 @@
     }
 
     function updateNext() {
-        next.textContent = fromEditor
-            ? "Return to poster layout" : "Continue to template selection";
-        next.disabled = Boolean(active) || (!fromEditor && !selected && !current);
+        if (next) next.disabled = Boolean(active);
+    }
+
+    function showChatAction() {
+        if (showingChatAction || (next && !next.disabled)) return;
+        next?.remove();
+        next = null;
+        showingChatAction = true;
+        window.wikkit.say(
+            '<button type="button" id="dimension-selection-continue" data-does="continue-dimensions">Continue</button>',
+        ).then(() => {
+            next = document.querySelector("#chatlog #dimension-selection-continue");
+            if (!next) throw new Error("Wikkit's continue button was not created.");
+            updateNext();
+        }).catch((error) => {
+            console.error("Could not show the dimensions continue button", error);
+            pickerStatus.textContent = "The Continue button could not be displayed. Please select a size again.";
+        }).finally(() => { showingChatAction = false; });
     }
 
     function matchesSize(size, width, height) {
@@ -91,6 +107,7 @@
                 }
                 pickerStatus.textContent = "";
                 updateNext();
+                if (!fromEditor) showChatAction();
             });
             sizeList.append(button);
         }
@@ -114,7 +131,7 @@
     renderSizes();
     updateNext();
 
-    next.addEventListener("click", () => {
+    function continueDimensions() {
         if (active) return;
         if (customInputPending) {
             saveDimensions(input.value, true);
@@ -123,7 +140,8 @@
         } else {
             window.location.assign(fromEditor ? "/layout/edit" : "/layout/template?from=dimensions");
         }
-    });
+    }
+    if (fromEditor) next.addEventListener("click", continueDimensions);
 
     function show(payload) {
         region.hidden = false;
@@ -193,5 +211,12 @@
     });
     window.registerWikkitCommands({ commands: {
         "correct-dimensions": { does: show },
+        "continue-dimensions": { does: continueDimensions },
+        "maximum-dimensions-ready": { does: () => {
+            clearTimeout(timer);
+            customInputPending = false;
+            selected = null;
+            showChatAction();
+        } },
     } });
 })();

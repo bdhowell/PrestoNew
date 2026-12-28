@@ -200,7 +200,10 @@ async def query_workflow(bot: Chatbot) -> None:
     uid = getattr(state, "user_id", None)
     pid = getattr(state, "poster_id", None)
     if uid is None or pid is None:
-        await bot.send({"say": "<p>Please create or open a poster before choosing its conference.</p>"})
+        await bot.send({
+            "say": "<p>Please create or open a poster before choosing its conference.</p>",
+            "command": {"does": "open-input"},
+        })
         return
     name = identity.display_name(bot.websocket)
     latest = await bot.request_response(INTRO)

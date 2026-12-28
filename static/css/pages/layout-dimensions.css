@@ -87,7 +87,7 @@
     margin: 4rem auto 0;
 }
 
-#dimension-selection-continue {
+.dimension-selection-actions #dimension-selection-continue {
     position: relative;
     top: -50px;
     min-width: 0;

@@ -2,7 +2,7 @@
  * Wikkit chatbot client.
  *
  * Loaded on every page. Owns the in-page overlay and websocket, restoring
- * the overlay's content and state from this tab's sessionStorage.
+ * the overlay's state from this tab's sessionStorage.
  */
 (() => {
     "use strict";
@@ -81,18 +81,7 @@
                     throw new Error("Saved chatbot content is missing required elements.");
                 }
                 chatbot.replaceChildren(content.content.cloneNode(true));
-                for (const name of ["chat-hidden", "input-closed"]) {
-                    chatbot.classList.toggle(name, saved[name] === true);
-                }
-                // The saved markup carries the input's own state; make it match the
-                // saved flag so a reopened input is not left inert.
-                const restoredInput = chatbot.querySelector("#chatinput");
-                restoredInput.inert = chatbot.classList.contains("input-closed");
-                if (restoredInput.inert) {
-                    restoredInput.setAttribute("aria-hidden", "true");
-                } else {
-                    restoredInput.removeAttribute("aria-hidden");
-                }
+                chatbot.classList.toggle("chat-hidden", saved["chat-hidden"] === true);
                 chatbot.inert = chatbot.classList.contains("chat-hidden");
                 if (chatbot.inert) {
                     chatbot.setAttribute("aria-hidden", "true");
@@ -101,7 +90,11 @@
         } catch (error) {
             console.error("Wikkit could not restore its saved state", error);
         }
-        if (document.body.dataset.clearChat === "true") {
+        chatbot.classList.add("input-closed");
+        const chatinput = chatbot.querySelector("#chatinput");
+        chatinput.inert = true;
+        chatinput.setAttribute("aria-hidden", "true");
+        if (document.body.dataset.clearChat !== "false") {
             chatbot.querySelector("#chatlog").replaceChildren();
         }
         chatbot.querySelectorAll(".chatbot-resize, .chatbot-close").forEach((element) => element.remove());
@@ -158,10 +151,7 @@
                 sessionStorage.setItem(storageKey, JSON.stringify({
                     content: clone.innerHTML,
                     "chat-hidden": chatbot.classList.contains("chat-hidden"),
-                    // A page without a socket closes its input only for itself (the
-                    // sign-out page); the next page has a socket and starts with it open.
-                    "input-closed": document.body.dataset.wikkitOffline !== "true"
-                        && chatbot.classList.contains("input-closed"),
+                    "input-closed": chatbot.classList.contains("input-closed"),
                 }));
             } catch (error) {
                 console.error("Wikkit could not save its state", error);
@@ -473,6 +463,9 @@
             div.addEventListener("submit", (event) => event.preventDefault());
             for (const button of div.querySelectorAll("button:not(.embedded-ok)")) {
                 button.type = "button";
+                if (button.textContent.trim() === "Continue") {
+                    button.classList.add("continue-action");
+                }
                 button.addEventListener("click", async () => {
                     if (button.disabled) {
                         return;

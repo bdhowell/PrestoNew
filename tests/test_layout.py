@@ -644,10 +644,7 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertIs(wikkit.WORKFLOWS["layout-dimensions-edit"], routes.dimensions_edit_workflow)
         ordinary = html.fromstring(self.client.get("/layout/dimensions").text)
         self.assertFalse(ordinary.xpath('//*[@id="return-to-poster" or @id="current-dimensions"]'))
-        self.assertEqual(
-            ordinary.get_element_by_id("dimension-selection-continue").text_content().strip(),
-            "Continue to template selection",
-        )
+        self.assertFalse(ordinary.xpath('//*[@id="dimension-selection-continue"]'))
 
     def test_template_page_shows_only_matching_orientations_and_marks_current(self) -> None:
         self.store.get.return_value = replace(DRAFT, template="central")
@@ -657,6 +654,14 @@ class LayoutRouteTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         document = html.fromstring(response.text)
+        self.assertEqual(
+            document.xpath('count(//script[@src="/static/javascript/pages/layout-template-select.js"])'),
+            1,
+        )
+        self.assertEqual(
+            document.xpath('count(//link[@href="/static/css/pages/layout-template-select.css"])'),
+            1,
+        )
         self.assertEqual(
             document.xpath('//*[@id="template-selection"]//button[@data-template]/@data-template'),
             ["central", "vertical", "alternate"],
@@ -779,23 +784,24 @@ class LayoutRouteTests(unittest.TestCase):
         )
 
     def test_template_continue_button_reflects_origin_and_valid_selection(self) -> None:
-        for path, template, label, disabled in (
-            ("/layout/template?from=dimensions", None, "Continue to content upload", True),
-            ("/layout/template?from=dimensions", "central", "Continue to content upload", False),
-            ("/layout/template?from=editor", "central", "Return to poster layout", False),
-            ("/layout/template", "central", "Return to poster layout", False),
-            ("/layout/template", "arena", "Return to poster layout", True),
+        for path, template, label in (
+            ("/layout/template?from=dimensions", None, "Continue"),
+            ("/layout/template?from=dimensions", "central", "Continue"),
+            ("/layout/template?from=editor", "central", "Return to poster layout"),
+            ("/layout/template", "central", "Return to poster layout"),
+            ("/layout/template", "arena", "Return to poster layout"),
         ):
             with self.subTest(path=path, template=template):
                 self.store.get.return_value = replace(DRAFT, template=template)
                 document = html.fromstring(self.client.get(path).text)
                 button = document.get_element_by_id("template-selection-continue")
                 self.assertEqual(button.text_content().strip(), label)
-                self.assertEqual(button.get("disabled") is not None, disabled)
+                self.assertIsNotNone(button.get("disabled"))
+                self.assertEqual(bool(button.xpath("ancestor::template")), "from=dimensions" in path)
                 pressed = document.xpath(
                     '//*[@id="template-selection"]//button[@aria-pressed="true"]/@data-template',
                 )
-                self.assertEqual(pressed, [] if disabled else [template])
+                self.assertEqual(pressed, [])
 
     def test_template_selection_preserves_the_editor_or_onboarding_origin(self) -> None:
         for path, headers, from_dimensions in (
@@ -810,7 +816,7 @@ class LayoutRouteTests(unittest.TestCase):
                     document.get_element_by_id("template-selection").get("data-from-dimensions"),
                     str(from_dimensions).lower(),
                 )
-                expected_label = "Continue to content upload" if from_dimensions else "Return to poster layout"
+                expected_label = "Continue" if from_dimensions else "Return to poster layout"
                 self.assertEqual(
                     document.get_element_by_id("template-selection-continue").text_content().strip(),
                     expected_label,
@@ -831,7 +837,7 @@ class LayoutRouteTests(unittest.TestCase):
             422,
         )
 
-    def test_template_page_still_outlines_a_current_orientation_mismatch(self) -> None:
+    def test_template_page_marks_a_current_orientation_mismatch(self) -> None:
         self.store.get.return_value = replace(DRAFT, template="arena")
         document = html.fromstring(self.client.get("/layout/template").text)
         current = document.xpath(
@@ -1212,7 +1218,7 @@ class DimensionWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.bot.request_response.return_value = reply
             await routes.dimensions_workflow(self.bot)
             self.store.set_dimensions.assert_awaited_once_with(7, 11, 121.92, 91.44, "in")
-            self.assertEqual(self.bot.send.await_args.args[0]["command"]["payload"], "/layout/template?from=dimensions")
+            self.assertEqual(self.bot.send.await_args.args[0]["command"]["does"], "maximum-dimensions-ready")
 
     async def test_declining_maxima_allows_custom_dimensions(self) -> None:
         self.store.conference_details.return_value = ("Meeting", {

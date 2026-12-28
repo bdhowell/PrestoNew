@@ -239,6 +239,7 @@ def finished_uploading(response: str) -> bool:
 
 
 async def upload_workflow(bot: Chatbot) -> None:
+    await bot.send({"command": {"does": "open-input"}})
     while True:
         response = await bot.request_response(remind=False)
         if finished_uploading(response):
@@ -247,10 +248,15 @@ async def upload_workflow(bot: Chatbot) -> None:
             await bot.handle_message(response)
 
 
+async def editor_workflow(bot: Chatbot) -> None:
+    await bot.send({"command": {"does": "open-input"}})
+
+
 WORKFLOWS: dict[str, Workflow] = {
     "wikkit-magic": magic_workflow,
     "wikkit-pricing": pricing_workflow,
     "content-upload": upload_workflow,
+    "layout-edit": editor_workflow,
 }
 
 

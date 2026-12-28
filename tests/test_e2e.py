@@ -220,7 +220,7 @@ class AuthorFlowTest(unittest.TestCase):
             page.locator("#source-files").set_input_files(self.document)
             expect(page.locator("#upload-status")).to_contain_text("1 uploaded", timeout=2 * MINUTE)
             expect(page.locator("#upload-status")).to_contain_text("0 failed")
-            page.locator("#finish-upload").click()
+            page.locator('#chatlog button[data-does="finished-uploading"]').click()
             page.wait_for_url("**/content/extract")
 
             self.step("extract content (Docling)")
@@ -230,7 +230,7 @@ class AuthorFlowTest(unittest.TestCase):
             page.wait_for_url("**/content/evaluate", timeout=10 * MINUTE)
 
             self.step("evaluate graphics (OpenAI)")
-            page.locator("#continue-poster").click(timeout=15 * MINUTE)
+            page.locator('#chatlog button[data-sends="ok"]').click(timeout=15 * MINUTE)
             page.wait_for_url(re.compile(r"/content/optimize|/layout/edit"))
 
             if "/content/optimize" in page.url:

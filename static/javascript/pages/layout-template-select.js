@@ -2,12 +2,14 @@
     "use strict";
     const selection = document.getElementById("template-selection");
     const status = document.getElementById("template-selection-status");
-    const next = document.getElementById("template-selection-continue");
-    if (!selection || !status || !next) return;
+    const chatAction = document.getElementById("template-selection-chat-action");
+    let next = document.getElementById("template-selection-continue");
+    if (!selection || !status || (!next && !chatAction)) return;
 
     const choices = [...selection.querySelectorAll("button[data-template]")];
-    let selected = choices.find(choice => choice.getAttribute("aria-pressed") === "true" && !choice.disabled);
+    let selected = null;
     let saving = false;
+    let showingChatAction = false;
 
     for (const choice of choices) {
         choice.addEventListener("click", () => {
@@ -16,12 +18,13 @@
             for (const button of choices) {
                 button.setAttribute("aria-pressed", String(button === choice));
             }
-            next.disabled = false;
+            if (next) next.disabled = false;
             status.textContent = "";
+            if (chatAction && !showingChatAction) showChatAction();
         });
     }
 
-    next.addEventListener("click", async () => {
+    async function saveSelection() {
         if (saving || !selected || selected.disabled) return;
         saving = true;
         next.disabled = true;
@@ -53,5 +56,26 @@
             }
             next.disabled = !selected || selected.disabled;
         }
-    });
+    }
+
+    function showChatAction() {
+        showingChatAction = true;
+        window.wikkit.say(chatAction.innerHTML).then(() => {
+            next = document.getElementById("template-selection-continue");
+            if (!next) throw new Error("Wikkit's continue button was not created.");
+            next.disabled = !selected || selected.disabled;
+        }).catch(error => {
+            showingChatAction = false;
+            console.error("Could not show the template continue button", error);
+            status.textContent = "The Content button could not be displayed. Please select a template again.";
+        });
+    }
+
+    if (chatAction) {
+        window.registerWikkitCommands({commands: {
+            "continue-template-selection": {does: saveSelection},
+        }});
+    } else {
+        next.addEventListener("click", saveSelection);
+    }
 })();

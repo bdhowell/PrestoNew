@@ -10,6 +10,7 @@
     </label>
 </section>
 <p id="upload-status" role="status" aria-live="polite"></p>
+<script id="finish-prompt" type="application/json">{{ finish_prompt | tojson }}</script>
 <table id="items-list">
     <caption>Uploaded source files</caption>
     <thead><tr><th scope="col">Preview</th><th scope="col">Filename</th><th scope="col">Type</th></tr></thead>
@@ -32,6 +33,5 @@
     {% endfor %}
     </tbody>
 </table>
-<div class="centered-text"><button id="finish-upload" type="button">Finished</button></div>
 <p><a href="/posters/list">Back to my posters</a></p>
 {% endblock %}

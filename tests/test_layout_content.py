@@ -1115,6 +1115,10 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         await self.prompt()
         await self.page.locator("#chatinput").fill("Answer")
         await self.page.locator("#chatinput").press("Enter")
+        await self.page.route(
+            "https://presto.test/next",
+            lambda route: route.fulfill(body='<!doctype html><body data-clear-chat="false"></body>'),
+        )
         await self.page.goto("https://presto.test/next")
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/wikkit.js"))
         self.assertGreater(await self.page.locator("#chatlog button").count(), 0)
@@ -1177,7 +1181,7 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         public = await handle.evaluate(appearance)
         self.assertEqual(public["fontSize"], "32px")
         self.assertEqual(public["lineHeight"], "51.2px")
-        self.assertIn("/static/graphics/wikkicon.png", public["icon"])
+        self.assertIn("/static/graphics/wizard-head.svg", public["icon"])
         self.assertEqual(public["iconWidth"], "32px")
         self.assertEqual(public["iconHeight"], "32px")
 

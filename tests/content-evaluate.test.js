@@ -18,14 +18,14 @@ function node() {
         prepend(...children) { this.children.unshift(...children); },
         remove() {},
         replaceChildren(...children) { this.children = children; },
-        addEventListener() {},
+        addEventListener(type, handler) { this[`on${type}`] = handler; },
         setAttribute() {},
         style: {setProperty() {}},
         get childElementCount() { return this.children.length; },
     };
 }
 
-async function evaluate(suitableCount, classification = "figure") {
+async function evaluate(suitableCount, classification = "figure", failContinue = false, failEvaluation = false) {
     const nodes = {
         "#evaluation-poster": {...node(), textContent: '{"pid":1,"next_page":"/content/optimize"}'},
         "#evaluation-status": node(),
@@ -38,7 +38,6 @@ async function evaluate(suitableCount, classification = "figure") {
         "#evaluation-preview": node(),
         "#evaluation-details": node(),
         "#retry-evaluation": node(),
-        "#continue-poster": {...node(), textContent: "Continue to Optimization"},
     };
     const events = Array.from({length: suitableCount + 1}, (_, index) => {
         const rating = index < suitableCount ? "significantly" : "none";
@@ -59,28 +58,43 @@ async function evaluate(suitableCount, classification = "figure") {
     let read = false;
     const messages = [];
     const errors = [];
+    let rejectResponse;
+    let reloads = 0;
+    let requests = 0;
     const context = vm.createContext({
         document: {
             querySelector: selector => nodes[selector], createElement: node,
         },
         window: {
             addEventListener() {},
+            location: {reload: () => { reloads++; }},
             wikkit: {
-                say: async message => { messages.push(message); },
-                requestResponse: () => new Promise(() => {}),
+                say: async message => {
+                    if (failContinue === "say" && message.includes("<button")) throw new Error("Wikkit unavailable");
+                    messages.push(message);
+                },
+                requestResponse: () => new Promise((resolve, reject) => {
+                    if (failContinue === "closed") reject(new Error("Wikkit unavailable"));
+                    else rejectResponse = reject;
+                }),
             },
         },
         console: {error: (...args) => errors.push(args)},
-        fetch: async () => ({
-            ok: true,
-            body: {getReader: () => ({
-                read: async () => {
-                    if (read) return {done: true};
-                    read = true;
-                    return {done: false, value: bytes};
-                },
-            })},
-        }),
+        fetch: async () => {
+            requests++;
+            if (failEvaluation && requests === 1) return {ok: false, json: async () => ({detail: "Failed"})};
+            read = false;
+            return {
+                ok: true,
+                body: {getReader: () => ({
+                    read: async () => {
+                        if (read) return {done: true};
+                        read = true;
+                        return {done: false, value: bytes};
+                    },
+                })},
+            };
+        },
         AbortController,
         TextDecoder,
         Uint8Array,
@@ -91,7 +105,7 @@ async function evaluate(suitableCount, classification = "figure") {
     vm.runInContext(common, context);
     vm.runInContext(evaluation, context);
     for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
-    return {nodes, messages, errors};
+    return {nodes, messages, errors, rejectResponse, getReloads: () => reloads, getRequests: () => requests};
 }
 
 test("evaluation completion handles suitable counts at and above the word threshold", async () => {
@@ -99,7 +113,6 @@ test("evaluation completion handles suitable counts at and above the word thresh
         const {nodes, messages, errors} = await evaluate(count);
         assert.deepEqual(errors, []);
         assert.equal(nodes["#retry-evaluation"].hidden, true);
-        assert.equal(nodes["#continue-poster"].hidden, false);
         assert.match(nodes["#evaluation-status"].textContent, /Graphic review complete:/);
         assert.ok(messages.some(message => message.includes(`${display} may be useful for your poster; one are not suitable`)));
     }
@@ -117,7 +130,35 @@ test("evaluation offers optimization without announcing the optimization spell",
     assert.deepEqual(errors, []);
     const spells = messages.filter(message => message.includes("Imagio"));
     assert.equal(spells.length, 0);
-    assert.ok(messages.some(message => message.includes("Continue to Optimization")));
+    assert.ok(messages.some(message => message.includes('<button data-sends="ok">Continue</button>')));
+});
+
+test("a failed Wikkit continuation offers a page reload", async () => {
+    for (const failure of ["say", "closed", "disconnect"]) {
+        const {nodes, errors, rejectResponse, getReloads, getRequests} = await evaluate(0, "figure", failure);
+        if (failure === "disconnect") {
+            rejectResponse(new Error("Connection closed"));
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        assert.equal(nodes["#retry-evaluation"].hidden, false);
+        assert.equal(nodes["#retry-evaluation"].textContent, "Reload Page");
+        assert.match(nodes["#evaluation-status"].textContent, /Wikkit could not continue.*reload/);
+        assert.equal(errors.length, 1);
+        nodes["#retry-evaluation"].onclick();
+        assert.equal(getReloads(), 1);
+        assert.equal(getRequests(), 1);
+    }
+});
+
+test("an evaluation failure still retries evaluation without reloading", async () => {
+    const {nodes, getReloads, getRequests} = await evaluate(0, "figure", false, true);
+    assert.equal(nodes["#retry-evaluation"].hidden, false);
+    assert.equal(nodes["#retry-evaluation"].textContent, "Try Again");
+    nodes["#retry-evaluation"].onclick();
+    for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(getRequests(), 2);
+    assert.equal(getReloads(), 0);
+    assert.equal(nodes["#retry-evaluation"].hidden, true);
 });
 
 test("an equation below the rating bar is labelled supporting, other graphics not suitable", async () => {

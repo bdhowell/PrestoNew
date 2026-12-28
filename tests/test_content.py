@@ -10,7 +10,7 @@ import zipfile
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 from urllib.parse import quote
 
 import psycopg
@@ -80,6 +80,9 @@ class ContentRouteTests(unittest.TestCase):
         self.assertIn("Apple Numbers, Pages, and Keynote", response.text)
         self.assertIn("Markdown (MD)", response.text)
         self.assertIn('id="items-list"', response.text)
+        self.assertNotIn('id="finish-upload"', response.text)
+        initial_message = json.loads(response.text.split("window.wikkit.say(", 1)[1].split(");", 1)[0])
+        self.assertNotIn('data-does="finished-uploading"', initial_message)
         self.assertIn("/static/javascript/pages/content-upload.js", response.text)
         for suffix in content.FORMATS:
             self.assertIn(suffix, response.text)
@@ -115,16 +118,16 @@ class ContentRouteTests(unittest.TestCase):
                 response = self.client.get("/content/evaluate?from=template")
                 disabled = value is not None and value.lower() == "false"
                 destination = "/layout/edit" if disabled else "/content/optimize"
-                label = "Poster" if disabled else "Optimization"
                 self.assertEqual(response.status_code, 200)
-                self.assertIn(f'{{"next_page": "{destination}", "pid": 11}}', response.text)
-                self.assertIn(f">Continue to {label}</button>", response.text)
+                self.assertIn(f'"next_page": "{destination}"', response.text)
+                self.assertNotIn('id="continue-poster"', response.text)
 
-    def test_elucidation_page_shows_wikkit_writing_graphic(self) -> None:
-        response = self.client.get("/content/elucidate")
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('/static/graphics/wikkitwriting.png', response.text)
-        self.assertIn('alt="Wikkit writing"', response.text)
+    def test_processing_pages_show_their_wizard_banners(self) -> None:
+        for page, graphic in (("extract", "extract"), ("elucidate", "elucidate"), ("evaluate", "evaluate")):
+            with self.subTest(page=page):
+                response = self.client.get(f"/content/{page}")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(f'src="/static/graphics/wizard-{graphic}.svg"', response.text)
 
     def test_existing_files_escape_names_and_do_not_repeat_first_upload_intro(self) -> None:
         self.sources.list_sources.return_value = [ITEM]
@@ -132,6 +135,11 @@ class ContentRouteTests(unittest.TestCase):
         self.assertIn("&lt;paper&gt;.pdf", response.text)
         self.assertNotIn("upload your source content", response.text)
         self.assertNotIn("Rich Text Format", response.text)
+        initial_message = json.loads(response.text.split("window.wikkit.say(", 1)[1].split(");", 1)[0])
+        self.assertIn(
+            '<br><button class="action finish-upload-action" data-does="finished-uploading">'
+            'Continue</button>', initial_message,
+        )
 
     def test_reduced_conversion_notice_is_visible_on_page_and_upload_response(self) -> None:
         for value in ("yes", "true"):
@@ -254,8 +262,8 @@ class ContentRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("your content has finished uploading", response.text)
         self.assertIn("reading through it now", response.text)
-        self.assertIn('/static/graphics/wikkitbooks.png', response.text)
-        self.assertIn('alt="Wikkit reading from books"', response.text)
+        self.assertIn('/static/graphics/wizard-extract.svg', response.text)
+        self.assertIn('alt="Wikkit reading among books in his laboratory"', response.text)
         self.assertIn("/static/javascript/pages/content-extract.js", response.text)
         self.assertIn("/static/css/pages/content-extract.css", response.text)
         self.assertIn('id="retry-extraction" type="button" hidden disabled', response.text)
@@ -318,7 +326,7 @@ class ContentRouteTests(unittest.TestCase):
         self.assertIn("&lt;Logo&gt;", response.text)
         self.assertNotIn("second line", response.text)
         self.assertIn("/content/1/thumbnail", response.text)
-        self.assertIn('id="finish-upload"', response.text)
+        self.assertNotIn('id="finish-upload"', response.text)
 
     def test_thumbnail_is_owner_checked_and_reencoded_as_private_png(self) -> None:
         from PIL import Image
@@ -365,8 +373,8 @@ class ContentRouteTests(unittest.TestCase):
         response = self.client.get("/content/evaluate")
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("predicting", response.text)
-        self.assertIn('/static/graphics/wikkitmeasuring.png', response.text)
-        self.assertIn('alt="Wikkit measuring a graphic"', response.text)
+        self.assertIn('/static/graphics/wizard-evaluate.svg', response.text)
+        self.assertIn('alt="Wikkit examining a diagram in his laboratory"', response.text)
         self.assertIn("/static/javascript/pages/content-evaluate.js", response.text)
         self.assertIn('"pid": 11', response.text)
         self.sources.evaluation_sources.assert_not_awaited()
@@ -2575,8 +2583,11 @@ class ProcessingTests(unittest.IsolatedAsyncioTestCase):
                 if bot.handle_message.await_count:
                     break
                 await asyncio.sleep(0)
-            bot.request_response.assert_awaited_with(remind=False)
-            bot.send.assert_awaited_once_with({"command": {"does": "finished-uploading"}})
+            self.assertEqual(bot.request_response.await_args_list, [call(remind=False)] * 3)
+            self.assertEqual(bot.send.await_args_list, [
+                call({"command": {"does": "open-input"}}),
+                call({"command": {"does": "finished-uploading"}}),
+            ])
             bot.handle_message.assert_awaited_once_with("What formats can you read?")
         finally:
             task.cancel()
