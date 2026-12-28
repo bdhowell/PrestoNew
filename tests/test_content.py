@@ -120,11 +120,12 @@ class ContentRouteTests(unittest.TestCase):
                 self.assertIn(f'{{"next_page": "{destination}", "pid": 11}}', response.text)
                 self.assertIn(f">Continue to {label}</button>", response.text)
 
-    def test_elucidation_page_shows_wikkit_writing_graphic(self) -> None:
-        response = self.client.get("/content/elucidate")
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('/static/graphics/wikkitwriting.png', response.text)
-        self.assertIn('alt="Wikkit writing"', response.text)
+    def test_processing_pages_show_their_wizard_banners(self) -> None:
+        for page, graphic in (("extract", "extract"), ("elucidate", "elucidate"), ("evaluate", "evaluate")):
+            with self.subTest(page=page):
+                response = self.client.get(f"/content/{page}")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(f'src="/static/graphics/wizard-{graphic}.svg"', response.text)
 
     def test_existing_files_escape_names_and_do_not_repeat_first_upload_intro(self) -> None:
         self.sources.list_sources.return_value = [ITEM]
@@ -254,8 +255,8 @@ class ContentRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("your content has finished uploading", response.text)
         self.assertIn("reading through it now", response.text)
-        self.assertIn('/static/graphics/wikkitbooks.png', response.text)
-        self.assertIn('alt="Wikkit reading from books"', response.text)
+        self.assertIn('/static/graphics/wizard-extract.svg', response.text)
+        self.assertIn('alt="Wikkit reading among books in his laboratory"', response.text)
         self.assertIn("/static/javascript/pages/content-extract.js", response.text)
         self.assertIn("/static/css/pages/content-extract.css", response.text)
         self.assertIn('id="retry-extraction" type="button" hidden disabled', response.text)
@@ -365,8 +366,8 @@ class ContentRouteTests(unittest.TestCase):
         response = self.client.get("/content/evaluate")
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("predicting", response.text)
-        self.assertIn('/static/graphics/wikkitmeasuring.png', response.text)
-        self.assertIn('alt="Wikkit measuring a graphic"', response.text)
+        self.assertIn('/static/graphics/wizard-evaluate.svg', response.text)
+        self.assertIn('alt="Wikkit examining a diagram in his laboratory"', response.text)
         self.assertIn("/static/javascript/pages/content-evaluate.js", response.text)
         self.assertIn('"pid": 11', response.text)
         self.sources.evaluation_sources.assert_not_awaited()

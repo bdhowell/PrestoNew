@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="417" height="573" viewBox="174.7 41.2 417 573" role="img" aria-labelledby="title desc">
+  <title id="title">The celestial wizard’s head</title>
+  <desc id="desc">A friendly silver-bearded wizard wearing a tall blue hat decorated with golden stars and a crescent moon.</desc>
+  <defs>
+    <linearGradient id="hat" x1="0" y1=".16" x2=".95" y2=".95">
+      <stop stop-color="#5596ed"/><stop offset=".46" stop-color="#2b63c4"/><stop offset="1" stop-color="#233779"/>
+    </linearGradient>
+    <linearGradient id="brim" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#3979d0"/><stop offset="1" stop-color="#1a2d69"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fff0ad"/><stop offset=".5" stop-color="#f6c75b"/><stop offset="1" stop-color="#d98b38"/>
+    </linearGradient>
+    <linearGradient id="skin" x1=".1" y1="0" x2=".9" y2="1">
+      <stop stop-color="#ffe2bd"/><stop offset="1" stop-color="#d98b68"/>
+    </linearGradient>
+    <linearGradient id="beard" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#fffdf2"/><stop offset=".55" stop-color="#e7edf2"/><stop offset="1" stop-color="#aabbd3"/>
+    </linearGradient>
+    <g id="star">
+      <path fill="url(#gold)" stroke="#fff0ba" stroke-width="1.2" stroke-linejoin="round" d="M0 -15 4.1 -4.7 15 0 4.1 4.7 0 15 -4.1 4.7 -15 0 -4.1 -4.7Z"/>
+    </g>
+    <g id="smallstar"><path fill="#f8d881" d="M0 -6 1.6 -1.6 6 0 1.6 1.6 0 6 -1.6 1.6 -6 0 -1.6 -1.6Z"/></g>
+  </defs>
+  <!-- Hair and ears -->
+  <path d="M277 326Q282 268 369 263Q461 256 487 318L491 430Q479 484 445 494L311 483Q266 456 264 411Z" fill="url(#beard)" stroke="#68788e" stroke-width="4.6"/>
+  <path d="M286 375Q269 358 256 376Q244 394 259 418Q270 432 286 425M479 375Q497 358 509 376Q520 394 505 418Q494 432 478 425" fill="url(#skin)" stroke="#815347" stroke-width="3.5"/>
+  <path d="M264 389Q276 386 278 403M502 389Q490 386 489 403" stroke="#b07a65" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <!-- Face -->
+  <path d="M287 342Q311 304 383 305Q456 305 480 342L480 395Q478 445 437 469Q383 506 330 469Q289 449 286 395Z" fill="url(#skin)" stroke="#815347" stroke-width="4"/>
+  <!-- Flowing beard with layered contours -->
+  <path d="M288 408Q300 425 321 428Q352 434 383 424Q410 433 443 428Q465 425 480 408Q491 447 468 482Q473 516 443 546Q438 577 411 596Q394 616 374 609Q350 603 338 579Q300 565 300 529Q273 508 283 477Q264 448 288 408Z" fill="url(#beard)" stroke="#68788e" stroke-width="4.5" stroke-linejoin="round"/>
+  <g fill="none" stroke="#9caec4" stroke-linecap="round" stroke-width="3">
+    <path d="M299 455Q288 493 320 518Q307 546 346 568"/>
+    <path d="M323 456Q312 490 344 519Q335 553 367 583"/>
+    <path d="M361 475Q349 503 377 533Q365 565 388 595"/>
+    <path d="M412 468Q431 502 404 535Q415 568 394 588"/>
+    <path d="M451 454Q470 494 440 518Q449 543 420 567"/>
+  </g>
+  <g fill="none" stroke="#fffdf5" opacity=".75" stroke-width="4" stroke-linecap="round">
+    <path d="M309 466Q312 490 331 503M345 479Q338 509 356 524M391 487Q400 520 386 540M438 478Q444 504 428 520"/>
+  </g>
+  <!-- Kind eyes and eyebrows -->
+  <path d="M302 358Q320 339 346 351M420 351Q446 339 464 358" fill="none" stroke="#efeee9" stroke-width="12" stroke-linecap="round"/>
+  <path d="M303 360Q324 344 347 355M418 355Q442 344 463 360" fill="none" stroke="#78869a" stroke-width="2.3" stroke-linecap="round"/>
+  <path d="M303 379Q325 361 347 379M420 379Q441 361 463 379" fill="none" stroke="#714a46" stroke-width="3.5" stroke-linecap="round"/>
+  <ellipse cx="323" cy="379" rx="7.2" ry="9.5" fill="#273d59"/>
+  <ellipse cx="443" cy="379" rx="7.2" ry="9.5" fill="#273d59"/>
+  <circle cx="325" cy="376" r="2.3" fill="#fff"/><circle cx="445" cy="376" r="2.3" fill="#fff"/>
+  <path d="M377 377Q368 395 365 405Q366 419 384 419Q400 418 401 408" fill="url(#skin)" stroke="#a76d5a" stroke-width="3" stroke-linecap="round"/>
+  <ellipse cx="312" cy="407" rx="18" ry="8" fill="#e3a18c" opacity=".6"/>
+  <ellipse cx="455" cy="407" rx="18" ry="8" fill="#e3a18c" opacity=".6"/>
+  <path d="M362 447Q383 461 404 447" stroke="#95655d" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  <!-- Twirled moustache -->
+  <path d="M381 422Q355 408 326 428Q307 441 295 428Q296 454 324 455Q354 455 383 434Q412 455 442 455Q470 454 471 428Q459 441 440 428Q411 408 385 422Z" fill="#fffdf2" stroke="#8794a7" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M308 443Q337 446 359 430M458 443Q429 446 407 430" fill="none" stroke="#c1cad4" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Shadow beneath the hat brim -->
+  <path d="M239 325Q383 349 525 322L512 346Q383 371 253 346Z" fill="#1b2e60" opacity=".38"/>
+  <!-- Broad brim and distinctive bent pointed crown -->
+  <path d="M188 292Q243 260 305 267Q387 244 475 262Q530 263 574 287Q599 301 579 318Q534 352 386 349Q239 353 190 326Q168 311 188 292Z" fill="url(#brim)" stroke="#182f69" stroke-width="5.5"/>
+  <path d="M221 301Q385 268 555 300" fill="none" stroke="#6eabef" stroke-width="4" stroke-linecap="round" opacity=".6"/>
+  <path d="M270 289Q286 216 320 157Q356 93 415 62Q451 44 492 45Q462 66 445 102Q428 141 458 176Q482 208 502 285Q396 318 270 289Z" fill="url(#hat)" stroke="#182f69" stroke-width="5.5" stroke-linejoin="round"/>
+  <path d="M290 273Q312 192 352 135Q398 71 465 55Q405 87 386 125Q333 191 321 271Z" fill="#91baf8" opacity=".19"/>
+  <path d="M445 102Q421 139 445 171" fill="none" stroke="#162e6d" opacity=".5" stroke-width="4" stroke-linecap="round"/>
+  <!-- Golden moon high on the crown -->
+  <g transform="translate(394 184) rotate(-18)">
+    <path d="M19 -43A47 47 0 1 0 39 36A39 39 0 0 1 19 -43Z" fill="url(#gold)" stroke="#ffe8a9" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M-14 -30Q-39 -5 -21 21" fill="none" stroke="#fff8d9" stroke-width="3" stroke-linecap="round" opacity=".85"/>
+  </g>
+  <!-- Scattered embroidered celestial decoration -->
+  <use xlink:href="#star" transform="translate(412 99) rotate(14) scale(.76)"/>
+  <use xlink:href="#star" transform="translate(343 159) rotate(-12) scale(.68)"/>
+  <use xlink:href="#star" transform="translate(450 229) rotate(15) scale(.95)"/>
+  <use xlink:href="#star" transform="translate(317 239) rotate(13) scale(.9)"/>
+  <use xlink:href="#star" transform="translate(401 258) rotate(-6) scale(.56)"/>
+  <use xlink:href="#smallstar" transform="translate(365 119)"/>
+  <use xlink:href="#smallstar" transform="translate(438 153)"/>
+  <use xlink:href="#smallstar" transform="translate(343 208)"/>
+  <use xlink:href="#smallstar" transform="translate(379 246)"/>
+  <use xlink:href="#smallstar" transform="translate(476 259)"/>
+  <use xlink:href="#smallstar" transform="translate(300 267)"/>
+  <use xlink:href="#smallstar" transform="translate(430 132)"/>
+  <circle cx="367" cy="228" r="2.3" fill="#f9df9e"/>
+  <circle cx="426" cy="264" r="2" fill="#f9df9e"/>
+  <circle cx="399" cy="126" r="2" fill="#f9df9e"/>
+  <!-- Hat band -->
+  <path d="M275 274Q385 302 496 272L502 285Q505 293 490 298Q386 326 272 299L267 290Z" fill="url(#gold)" stroke="#815b37" stroke-width="2.8" stroke-linejoin="round"/>
+  <path d="M278 281Q381 310 493 280" fill="none" stroke="#fff2c6" stroke-width="2" opacity=".85"/>
+</svg>

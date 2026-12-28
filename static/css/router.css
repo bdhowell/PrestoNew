@@ -82,7 +82,7 @@ body:has(> #chatbot) > #controls {
     flex: none;
     width: 2.00rem;
     height: 2.00rem;
-    background: url("/static/graphics/wikkicon.png") center / contain no-repeat;
+    background: url("/static/graphics/wizard-head.svg") center / contain no-repeat;
 }
 
 #chatbot .chatbot-close {

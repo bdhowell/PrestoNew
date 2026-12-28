@@ -3,8 +3,13 @@
 {% block styles %}<link rel="stylesheet" href="/static/css/pages/layout-template-select.css">{% endblock %}
 {% block scripts %}<script src="/static/javascript/pages/layout-template-select.js" defer></script>{% endblock %}
 {% block content %}
-<h1>Choose a poster template</h1>
-<p>Choose a layout in {{ orientation }} orientation for {{ display_dimensions }}, then continue.</p>
+<div class="wizard-page-heading">
+    <img src="/static/graphics/wizard-template.svg" alt="Wikkit designing a poster" width="1000" height="1000">
+    <div>
+        <h1>Choose a poster template</h1>
+        <p>Choose a layout in {{ orientation }} orientation for {{ display_dimensions }}, then continue.</p>
+    </div>
+</div>
 <section id="template-selection" data-pid="{{ poster.pid }}"
          data-from-dimensions="{{ 'true' if from_dimensions else 'false' }}">
     {% if display_templates %}

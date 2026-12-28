@@ -1177,7 +1177,7 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         public = await handle.evaluate(appearance)
         self.assertEqual(public["fontSize"], "32px")
         self.assertEqual(public["lineHeight"], "51.2px")
-        self.assertIn("/static/graphics/wikkicon.png", public["icon"])
+        self.assertIn("/static/graphics/wizard-head.svg", public["icon"])
         self.assertEqual(public["iconWidth"], "32px")
         self.assertEqual(public["iconHeight"], "32px")
 

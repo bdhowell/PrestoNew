@@ -1,8 +1,13 @@
 {% extends "page.html" %}
 {% block title %}Poster dimensions - {{ app_name() }}{% endblock %}
 {% block content %}
-<h1>Poster dimensions</h1>
-<p>Tell Wikkit the height and width of your poster.</p>
+<div class="wizard-page-heading">
+    <img src="/static/graphics/wizard-dimensions.svg" alt="Wikkit drawing at a drafting easel" width="1000" height="1000">
+    <div>
+        <h1>Poster dimensions</h1>
+        <p>Tell Wikkit the height and width of your poster.</p>
+    </div>
+</div>
 {% if from_editor %}
 <button type="button" id="return-to-poster">Return to Poster</button>
 {% endif %}

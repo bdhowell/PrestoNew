@@ -1960,11 +1960,11 @@ class WikkitRouterPageTests(unittest.TestCase):
     def test_magic_page_shows_brand_for_new_visitors(self) -> None:
         response = self.client.get("/wikkit/magic")
         self.assertEqual(response.status_code, 200)
-        self.assertIn('src="/static/graphics/wikkit.svg"', response.text)
+        self.assertIn('src="/static/graphics/wizard.svg"', response.text)
         self.assertIn('class="brand-name"', response.text)
         self.assertIn('data-page="wikkit-magic"', response.text)
         self.assertIn('src="/static/javascript/pages/wikkit-magic.does"', response.text)
-        self.assertEqual(self.client.get("/static/graphics/wikkit.svg").status_code, 200)
+        self.assertEqual(self.client.get("/static/graphics/wizard.svg").status_code, 200)
 
     def test_magic_page_sends_returning_visitors_to_sign_in(self) -> None:
         self.client.cookies.set(identity.NAME_COOKIE, "Ada")

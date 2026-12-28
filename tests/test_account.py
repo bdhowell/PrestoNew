@@ -252,7 +252,7 @@ class AccountWithoutDatabaseTests(unittest.TestCase):
         response = self.client.get("/account/signin")
         self.assertIn("&lt;b&gt;Ada&lt;/b&gt;", response.text)
         self.assertNotIn("<b>Ada</b>", response.text)
-        self.assertIn('src="/static/graphics/wikkit.svg"', response.text)
+        self.assertIn('src="/static/graphics/wizard.svg"', response.text)
 
 
 class AccountMenuTests(unittest.TestCase):

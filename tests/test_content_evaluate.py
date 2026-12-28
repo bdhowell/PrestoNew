@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import async_playwright
 
 import layout
+from routers import conferences as conference_routes
 from tests import test_content
 
 
@@ -14,8 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 EVALUATION_MARKUP = """
     <main>
+    <img class="wizard-banner" width="2400" height="400" alt="Wikkit examining a diagram">
     <h1>Evaluating your graphics</h1>
-    <p class="centered-text"><img width="400" height="300" alt="Wikkit measuring a graphic"></p>
     <script id="evaluation-poster" type="application/json">{"pid":11,"next_page":"/content/optimize"}</script>
     <p id="evaluation-status"></p>
     <div id="evaluation-progress" hidden>
@@ -710,6 +711,89 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
 class PosterFlowBrowserTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         test_content.ContentRouteTests.setUp(self)
+
+    async def test_wizard_graphics_fit_visible_page_area(self) -> None:
+        self.client.app.include_router(layout.router)
+        self.client.app.include_router(conference_routes.router)
+        self.posters.conference_details.return_value = ("", {})
+
+        @self.client.app.middleware("http")
+        async def select_poster(request, call_next):
+            request.state.poster_id = 11
+            return await call_next(request)
+
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            self.addAsyncCleanup(browser.close)
+            page = await browser.new_page(java_script_enabled=False)
+            page.set_default_timeout(5000)
+            page.set_default_navigation_timeout(5000)
+
+            async def serve(route):
+                url = urlsplit(route.request.url)
+                if url.netloc != "testserver":
+                    await route.abort()
+                    return
+                response = self.client.get(route.request.url)
+                await route.fulfill(status=response.status_code, body=response.content,
+                                    content_type=response.headers.get("content-type", "text/plain"))
+
+            await page.route("**/*", serve)
+            pages = (
+                ("/content/extract", "extract", True),
+                ("/content/elucidate", "elucidate", True),
+                ("/content/evaluate", "evaluate", True),
+                ("/conferences/query", "conference", False),
+                ("/layout/dimensions", "dimensions", False),
+                ("/layout/template", "template", False),
+            )
+            for width, chat_open in ((1280, False), (375, True)):
+                await page.set_viewport_size({"width": width, "height": 800})
+                for path, graphic, banner in pages:
+                    with self.subTest(path=path, width=width):
+                        await page.goto(f"http://testserver{path}")
+                        if chat_open:
+                            await page.evaluate("""() => {
+                                document.body.style.setProperty('--chat-window-transition', '0ms');
+                                const chat = document.createElement('div');
+                                chat.id = 'chatbot';
+                                document.body.append(chat);
+                            }""")
+                        image = page.locator(f'img[src="/static/graphics/wizard-{graphic}.svg"]')
+                        await image.wait_for(state="visible")
+                        geometry = await image.evaluate("""image => {
+                            const rect = image.getBoundingClientRect();
+                            const main = document.querySelector('main').getBoundingClientRect();
+                            const menu = document.querySelector('.basic-menu').getBoundingClientRect();
+                            const heading = document.querySelector('main h1').getBoundingClientRect();
+                            return {left: rect.left, right: rect.right, top: rect.top,
+                                    width: rect.width, height: rect.height, loaded: image.naturalWidth,
+                                    mainLeft: main.left, mainRight: main.right, menuBottom: menu.bottom,
+                                    headingTop: heading.top};
+                        }""")
+                        self.assertGreater(geometry["loaded"], 0)
+                        self.assertGreater(geometry["width"], 0)
+                        self.assertGreater(geometry["height"], 0)
+                        self.assertGreaterEqual(geometry["top"], geometry["menuBottom"] - 1)
+                        self.assertLessEqual(geometry["right"], geometry["mainRight"])
+                        if banner:
+                            self.assertAlmostEqual(
+                                (geometry["left"] + geometry["right"]) / 2,
+                                (geometry["mainLeft"] + geometry["mainRight"]) / 2, delta=1,
+                            )
+                            self.assertLess(geometry["top"], geometry["headingTop"])
+                        else:
+                            self.assertLess(geometry["left"], geometry["mainLeft"] + 30)
+                        if path == "/content/evaluate":
+                            await page.evaluate("""() => {
+                                document.querySelector('#graphic-evaluations').hidden = false;
+                                document.querySelector('#graphic-evaluations').textContent = 'Evaluation result';
+                                document.querySelector('#continue-poster').hidden = false;
+                            }""")
+                            results = await page.locator("#graphic-evaluations").bounding_box()
+                            button = await page.locator("#continue-poster").bounding_box()
+                            self.assertGreater(results["height"], 0)
+                            self.assertLessEqual(button["y"] + button["height"], 800)
 
     async def test_template_flow_continues_from_evaluation_to_the_editor(self) -> None:
         self.client.app.include_router(layout.router)
