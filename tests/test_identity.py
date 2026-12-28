@@ -18,6 +18,12 @@ def request(cookies: str = "", session: dict | None = None) -> Request:
 
 
 class IdentityTests(unittest.TestCase):
+    def test_application_name_defaults_and_can_be_configured(self) -> None:
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(identity.application_name(), "Poster Alchemy")
+        with patch.dict("os.environ", {"APPLICATION_NAME": "Custom name"}):
+            self.assertEqual(identity.application_name(), "Custom name")
+
     def test_cookie_name_decodes_valid_name_and_rejects_malformed_utf8(self) -> None:
         connection = request(f"{identity.NAME_COOKIE}=Ada%20Lovelace")
         self.assertEqual(identity.cookie_name(connection), "Ada Lovelace")

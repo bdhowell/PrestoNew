@@ -1,4 +1,4 @@
-"""PrestoPresentations FastAPI application."""
+"""Poster Alchemy FastAPI application."""
 
 import logging
 import mimetypes
@@ -56,7 +56,7 @@ import layout
 import magic
 from content import SourceFiles
 from hosts import CanonicalHostMiddleware
-from identity import identity_context
+from identity import application_name, identity_context
 from memory import memory_context
 from posters import poster_context
 from routers import (
@@ -80,7 +80,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(
-    title="PrestoPresentations",
+    title=application_name(),
     lifespan=lifespan,
     # identity_context installs the trusted user_id that memory_context relies on.
     dependencies=[

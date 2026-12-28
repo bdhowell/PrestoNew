@@ -22,7 +22,7 @@ SESSION_USER_ID = "user_id"
 
 
 def application_name() -> str:
-    return os.environ.get("APPLICATION_NAME", "PrestoPresentations")
+    return os.environ.get("APPLICATION_NAME", "Poster Alchemy")
 
 
 def clean_name(name: object) -> str | None:

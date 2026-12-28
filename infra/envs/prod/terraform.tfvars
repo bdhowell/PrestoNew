@@ -41,13 +41,13 @@ manual_secret_env = {
 # Infrastructure-derived settings (PUBLIC_BASE_URL, GCS_BUCKET, SESSION_*,
 # MULTIPLE_SERVERS, SYSTEM_PURGE_ENABLED) are set in main.tf; values here win.
 app_env = {
-  APPLICATION_NAME = "AutoPoster"
+  APPLICATION_NAME = "Poster Alchemy"
   LOG_LEVEL        = "info"
 
   # Mail goes through Resend's SMTP relay (Cloud Run blocks outbound port 25).
   # The domain's DKIM, SPF (send/rsend) and DMARC records are in domain_extra_records.
   MAIL_BACKEND  = "smtp"
-  MAIL_FROM     = "AutoPoster <wikkit@posteralchemy.ai>"
+  MAIL_FROM     = "Poster Alchemy <wikkit@posteralchemy.ai>"
   SMTP_HOST     = "smtp.resend.com"
   SMTP_PORT     = "587"
   SMTP_USERNAME = "resend"
