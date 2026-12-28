@@ -2,7 +2,7 @@
  * Wikkit chatbot client.
  *
  * Loaded on every page. Owns the in-page overlay and websocket, restoring
- * the overlay's content and state from this tab's sessionStorage.
+ * the overlay's state from this tab's sessionStorage.
  */
 (() => {
     "use strict";
@@ -101,7 +101,7 @@
         } catch (error) {
             console.error("Wikkit could not restore its saved state", error);
         }
-        if (document.body.dataset.clearChat === "true") {
+        if (document.body.dataset.clearChat !== "false") {
             chatbot.querySelector("#chatlog").replaceChildren();
         }
         chatbot.querySelectorAll(".chatbot-resize, .chatbot-close").forEach((element) => element.remove());

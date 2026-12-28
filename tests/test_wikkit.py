@@ -508,6 +508,8 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.word_interval = 0
         self.word_deviation = 0
         self.prompt_on_connect = True
+        self.clear_chat = None
+        self.omit_clear_chat = False
         self.messages = []
         self.current_poster = posters.Poster(11, "Poster", None, 48, 36, None, None, False, None, units="in")
         dimension_pairs = json.loads(
@@ -524,8 +526,12 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
                     request, "layout/dimensions.html", "layout-dimensions",
                     dimension_pairs=dimension_pairs, from_editor=from_editor, poster=self.current_poster,
                     wikkit_workflow="layout-dimensions-edit" if from_editor else "layout-dimensions",
+                    **({"clear_chat": self.clear_chat} if self.clear_chat is not None else {}),
                 )
-                await route.fulfill(body=rendered.body, content_type="text/html")
+                body = rendered.body
+                if self.omit_clear_chat:
+                    body = re.sub(rb'data-clear-chat="(?:true|false)"', b"", body)
+                await route.fulfill(body=body, content_type="text/html")
             elif path.startswith("/static/"):
                 response = client.get(path)
                 await route.fulfill(
@@ -933,6 +939,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_chatbot_fixed_panel_restores_legacy_content_and_animates(self) -> None:
         self.prompt_on_connect = False
+        self.clear_chat = False
         await self.page.add_init_script("""(() => {
             sessionStorage.setItem('wikkit.chatbot', JSON.stringify({
                 content: '<header class="chatbot-handle">Wikkit</header>'
@@ -1450,6 +1457,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.evaluate("window.response"), "Okay")
 
     async def test_navigation_persists_complete_output_without_replaying(self) -> None:
+        self.clear_chat = False
         await self.start_timed_output()
         await self.page.evaluate("() => { window.wikkit.say('one two three'); }")
         self.assertEqual(await self.page.locator("#chatlog .chat").text_content(), "one ")
@@ -1457,6 +1465,21 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator("#chatlog .chat").text_content(), "one two three")
         await expect(self.page.locator("#chatlog [aria-busy]")).to_have_count(0)
         self.assertFalse(await self.page.locator("#chatlog .chat").evaluate("el => el.inert"))
+
+    async def test_reload_and_navigation_clear_chat_by_default(self) -> None:
+        self.prompt_on_connect = False
+        await self.page.goto("http://wikkit.test/layout/dimensions")
+        for omit_attribute in (False, True):
+            with self.subTest(omit_attribute=omit_attribute):
+                await self.page.evaluate("window.wikkit.say('Previous conversation')")
+                await expect(self.page.locator("#chatlog")).to_contain_text("Previous conversation")
+                self.omit_clear_chat = omit_attribute
+                if omit_attribute:
+                    await self.page.goto("http://wikkit.test/layout/dimensions?from=editor")
+                else:
+                    await self.page.reload()
+                await expect(self.page.locator("#chatlog")).not_to_contain_text("Previous conversation")
+        self.assertEqual(self.errors, [])
 
     async def test_zero_timing_outputs_immediately(self) -> None:
         self.prompt_on_connect = False
@@ -1509,7 +1532,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.page.reload()
         await self.page.wait_for_function(
-            "document.querySelectorAll('#chatlog .chat').length === 2"
+            "document.querySelectorAll('#chatlog .chat').length === 1"
         )
         await self.assert_response_available()
 

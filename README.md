@@ -25,6 +25,10 @@ For a detailed feature inventory, see [FEATURES.md](FEATURES.md). For search and
 Wikkit opens as a fixed panel on the right. Use its close button to collapse it
 and the wizard-hat Wikkit tab at the right edge to reopen it. Page content and the poster
 editor viewport resize with the panel.
+Wikkit's chat log is cleared on page load by default, while the panel state is
+restored for the current tab. Pages can retain the log by setting
+`clear_chat=False` when rendering the standard page template, or
+`data-clear-chat="false"` on the body.
 
 ## Tech stack
 

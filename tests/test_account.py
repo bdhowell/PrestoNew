@@ -235,10 +235,7 @@ class AccountWithoutDatabaseTests(unittest.TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(f'data-page="{page}"', response.text)
-                self.assertIn(
-                    f'data-clear-chat="{"true" if page in ("account-signin", "account-signout") else "false"}"',
-                    response.text,
-                )
+                self.assertIn('data-clear-chat="true"', response.text)
                 if page == "account-signout":
                     self.assertNotIn('src="/static/javascript/account/router.js"', response.text)
                     self.assertIn('src="/static/javascript/pages/account-signout.js"', response.text)
