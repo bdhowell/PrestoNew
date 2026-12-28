@@ -145,7 +145,7 @@ class TemplatePreviewTests(unittest.TestCase):
                 <p id="template-selection-status"></p>
                 <template id="template-selection-chat-action">
                     <button id="template-selection-continue" class="action"
-                            data-does="continue-template-selection" disabled>Content</button>
+                            data-does="continue-template-selection" disabled>Continue</button>
                 </template>
             </section>
         """)
@@ -166,7 +166,7 @@ class TemplatePreviewTests(unittest.TestCase):
         border = cards.nth(0).locator(".template-preview").evaluate("el => getComputedStyle(el).borderWidth")
         self.page.get_by_role("button", name="Central").click()
         continue_button.wait_for()
-        self.assertEqual(continue_button.inner_text(), "Content")
+        self.assertEqual(continue_button.inner_text(), "Continue")
         self.assertTrue(continue_button.is_enabled())
         self.assertEqual(posted, [])
         self.assertEqual(
@@ -199,7 +199,7 @@ class TemplatePreviewTests(unittest.TestCase):
                 <button data-template="vertical" data-available="true" aria-pressed="false">Vertical</button>
                 <p id="template-selection-status"></p>
                 <template id="template-selection-chat-action">
-                    <button id="template-selection-continue" disabled>Content</button>
+                    <button id="template-selection-continue" disabled>Continue</button>
                 </template>
             </section>
             <div id="chatlog"></div>

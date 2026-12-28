@@ -139,7 +139,7 @@ From the editor's Dimensions button, the page outlines the current size, units,
 and orientation, including square sizes, and offers Return to Poster on the page
 and in Wikkit. A successful change returns to the editor; the setup flow continues
 to content upload. On the template page, no design is selected initially.
-Select one to reveal Content in Wikkit's log, or use Return on the page when
+Select one to reveal Continue in Wikkit's log, or use Return on the page when
 editing, to save it and proceed.
 Template previews show sample content at a standard size for the poster's
 orientation. They are rendered once at server start-up, so restart the server after

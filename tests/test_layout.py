@@ -785,8 +785,8 @@ class LayoutRouteTests(unittest.TestCase):
 
     def test_template_continue_button_reflects_origin_and_valid_selection(self) -> None:
         for path, template, label in (
-            ("/layout/template?from=dimensions", None, "Content"),
-            ("/layout/template?from=dimensions", "central", "Content"),
+            ("/layout/template?from=dimensions", None, "Continue"),
+            ("/layout/template?from=dimensions", "central", "Continue"),
             ("/layout/template?from=editor", "central", "Return to poster layout"),
             ("/layout/template", "central", "Return to poster layout"),
             ("/layout/template", "arena", "Return to poster layout"),
@@ -816,7 +816,7 @@ class LayoutRouteTests(unittest.TestCase):
                     document.get_element_by_id("template-selection").get("data-from-dimensions"),
                     str(from_dimensions).lower(),
                 )
-                expected_label = "Content" if from_dimensions else "Return to poster layout"
+                expected_label = "Continue" if from_dimensions else "Return to poster layout"
                 self.assertEqual(
                     document.get_element_by_id("template-selection-continue").text_content().strip(),
                     expected_label,
