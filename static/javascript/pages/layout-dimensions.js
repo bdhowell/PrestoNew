@@ -51,7 +51,7 @@
         next = null;
         showingChatAction = true;
         window.wikkit.say(
-            '<button type="button" id="dimension-selection-continue" data-does="continue-dimensions">Continue</button>',
+            '<button type="button" id="dimension-selection-continue" class="navigation-button" data-does="continue-dimensions">Continue</button>',
         ).then(() => {
             next = document.querySelector("#chatlog #dimension-selection-continue");
             if (!next) throw new Error("Wikkit's continue button was not created.");

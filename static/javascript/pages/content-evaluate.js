@@ -233,7 +233,7 @@
 
     async function promptToContinue(message) {
         try {
-            await window.wikkit.say(`${message}<button data-sends="ok">Continue</button>`);
+            await window.wikkit.say(`${message}<button class="navigation-button" data-sends="ok">Continue</button>`);
             if (leaving) return;
             await window.wikkit.requestResponse();
             if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin(poster.next_page)});

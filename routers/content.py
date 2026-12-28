@@ -53,7 +53,7 @@ FORMATS_MESSAGE = (
 )
 UPLOAD_PROMPT = "<p>Go ahead and upload your content.{finish_button}</p>"
 FINISH_BUTTON = (
-    '<br><button class="action finish-upload-action" data-does="finished-uploading">'
+    '<br><button class="action finish-upload-action navigation-button" data-does="finished-uploading">'
     'Continue</button>'
 )
 STORAGE_ERRORS = (psycopg.Error, OSError, GoogleAPIError, GoogleAuthError, openai.OpenAIError, source_processing.ProcessingError)

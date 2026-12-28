@@ -548,7 +548,7 @@ I hope to see you again soon.
 </p>
 
 <p class="centered">
-    <button data-sends="login">Sign in again</button>
+    <button class="navigation-button" data-sends="login">Sign in again</button>
 </p>
 """
     return render_page(

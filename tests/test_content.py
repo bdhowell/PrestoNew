@@ -137,7 +137,7 @@ class ContentRouteTests(unittest.TestCase):
         self.assertNotIn("Rich Text Format", response.text)
         initial_message = json.loads(response.text.split("window.wikkit.say(", 1)[1].split(");", 1)[0])
         self.assertIn(
-            '<br><button class="action finish-upload-action" data-does="finished-uploading">'
+            '<br><button class="action finish-upload-action navigation-button" data-does="finished-uploading">'
             'Continue</button>', initial_message,
         )
 

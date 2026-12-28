@@ -7,7 +7,7 @@
 {% block content %}
 <header class="posters-heading">
     <h1>My posters</h1>
-    <button type="button" data-new-poster>New Poster</button>
+    <button type="button" class="navigation-button" data-new-poster>New Poster</button>
 </header>
 <form class="poster-filters" action="/posters/list" method="get">
     <label>Search your posters
@@ -55,7 +55,7 @@
         <a href="/posters/{{ poster.pid }}/open" aria-label="Edit {{ poster.name }}">Edit</a>
         {% endif %}
         {% if poster.owner %}
-        <button type="button" class="poster-share" data-share-poster="{{ poster.pid }}" aria-label="Share {{ poster.name }}">Share</button>
+        <button type="button" class="poster-share navigation-button" data-share-poster="{{ poster.pid }}" aria-label="Share {{ poster.name }}">Share</button>
         {% if poster.purchased %}
         <button type="button" data-download-poster data-download-url="/account/download?pid={{ poster.pid }}"
                 data-poster-name="{{ poster.name }}" aria-label="Print {{ poster.name }}">Print</button>

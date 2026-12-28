@@ -54,13 +54,13 @@
         <a class="button" href="{{ cancel_url }}" hidden>Cancel</a>
         {% if from_dimensions %}
         <template id="template-selection-chat-action">
-            <button type="button" class="action" id="template-selection-continue"
+            <button type="button" class="action navigation-button" id="template-selection-continue"
                     data-does="continue-template-selection" disabled>
                 Continue
             </button>
         </template>
         {% else %}
-        <button type="button" id="template-selection-continue" disabled>
+        <button type="button" id="template-selection-continue" class="navigation-button" disabled>
             Return to poster layout
         </button>
         {% endif %}

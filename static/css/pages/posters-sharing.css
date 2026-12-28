@@ -102,6 +102,9 @@
 .sharing-lists section {
     min-width: 0;
 }
+.sharing-button.navigation-button {
+    min-width: 84px;
+}
 
 .sharing-lists h2 {
     margin: 0 0 0.35rem;

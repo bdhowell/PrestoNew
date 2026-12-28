@@ -95,7 +95,6 @@
 .template-selection-actions > #template-selection-continue {
     position: relative;
     top: -8px;
-    min-width: 0;
     max-width: 100%;
     margin-left: auto;
     overflow-wrap: anywhere;

@@ -658,7 +658,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
         self.assertEqual(await self.page.locator("main #continue-poster").count(), 0)
         self.assertEqual(await self.page.evaluate("commands"), [])
-        self.assertIn('<button data-sends="ok">Continue</button>',
+        self.assertIn('<button class="navigation-button" data-sends="ok">Continue</button>',
                       await self.page.evaluate("messages.join(' ')"))
         await self.page.evaluate("window.answerWikkit('ok')")
         await self.page.wait_for_function("commands.length === 1")

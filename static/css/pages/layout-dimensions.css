@@ -90,7 +90,6 @@
 .dimension-selection-actions #dimension-selection-continue {
     position: relative;
     top: -50px;
-    min-width: 0;
     max-width: 100%;
     margin-left: auto;
     overflow-wrap: anywhere;

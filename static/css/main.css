@@ -8,6 +8,10 @@
   }
 }
 
+.navigation-button {
+  min-width: 84px;
+}
+
 .basic-menu {
   position: relative;
   z-index: 11;

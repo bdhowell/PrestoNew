@@ -35,6 +35,10 @@ body[data-page="content-evaluate"] > main > h1,
     overflow-wrap: anywhere;
 }
 
+.evaluation-actions button.navigation-button {
+    min-width: 84px;
+}
+
 .wizard-banner {
     flex: 0 1 auto;
     min-height: 0;
