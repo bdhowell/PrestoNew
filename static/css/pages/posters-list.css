@@ -38,7 +38,7 @@
 
 .poster-card {
     box-sizing: border-box;
-    flex: 0 0 320px;
+    flex: 0 0 min(320px, 100%);
     padding: 1rem;
     border: 2px solid #bbb;
     border-radius: 0.5rem;

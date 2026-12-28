@@ -684,6 +684,31 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(snapshots[0][id][name], value)
 
+    async def test_editor_checkout_uses_the_displayed_poster(self) -> None:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.route("https://presto.test/**", lambda route: route.fulfill(
+                    content_type="text/html", body="<html><body></body></html>",
+                ))
+                await page.goto("https://presto.test/layout/edit")
+                await page.set_content(
+                    '<body><div id="editor-controls"><button id="download">Download</button></div>'
+                    '<div id="layout" data-pid="11"></div></body>'
+                )
+                await page.evaluate("""() => {
+                    window.wikkit = {say: () => {}, requestResponse: async () => "ready"};
+                    window.flushPosterContent = async () => { window.saved = true; };
+                }""")
+                await page.add_script_tag(path=str(Path("static/javascript/poster-download.js").resolve()))
+                await page.add_script_tag(path=str(Path("static/javascript/layout-editor.js").resolve()))
+                await page.locator("#download").click()
+                await page.wait_for_url("**/account/download*")
+                self.assertEqual(page.url, "https://presto.test/account/download?pid=11")
+            finally:
+                await browser.close()
+
     async def test_download_button_waits_for_choice_and_cancel_keeps_editing(self) -> None:
         controls = "".join(
             f'<button id="{name}"></button>'

@@ -54,7 +54,7 @@
                         throw new Error("Poster changes could not be saved. Please try again.");
                     }
                     await window.flushPosterContent();
-                    window.location.assign("/account/download");
+                    window.location.assign(`/account/download?pid=${encodeURIComponent(poster.dataset.pid)}`);
                     return;
                 }
             } catch (error) {
