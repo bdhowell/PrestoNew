@@ -12,6 +12,7 @@
     const panels = new Map();
     let running = false;
     let leaving = false;
+    let reloadOnRetry = false;
     let terminalEventReceived = false;
     let completionMessage = null;
     let controller = null;
@@ -239,7 +240,9 @@
         } catch (error) {
             if (!leaving) {
                 console.error("Wikkit could not continue to the next page", error);
-                status.textContent = "Graphic review complete, but Wikkit could not continue. Please try again.";
+                status.textContent = "Graphic review complete, but Wikkit could not continue. Please reload the page.";
+                retry.textContent = "Reload Page";
+                reloadOnRetry = true;
                 retry.hidden = false;
             }
         }
@@ -249,6 +252,8 @@
         if (running) return;
         running = true;
         retry.hidden = true;
+        retry.textContent = "Try Again";
+        reloadOnRetry = false;
         terminalEventReceived = false;
         completionMessage = null;
         controller = new AbortController();
@@ -324,7 +329,10 @@
         }
     }
 
-    retry.addEventListener("click", () => evaluate());
+    retry.addEventListener("click", () => {
+        if (reloadOnRetry) window.location.reload();
+        else evaluate();
+    });
     window.addEventListener("pagehide", () => {
         leaving = true;
         stopCountdown();
