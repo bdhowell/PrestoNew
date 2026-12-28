@@ -90,7 +90,12 @@
                 throw new Error(reply.detail ?? "Your content could not be checked.");
             }
             if (reply.ok && reply.redirect) {
-                await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin(reply.redirect)});
+                void window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin(reply.redirect)})
+                    .catch(error => {
+                        console.error("Upload completion failed", error);
+                        status.textContent = error.message;
+                        if (hasFinishPrompt) window.wikkit.say(finishPrompt);
+                    });
                 redirected = true;
             }
         } catch (error) {
