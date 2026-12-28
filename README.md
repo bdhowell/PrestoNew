@@ -1,6 +1,6 @@
-# AutoPoster
+# Poster Alchemy
 
-AutoPoster is a browser-based application for creating, organizing, archiving, and presenting scientific and educational posters. It combines a rich poster editor, conference and collection management, downloadable rendering, and searchable storage in a single web app.
+Poster Alchemy is a browser-based application for creating, organizing, archiving, and presenting scientific and educational posters. It combines a rich poster editor, conference and collection management, downloadable rendering, and searchable storage in a single web app.
 
 For a detailed feature inventory, see [FEATURES.md](FEATURES.md). For search and retrieval details, see [SEARCH.md](SEARCH.md). For the route inventory and authoring flow, see [specs/endpoints.md](specs/endpoints.md).
 
@@ -416,7 +416,7 @@ change; existing download records do not impose a new cooldown.
 Create a .env file in the project root:
 
 ```env
-APPLICATION_NAME=AutoPoster
+APPLICATION_NAME="Poster Alchemy"
 DATABASE_URL=postgresql://localhost/poster
 SECRET_KEY=replace-with-a-random-secret
 SHARING_ENCRYPTION_KEY=

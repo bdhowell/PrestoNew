@@ -50,7 +50,7 @@ Here are the nodes:
 ### 1. Wikkit Welcome
 
 1. Fetch the user's name from the database.
-2. Welcome the user to PrestoPresentations.
+2. Welcome the user to Poster Alchemy.
 3. Tell the user: "I'm going to ask you a few questions to help us create the perfect poster for your needs."
 4. Tell the user: "The more information you can provide, the better I can help you."
 5. Tell the user: "And you can relax, you can change or update your poster's requirements, preferences, and content at any time until your poster's commercially printable PDF is generated."

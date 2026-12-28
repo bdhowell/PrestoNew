@@ -83,7 +83,7 @@ SEEKING_OPTIONS = {
 PUNCTUATION_TRANSLATION_TABLE = str.maketrans('', '', string.punctuation + "‘’“”")
 
 AGENT_NAME = "Wikkit"
-AGENT_THE_NAME = f"{AGENT_NAME}, the PrestoPresentations Wizard"
+AGENT_THE_NAME = f"{AGENT_NAME}, the {identity.application_name()} Wizard"
 
 
 def friendly_list(items: list[str]) -> str:

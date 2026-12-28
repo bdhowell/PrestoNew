@@ -5,7 +5,7 @@ The database is PostgreSQL equipped with PGVector.
 Sessions are managed with Redis (installed).
 On-going chats are stored in Postgres to allow review and continuation between sessions
 
-# AutoPoster Features
+# Poster Alchemy Features
 
 ## Core platform
 
