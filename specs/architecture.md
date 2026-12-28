@@ -37,7 +37,7 @@ Uses Stripe in cloud and simulates purchases on the local machine.
 Posters are either unpurchased or purchased. 
 Unpurchased posters cannot be downloaded.
 Purchased posters can be downloaded as digitally native PDFs.
-A user can have only one unpurchased poster at a time, but any number of purchased posters.
+A user can have any number of unpurchased and purchased posters.
 
 `poster.resumption` is nullable text storing a saved URL, including query parameters.
 It follows `uid` in the schema definition and is appended when upgrading an existing
@@ -440,16 +440,12 @@ f"""
 
 # Posters Router
 
-`PosterStore.unpurchased()` is the common owner-scoped draft check.
-`POST /posters/check` uses it before the New Poster button proceeds.
+`PosterStore.unpurchased()` finds the owner's earliest draft for legacy
+resumption and open flows; it does not limit poster creation.
 New posters receive an independently random theme from the class selectors in
 `static/css/themes.css` and font set from `static/css/fonts.css`. Both are saved
 atomically with the new poster, then applied in the layout editor and read-only
-previews. Reusing an existing draft preserves its styling; no reassignment occurs.
-- If it does: 
-	- Have Wikkit say f"I&rsquo;m sorry, {request.state.user['user-name']}, you can work on only one poster at a time.
-- Else:
-	- return `/posters/create` as the AJAX redirect; the client posts to it to create a new unpurchased poster
+previews. Creating a poster does not change existing posters' styling.
 
 # Posters Router
 
@@ -458,30 +454,12 @@ previews. Reusing an existing draft preserves its styling; no reassignment occur
 Shows a list of the posters the user has created.
 The list is sortable by poster name, conference date and supports the semantic search logic described in search.md
 The list can be displayed as a vertically scrolling list or an array of large thumbnails.
-The current unpurchased poster, if any, is highlighted.
+Unpurchased posters are highlighted and can each be opened separately.
 Clicking on an unpurchased poster redirects to `/layout/edit`.
 Clicking on purchased posters displays them completely filling the viewport, scrollable and zoomable from full-size to both height and width being smaller than the viewport's dimensions. A close affordance allows the user to return to the posters list.
 Posters can be optionally deleted with confirmation by clicking on a per-poster deletion affordance.
-Has a button, "New Poster" which when clicked checks whether the user has an existing unpurchased poster.
-- If it does: 
-	- Wikkit says:
-f"""
-I&rsquo;m sorry, {request.state.user['user-name']}, you can work on only one poster at a time.
-Would you like me to open it for you?
-<button data-sends="yes">Yes</button>
-&nbsp;
-<button data-sends="no">Not now</button>
-
-"""
-	- wait for user input
-	- clean the user response with common.clean_response()
-	- if "Yes":
-		- redirect to `/posters/open`
-	- if "No":
-		- do nothing
-- Else:
-	- Post to `/posters/create`, which atomically rechecks and creates the draft.
-	- Follow its AJAX redirect to `/content/upload`.
+The "New Poster" button posts to `/posters/create` and follows its AJAX redirect
+to `/conferences/query`, regardless of existing posters.
 
 ========================================
 
@@ -490,32 +468,23 @@ Would you like me to open it for you?
 - `GET /posters/list` provides owner-only list/grid views, name/conference-date
   sorting, and hybrid search as documented in [search.md](./search.md).
   The conference date is the earliest start date among conferences showing the poster.
-- `POST /posters/check` checks for an existing unpurchased poster using
-  `PosterStore.unpurchased()`. Existing drafts return HTTP 409 with Wikkit's
-  one-poster-at-a-time message and Yes/Not now chat buttons without changing the
-  selection. The list waits for a chat reply and posts it to `/posters/open`.
-  Otherwise it posts to `/posters/create` and follows its AJAX redirect.
+- `POST /posters/check` is retained for compatibility and returns the creation
+  endpoint without checking for existing drafts.
 - `POST /posters/open` uses `common.clean_response()` on the optional `response`.
   Affirmative replies (or a direct request without a response) select the user's
-  current draft, set `request.state.poster['pid']` and `poster_id`, and return
+  earliest owned draft, set `request.state.poster['pid']` and `poster_id`, and return
   Wikkit's "Here is your current unpurchased poster" message and the AJAX redirect
   `/layout/edit?pid={pid}`. Nonaffirmative replies leave the selection unchanged.
   `GET /posters/open` selects the same owner-scoped draft, sends an HTTP 303
   redirect, and queues the message for the next Wikkit-rendered page.
 - `POST /posters/create` replaces `POST /posters/new` and the old
-  `GET /posters/create` initialization page. It locks the owner's user row and
-  reuses the draft check in that transaction so concurrent requests cannot
-  create multiple drafts. An existing draft is selected, Wikkit says
-  "I'm sorry, {name}! You already have an existing unpurchased poster. Here it is.",
-  and the AJAX redirect is `/layout/edit?pid={pid}`.
-  Otherwise it creates a basic poster with nullable content fields set to NULL
+  `GET /posters/create` initialization page. Every request creates a basic poster
+  with nullable content fields set to NULL
   (including dimensions, overriding the schema default), selects it in the
-  server-side session and request state, and returns `/content/upload`.
+  server-side session and request state, and returns `/conferences/query`.
   Search vectors remain trigger-maintained. Layout and theme are not initialized.
   Drafts without dimensions show an explicit preview-unavailable placeholder.
-  Both creation and checking use same-origin JSON POST requests, not GET navigation.
-  The content-upload destination is implemented below. **The layout editor
-  remains deferred**.
+  Creation uses a same-origin JSON POST request, not GET navigation.
 - `GET /posters/{pid}/open` checks ownership, selects the draft in the server-side
   session, and redirects to `/layout/edit`. **The layout editor is deliberately
   deferred**.
@@ -545,7 +514,7 @@ Would you like me to open it for you?
 
 **`/posters/open`**
 ### Internal Logic
-Get the pid of the user's current unpurchased poster,
+Get the pid of the user's earliest unpurchased poster,
 Set request.state.poster['pid'] to the retrieved poster ID
 Wikkit says:
 f"Here is your current unpurchased poster, {request.state.user['user-name']}."
@@ -553,13 +522,9 @@ Redirect to `/layout/edit` with the poster ID as a query parameter, e.g., `/layo
 
 **`POST /posters/create`**
 ### Internal Logic
-If the user already has an unpurchased poster:
-- Wikkit says f"I&rsquo;m sorry, {request.state.user['user-name']}! You already have an existing unpurchased poster. Here it is."
-- Redirect to `/layout/edit` with the poster ID as a query parameter, e.g., `/layout/edit?pid={request.state.poster['pid']}`
-
 Create a basic poster entry with null values for all nullable fields.
 Set request.state.poster['pid'] to the newly created poster ID
-Redirect to `/content/upload`
+Redirect to `/conferences/query`
 
 **`/posters/delete`**
 ### Template Content

@@ -514,7 +514,9 @@ TEST_REDIS_URL=redis://localhost:6379/15 bin/python -m unittest tests.test_shari
 
 ## Server-side sessions
 
-After sign-in, an existing unpurchased poster is selected even in a fresh session.
+After sign-in, the earliest existing unpurchased poster is selected if there is
+no poster selected in the session. Users can create and manage any number of
+unpurchased and purchased posters from the poster list.
 Without a saved workflow resume URL (or when it points to the poster list), the
 user goes directly to `/layout/edit`. Purchased posters retain the list fallback.
 

@@ -57,7 +57,7 @@
         if (reply.say) {
             await window.wikkit.say(reply.say);
         }
-        if (!response.ok && !reply.existing_poster) {
+        if (!response.ok) {
             throw new Error(reply.detail ?? "The request failed. Please try again.");
         }
         return reply;
@@ -68,14 +68,7 @@
         button.disabled = true;
         message.textContent = "";
         try {
-            let reply = await post("/posters/check", {});
-            if (reply.ok && reply.redirect === "/posters/create") {
-                reply = await post(reply.redirect, {});
-            }
-            if (reply.existing_poster) {
-                const response = await window.wikkit.requestResponse();
-                reply = await post("/posters/open", { response });
-            }
+            const reply = await post("/posters/create", {});
             if (reply.ok && reply.redirect) {
                 location.assign(reply.redirect);
             }

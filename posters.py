@@ -388,7 +388,7 @@ class PosterStore:
     async def unpurchased(
         self, uid: int, connection: psycopg.AsyncConnection | None = None,
     ) -> int | None:
-        """Find the owner's draft, optionally within the creation transaction."""
+        """Find the owner's earliest unpurchased poster."""
         if connection is None:
             connection = await self._connect()
             async with connection:
@@ -504,16 +504,13 @@ class PosterStore:
             )
         return True
 
-    async def new_or_existing(self, uid: int) -> tuple[int, bool]:
-        """Lock the owner so concurrent New Poster clicks cannot create two drafts."""
+    async def create(self, uid: int) -> int:
+        """Create a new poster for the owner."""
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute('SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (uid,))
             if await cursor.fetchone() is None:
                 raise ValueError("Poster owner no longer exists")
-            pid = await self.unpurchased(uid, connection)
-            if pid is not None:
-                return pid, False
             theme = random.choice(installed_themes())
             fonts = random.choice(installed_fonts())
             cursor = await connection.execute(
@@ -523,7 +520,7 @@ class PosterStore:
             )
             row = await cursor.fetchone()
             assert row is not None
-            return row[0], True
+            return row[0]
 
     async def initialize(self, uid: int, pid: int, template: str, theme: str) -> None:
         self.invalidate(uid, pid)

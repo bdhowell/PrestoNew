@@ -11,7 +11,7 @@ uses a WebSocket.
 flowchart LR
     Start["/ → /wikkit/home"] --> Introduction["/wikkit/learn-more → /wikkit/introduction"]
     Introduction --> Account["/wikkit/magic → /account/register or /account/signin"]
-    Account --> Posters["/posters/check → /posters/create or /posters/open"]
+    Account --> Posters["/posters/list → /posters/create"]
     Posters --> Conference["/conferences/query"]
     Conference --> Dimensions["/layout/dimensions"]
     Dimensions --> Upload["/content/upload"]
@@ -70,9 +70,9 @@ parameter and response details.
 |---|---|---|
 | GET | `/posters/list` | List, search, sort, and view the user's posters. |
 | GET | `/posters/view?pid={pid}` | View an owned purchased poster with a scrollable canvas and zoom controls. |
-| POST | `/posters/check` | Check for an existing unpurchased poster before creating one. |
-| POST, GET | `/posters/open` | Open the current unpurchased poster. |
-| POST | `/posters/create` | Create or select an unpurchased poster. |
+| POST | `/posters/check` | Return the creation endpoint (legacy compatibility). |
+| POST, GET | `/posters/open` | Open the earliest unpurchased poster (legacy compatibility). |
+| POST | `/posters/create` | Create and select a new unpurchased poster. |
 | GET | `/posters/{pid}/open` | Open a specific poster. |
 | POST | `/posters/{pid}/delete` | Delete a poster after explicit confirmation. |
 | POST | `/posters/delete` | Start or confirm the interactive poster-deletion flow. |

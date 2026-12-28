@@ -57,11 +57,14 @@ class PosterRouteTests(unittest.TestCase):
         self.client = TestClient(application)
 
     def test_list_modes_highlight_draft_and_escape_content(self) -> None:
+        self.store.list.return_value.append(replace(DRAFT, pid=13))
         for mode in ("list", "grid"):
             response = self.client.get("/posters/list", params={"view": mode})
             self.assertEqual(response.status_code, 200)
             self.assertIn('class="poster-card current"', response.text)
             self.assertIn('/posters/11/open', response.text)
+            self.assertIn('/posters/13/open', response.text)
+            self.assertEqual(response.text.count("Unpurchased poster</strong>"), 2)
             self.assertIn('/account/download?pid=12', response.text)
             self.assertIn('data-download-poster', response.text)
             self.assertEqual(response.text.count('>Print</button>'), 1)
@@ -257,31 +260,27 @@ class PosterRouteTests(unittest.TestCase):
         self.assertIn("Keyword search only", response.text)
 
     def test_create_poster_selects_draft_and_returns_conference_query_redirect(self) -> None:
-        self.store.new_or_existing.return_value = (11, True)
+        self.store.create.side_effect = [11, 12]
         response = self.client.post("/posters/create", json={})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"ok": True, "redirect": "/conferences/query"})
         self.assertEqual(self.session["poster_id"], 11)
         self.assertEqual(self.request_state.pid, 11)
-        self.store.new_or_existing.assert_awaited_once_with(7)
+        response = self.client.post("/posters/create", json={})
+        self.assertEqual(response.json(), {"ok": True, "redirect": "/conferences/query"})
+        self.assertEqual(self.session["poster_id"], 12)
+        self.assertEqual(self.store.create.await_count, 2)
+        self.store.unpurchased.assert_not_awaited()
         self.store.initialize.assert_not_awaited()
 
-    def test_existing_draft_offers_to_open_without_changing_selection(self) -> None:
+    def test_existing_draft_does_not_block_creation_check(self) -> None:
         self.store.unpurchased.return_value = 11
         response = self.client.post("/posters/check", json={})
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["existing_poster"], 11)
-        self.assertIn("Would you like me to open it for you?", response.json()["say"])
-        self.assertNotIn("redirect", response.json())
-        self.assertNotIn("poster_id", self.session)
-        self.assertIn("I&rsquo;m sorry, &lt;Ada&gt;, you can work on only one poster at a time.", response.json()["say"])
-        self.store.unpurchased.assert_awaited_once_with(7)
-        self.store.new_or_existing.assert_not_awaited()
-
-    def test_check_without_draft_redirects_to_creation_without_creating(self) -> None:
-        response = self.client.post("/posters/check", json={})
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"ok": True, "redirect": "/posters/create"})
-        self.store.new_or_existing.assert_not_awaited()
+        self.assertNotIn("poster_id", self.session)
+        self.store.unpurchased.assert_not_awaited()
+        self.store.create.assert_not_awaited()
 
     def test_open_current_draft_accepts_cleaned_affirmatives_and_sets_state(self) -> None:
         self.store.unpurchased.return_value = 11
@@ -326,22 +325,10 @@ class PosterRouteTests(unittest.TestCase):
         self.assertNotIn("wikkit_says", self.session)
         self.assertNotIn("Here is your current unpurchased poster", self.client.get("/posters/list").text)
 
-    def test_create_existing_draft_selects_it_and_redirects_to_editor(self) -> None:
-        self.store.new_or_existing.return_value = (11, False)
-        self.session["poster_id"] = 99
-        response = self.client.post("/posters/create", json={})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["redirect"], "/layout/edit?pid=11")
-        self.assertEqual(response.json()["say"], "<p>I&rsquo;m sorry, &lt;Ada&gt;! You already have an existing unpurchased poster. Here it is.</p>")
-        self.assertEqual(self.session["poster_id"], 11)
-        self.assertEqual(self.request_state.poster, {"pid": 11})
-        self.assertEqual(self.request_state.poster_id, 11)
-        self.store.initialize.assert_not_awaited()
-
     def test_creation_requires_sessions_and_old_new_endpoint_is_removed(self) -> None:
         with patch("identity.session", return_value=None):
             self.assertEqual(self.client.post("/posters/create", json={}).status_code, 503)
-        self.store.new_or_existing.assert_not_awaited()
+        self.store.create.assert_not_awaited()
         self.assertEqual(self.client.post("/posters/new", json={}).status_code, 404)
         self.assertEqual(self.client.get("/posters/create").status_code, 405)
 
@@ -437,7 +424,7 @@ class PosterRouteTests(unittest.TestCase):
         for path in ("/posters/check", "/posters/create", "/posters/open", "/posters/11/delete", "/posters/delete"):
             self.assertEqual(self.client.post(path, data={}).status_code, 415)
             self.assertEqual(self.client.post(path, json={}, headers={"Origin": "https://evil.example"}).status_code, 403)
-        self.store.new_or_existing.assert_not_awaited()
+        self.store.create.assert_not_awaited()
         self.store.unpurchased.assert_not_awaited()
         self.store.delete.assert_not_awaited()
 
@@ -536,14 +523,13 @@ class PosterRouteTests(unittest.TestCase):
 
     def test_database_errors_are_visible(self) -> None:
         self.store.list.side_effect = psycopg.OperationalError("unavailable")
-        self.store.new_or_existing.side_effect = psycopg.OperationalError("unavailable")
+        self.store.create.side_effect = psycopg.OperationalError("unavailable")
         self.store.unpurchased.side_effect = psycopg.OperationalError("unavailable")
         self.store.delete.side_effect = psycopg.OperationalError("unavailable")
         with self.assertLogs("routers.posters", "ERROR"):
             response = self.client.get("/posters/list")
             self.assertEqual(response.status_code, 503)
             self.assertIn("could not be loaded", response.text)
-            self.assertEqual(self.client.post("/posters/check", json={}).status_code, 503)
             self.assertEqual(self.client.post("/posters/create", json={}).status_code, 503)
             self.assertEqual(self.client.post("/posters/open", json={}).status_code, 503)
             self.assertEqual(self.client.post("/posters/11/delete", json={"confirmed": True}).status_code, 503)
@@ -689,45 +675,29 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
             "SELECT 1 FROM purchase WHERE uid = %s AND pid = %s", (7, 11),
         ))
 
-    async def test_creation_rechecks_draft_under_owner_lock_and_inserts_null_dimensions(self) -> None:
+    async def test_creation_inserts_null_dimensions_without_checking_for_drafts(self) -> None:
         store = posters.PosterStore()
         connection = AsyncMock()
-        owner, draft, inserted = AsyncMock(), AsyncMock(), AsyncMock()
+        owner, inserted = AsyncMock(), AsyncMock()
         owner.fetchone.return_value = (7,)
-        draft.fetchone.return_value = None
         inserted.fetchone.return_value = (11,)
-        connection.execute.side_effect = [owner, draft, inserted]
+        connection.execute.side_effect = [owner, inserted]
         with patch.object(store, "_connect", AsyncMock(return_value=connection)), patch.object(
             posters.random, "choice", side_effect=["blue", "technical"],
         ) as choose:
-            self.assertEqual(await store.new_or_existing(7), (11, True))
+            self.assertEqual(await store.create(7), 11)
         self.assertEqual(choose.call_args_list[0].args, (posters.installed_themes(),))
         self.assertEqual(choose.call_args_list[1].args, (posters.installed_fonts(),))
         calls = connection.execute.await_args_list
         self.assertIn("FOR UPDATE", calls[0].args[0])
-        self.assertIn("NOT EXISTS", calls[1].args[0])
-        self.assertEqual(calls[1].args[1], (7,))
-        self.assertIn("INSERT INTO poster (uid, width, height, theme, fonts, created)", calls[2].args[0])
-        self.assertIn("VALUES (%s, NULL, NULL,", calls[2].args[0])
-        uid, theme, fonts = calls[2].args[1]
+        self.assertEqual(len(calls), 2)
+        self.assertIn("INSERT INTO poster (uid, width, height, theme, fonts, created)", calls[1].args[0])
+        self.assertIn("VALUES (%s, NULL, NULL,", calls[1].args[0])
+        uid, theme, fonts = calls[1].args[1]
         self.assertEqual(uid, 7)
         self.assertIn(theme, posters.installed_themes())
         self.assertIn(fonts, posters.installed_fonts())
         self.assertEqual((theme, fonts), ("blue", "technical"))
-
-    async def test_creation_reuses_existing_draft_without_inserting(self) -> None:
-        store = posters.PosterStore()
-        connection = AsyncMock()
-        owner, draft = AsyncMock(), AsyncMock()
-        owner.fetchone.return_value = (7,)
-        draft.fetchone.return_value = (11,)
-        connection.execute.side_effect = [owner, draft]
-        with patch.object(store, "_connect", AsyncMock(return_value=connection)), patch.object(
-            posters.random, "choice",
-        ) as choose:
-            self.assertEqual(await store.new_or_existing(7), (11, False))
-        choose.assert_not_called()
-        self.assertEqual(connection.execute.await_count, 2)
 
     async def test_embedding_fallback_is_explicit(self) -> None:
         with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
@@ -934,8 +904,7 @@ class PosterDatabaseTests(unittest.TestCase):
         asyncio.run(verify_shared_attribute())
 
     def test_new_posters_start_with_spacing_attributes(self) -> None:
-        pid, created = asyncio.run(self.store.new_or_existing(7))
-        self.assertTrue(created)
+        pid = asyncio.run(self.store.create(7))
         self.assertEqual(self.connection.execute(
             "SELECT attributes FROM poster WHERE pid = %s", (pid,),
         ).fetchone()[0], {
@@ -1035,15 +1004,13 @@ class PosterDatabaseTests(unittest.TestCase):
             "SELECT hash FROM download WHERE pid = %s", (pid,),
         ).fetchall(), [("saved",)])
 
-    def test_existing_draft_keeps_its_theme_and_fonts(self) -> None:
-        pid, created = asyncio.run(self.store.new_or_existing(7))
-        self.assertTrue(created)
+    def test_creating_another_draft_preserves_existing_theme_and_fonts(self) -> None:
+        pid = asyncio.run(self.store.create(7))
         original = self.connection.execute(
             "SELECT theme, fonts FROM poster WHERE pid = %s", (pid,),
         ).fetchone()
-        with patch.object(posters.random, "choice") as choose:
-            self.assertEqual(asyncio.run(self.store.new_or_existing(7)), (pid, False))
-        choose.assert_not_called()
+        other = asyncio.run(self.store.create(7))
+        self.assertNotEqual(other, pid)
         self.assertEqual(self.connection.execute(
             "SELECT theme, fonts FROM poster WHERE pid = %s", (pid,),
         ).fetchone(), original)
@@ -1066,21 +1033,21 @@ class PosterDatabaseTests(unittest.TestCase):
         self.purchase(pid)
         self.assertFalse(asyncio.run(self.store.set_theme(7, pid, "red", settings)))
 
-    def test_concurrent_new_clicks_create_one_draft_and_allow_new_after_purchase(self) -> None:
+    def test_concurrent_creation_allows_multiple_drafts_and_purchases(self) -> None:
         async def concurrent():
-            return await asyncio.gather(*(self.store.new_or_existing(7) for _ in range(6)))
+            return await asyncio.gather(*(self.store.create(7) for _ in range(6)))
         results = asyncio.run(concurrent())
-        self.assertEqual(len({pid for pid, _ in results}), 1)
-        self.assertEqual(sum(created for _, created in results), 1)
-        self.purchase(results[0][0])
-        new_pid, created = asyncio.run(self.store.new_or_existing(7))
-        self.assertTrue(created)
-        self.assertNotEqual(new_pid, results[0][0])
+        self.assertEqual(len(set(results)), 6)
+        self.purchase(results[0])
+        self.purchase(results[1])
+        new_pid = asyncio.run(self.store.create(7))
+        rows = asyncio.run(self.store.list(7))
+        self.assertEqual({row.pid for row in rows}, set(results) | {new_pid})
+        self.assertEqual(sum(row.purchased for row in rows), 2)
 
     def test_basic_draft_has_null_nullable_content_and_owner_scoped_check(self) -> None:
         self.assertIsNone(asyncio.run(self.store.unpurchased(7)))
-        pid, created = asyncio.run(self.store.new_or_existing(7))
-        self.assertTrue(created)
+        pid = asyncio.run(self.store.create(7))
         self.assertEqual(asyncio.run(self.store.unpurchased(7)), pid)
         self.assertIsNone(asyncio.run(self.store.unpurchased(8)))
         row = self.connection.execute(

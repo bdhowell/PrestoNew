@@ -3139,7 +3139,7 @@ class ContentDatabaseTests(unittest.TestCase):
             ).fetchall()
         }
         self.assertIn("updated", columns)
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         self.connection.execute(
             "INSERT INTO source (pid, kind, size, mimetype) "
             "VALUES (%s, 'thumbnail', 0, 'image/png')", (pid,),
@@ -3155,7 +3155,7 @@ class ContentDatabaseTests(unittest.TestCase):
         migration = (ROOT / "schema/source-image-classification.sql").read_text()
         self.connection.execute(migration)
         self.connection.execute(migration)
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         for kind in ("diagram", "math expression"):
             self.connection.execute(
                 "INSERT INTO source (pid, kind, size, mimetype) "
@@ -3164,7 +3164,7 @@ class ContentDatabaseTests(unittest.TestCase):
 
     def test_source_complexity_migration_is_repeatable(self) -> None:
         self.connection.execute("ALTER TABLE source DROP COLUMN complexity")
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         sid = self.connection.execute(
             "INSERT INTO source (pid, kind, size, mimetype) "
             "VALUES (%s, 'image', 1, 'image/png') RETURNING sid",
@@ -3185,7 +3185,7 @@ class ContentDatabaseTests(unittest.TestCase):
 
     def test_source_complexity_migration_is_repeatable(self) -> None:
         self.connection.execute("ALTER TABLE source DROP COLUMN complexity")
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         sid = self.connection.execute(
             "INSERT INTO source (pid, kind, size, mimetype) "
             "VALUES (%s, 'image', 1, 'image/png') RETURNING sid",
@@ -3207,7 +3207,7 @@ class ContentDatabaseTests(unittest.TestCase):
     def test_poster_thumbnail_refreshes_for_poster_and_source_updates(self) -> None:
         from PIL import Image
 
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         first = io.BytesIO()
         Image.new("RGB", (32, 24), "red").save(first, format="PNG")
         second = io.BytesIO()
@@ -3275,7 +3275,7 @@ class ContentDatabaseTests(unittest.TestCase):
     def test_chart_evaluation_normalizes_jpeg_to_png(self) -> None:
         from PIL import Image
 
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "chart.jpg"
             image = io.BytesIO()
@@ -3331,7 +3331,7 @@ class ContentDatabaseTests(unittest.TestCase):
             self.assertEqual(cached["image_analysis"]["classification"], "chart")
 
     def test_arxiv_latex_wins_over_evaluated_latex_and_survives_evaluation(self) -> None:
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "formula.png"
             path.write_bytes(b"formula image")
@@ -3393,7 +3393,7 @@ class ContentDatabaseTests(unittest.TestCase):
             self.assertEqual(evaluated["image_analysis"]["math_expressions"], ["E=mc^2"])
 
     def test_graphic_evaluations_persist_and_are_owner_scoped(self) -> None:
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         criteria = {
             "relevance": "Relevant.",
             "technical_accuracy": "Accurate.",
@@ -3573,7 +3573,7 @@ class ContentDatabaseTests(unittest.TestCase):
 
 
     def test_multiple_top_level_sources_persist_in_order_and_are_owner_scoped(self) -> None:
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"SOURCES_DIR": directory, "GCS_BUCKET": ""}), \
                 patch.object(content.processing, "extract", side_effect=lambda name, data: content.processing.Processed(text=data.decode())), \
                 patch.object(content.processing, "summarize", AsyncMock(return_value="Summary")):
@@ -3593,7 +3593,7 @@ class ContentDatabaseTests(unittest.TestCase):
             self.connection.execute((ROOT / "schema/source-extraction.sql").read_text())
 
     def test_concurrent_retries_extract_once_and_preserve_original_on_failure(self) -> None:
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"SOURCES_DIR": directory, "GCS_BUCKET": ""}):
             item = asyncio.run(self.store.add(7, pid, "research.md", b"research"))
             uri = self.connection.execute("SELECT storage_uri FROM source WHERE sid = %s", (item.sid,)).fetchone()[0]
@@ -3615,7 +3615,7 @@ class ContentDatabaseTests(unittest.TestCase):
             self.assertEqual(asyncio.run(self.store.completion(7, pid)), (1, 8))
 
     def test_migration_preserves_existing_extracted_sources(self) -> None:
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         self.connection.execute("ALTER TABLE source DROP COLUMN extracted")
         try:
             self.connection.execute(
@@ -3631,7 +3631,7 @@ class ContentDatabaseTests(unittest.TestCase):
         from PIL import Image
         image = io.BytesIO()
         Image.new("RGB", (300, 400)).save(image, format="PNG", dpi=(300, 300))
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(os.environ, {"SOURCES_DIR": directory, "GCS_BUCKET": ""}), \
                 patch.object(content.processing, "describe_image", AsyncMock(return_value="A research logo")) as describe:
@@ -3664,7 +3664,7 @@ class ContentDatabaseTests(unittest.TestCase):
             self.assertAlmostEqual(dpi, 300, delta=0.1)
 
     def test_extracted_density_persists_and_migration_is_repeatable(self) -> None:
-        pid, _ = asyncio.run(self.store.new_or_existing(7))
+        pid = asyncio.run(self.store.create(7))
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(os.environ, {"SOURCES_DIR": directory, "GCS_BUCKET": ""}):
             image = io.BytesIO()

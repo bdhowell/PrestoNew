@@ -132,23 +132,7 @@ async def poster_list(
 @router.post("/check")
 async def check_poster(request: Request) -> JSONResponse:
     await read_json(request)
-    uid = _uid(request)
-    try:
-        pid = await posters.store().unpurchased(uid)
-    except psycopg.Error:
-        logger.exception("Could not check for an unpurchased poster")
-        raise HTTPException(503, "Your posters could not be checked. Please try again.") from None
-    if pid is not None:
-        return JSONResponse({
-            "ok": False,
-            "say": f"<p>I&rsquo;m sorry, {identity.display_name(request)}, "
-                   "you can work on only one poster at a time. "
-                   "Would you like me to open it for you?</p>"
-                   '<p class="centered">'
-                   '<button class="action" data-sends="yes" data-group="confirmation">Yes</button> &nbsp;'
-                   '<button class="action" data-sends="no" data-group="confirmation">Not now</button></p>',
-            "existing_poster": pid,
-        }, status_code=409)
+    _uid(request)
     return JSONResponse({"ok": True, "redirect": "/posters/create"})
 
 
@@ -224,20 +208,12 @@ async def create_poster(request: Request) -> JSONResponse:
     if identity.session(request) is None:
         raise HTTPException(503, "Creating a poster requires server-side sessions.")
     try:
-        pid, created = await posters.store().new_or_existing(uid)
+        pid = await posters.store().create(uid)
     except psycopg.Error:
         logger.exception("Could not create poster")
         raise HTTPException(503, "Your poster could not be created. Please try again.") from None
-    name = identity.display_name(request)
     _select(request, pid)
     request.state.pid = pid
-    if not created:
-        return JSONResponse({
-            "ok": True,
-            "say": f"<p>I&rsquo;m sorry, {name}! You already have an existing "
-                   "unpurchased poster. Here it is.</p>",
-            "redirect": f"/layout/edit?pid={pid}",
-        })
     return JSONResponse({"ok": True, "redirect": "/conferences/query"})
 
 

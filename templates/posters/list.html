@@ -48,7 +48,7 @@
                 <img src="/posters/{{ poster.pid }}/thumbnail" alt="Preview of {{ poster.name }}" loading="lazy" data-thumbnail>
             </div>
             <h2>{{ poster.name }}</h2>
-            <p>{% if not poster.owner %}Shared with you ({{ 'can edit' if poster.editor and not poster.purchased else 'view only' }}){% elif not poster.purchased %}<strong>Current unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
+            <p>{% if not poster.owner %}Shared with you ({{ 'can edit' if poster.editor and not poster.purchased else 'view only' }}){% elif not poster.purchased %}<strong>Unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
             <p>Conference: {% if poster.conference_date %}{{ poster.conference_date.strftime("%B %d, %Y") }}{% else %}Not set{% endif %}</p>
         </a>
         {% if not poster.owner and poster.editor and not poster.purchased %}

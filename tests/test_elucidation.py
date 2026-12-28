@@ -328,7 +328,7 @@ class ElucidationDatabaseTests(unittest.TestCase):
 
     def setUp(self) -> None:
         test_content.ContentDatabaseTests.setUp(self)
-        self.pid, _ = asyncio.run(self.store.new_or_existing(7))
+        self.pid = asyncio.run(self.store.create(7))
         self.connection.execute(
             "INSERT INTO source (pid, kind, parent, text, size, filename, mimetype) "
             "VALUES (%s, 'text', NULL, 'Research results', 16, 'paper.md', 'text/markdown')",
