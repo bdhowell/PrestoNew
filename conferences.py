@@ -351,7 +351,9 @@ class ConferenceStore(PosterStore):
             rows = await cursor.fetchall()
         return [self._row(row) for row in rows]
 
-    async def select(self, uid: int, pid: int, conference: Conference) -> Conference:
+    async def select(
+        self, uid: int, pid: int, conference: Conference, *, only_if_unassigned: bool = False,
+    ) -> Conference:
         """Store the conference if it is new, then attach it to the owner's editable poster."""
         connection = await self._connect()
         async with connection:
@@ -393,8 +395,9 @@ class ConferenceStore(PosterStore):
             cursor = await connection.execute(
                 "UPDATE poster p SET cid = %s, updated = now() "
                 "WHERE poster_access(p.uid, p.pid, %s, TRUE) AND p.pid = %s "
-                "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) RETURNING p.pid",
-                (conference.cid, uid, pid),
+                "AND NOT EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) "
+                "AND (%s = FALSE OR p.cid IS NULL) RETURNING p.pid",
+                (conference.cid, uid, pid, only_if_unassigned),
             )
             if await cursor.fetchone() is None:
                 await connection.rollback()

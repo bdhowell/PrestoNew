@@ -465,9 +465,13 @@ to `/conferences/query`, regardless of existing posters.
 
 ### Implemented Posters Router Contract
 
-- `GET /posters/list` provides owner-only list/grid views, name/conference-date
+- `GET /posters/list` provides accessible posters in list/grid views, name/conference-date
   sorting, and hybrid search as documented in [search.md](./search.md).
-  The conference date is the earliest start date among conferences showing the poster.
+  The assigned conference is read from `poster.cid`; sorting uses its start date,
+  or the earliest show date when no conference is assigned. Editable drafts without
+  an assignment offer **Set**, which asks Wikkit for search criteria and shows
+  results in a confirmation dialog. **OK** assigns the selected result; **Cancel**
+  leaves the poster unchanged.
 - `POST /posters/check` is retained for compatibility and returns the creation
   endpoint without checking for existing drafts.
 - `POST /posters/open` uses `common.clean_response()` on the optional `response`.

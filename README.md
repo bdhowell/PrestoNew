@@ -158,6 +158,9 @@ site menubar, a scrollable poster, Zoom controls, and Back to posters. The
 separate Print button still downloads its printable PDF.
 Thumbnails refresh from the saved editor layout when My posters opens,
 including shared and purchased posters, saved font sizes, and pane sizing.
+The list shows each poster's assigned conference. For an editable draft with no
+conference, **Set** asks Wikkit to find one; select a result and confirm with
+**OK**, or choose **Cancel** to leave the poster unchanged.
 
 ### Poster auto-fit
 

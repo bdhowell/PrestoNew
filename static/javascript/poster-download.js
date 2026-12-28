@@ -1,6 +1,23 @@
 (() => {
     "use strict";
 
+    window.confirmPosterPurchase = async () => {
+        const name = (document.body.dataset.userName || "there").replace(
+            /[&<>"']/g,
+            character => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[character],
+        );
+        window.wikkit.say(
+            `<p>${name}, are you ready to purchase your poster? ` +
+            "After purchasing, you can download a printable PDF but you won't be able to make changes.</p>" +
+            '<p class="centered"><button data-sends="ready">I\'m Ready to Download</button> ' +
+            '<button data-sends="cancel">My Poster Isn\'t Finished</button></p>',
+        );
+        const response = await window.wikkit.requestResponse();
+        if (response === "ready") return true;
+        window.wikkit.say("<p>All right. Keep working on your poster, and let me know when it&rsquo;s ready.</p>");
+        return false;
+    };
+
     window.downloadPosterPdf = async pid => {
         const endpoint = `/account/download?pid=${pid}`;
         const response = await fetch(endpoint, {

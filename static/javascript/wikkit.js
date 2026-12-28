@@ -366,6 +366,12 @@
             chatbot.classList.remove("input-closed");
         }
 
+        chatlog.addEventListener("click", (event) => {
+            if (event.target instanceof Element && event.target.closest("button")) {
+                closeInput();
+            }
+        }, { capture: true });
+
         const intrinsicCommands = new Map([
             ["configure", configure],
             ["redirect", (payload) => {

@@ -6,6 +6,8 @@ Every page loads Wikkit's client code, which creates the in-page #chatbot overla
 at z-index 9999. Its content and geometry persist in the tab's sessionStorage
 and are restored on each page load. `/wikkit` redirects to `/wikkit/magic` by
 default, or to a same-origin URL supplied by POST.
+Clicking a button in Wikkit's log closes the chat input before the button's
+action runs; an action can explicitly open it again.
 
 The chatbot will be built using LangChain and LangGraph interacting with the main application's webserver, app.py.
 Each chat node has its own webpage associated with it, reached by ordinary

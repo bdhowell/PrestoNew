@@ -52,6 +52,16 @@
     background: #f7f0ff;
 }
 
+.poster-actions-draft {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+}
+
+.poster-actions-draft .poster-buy {
+    margin-left: 10px;
+}
+
 .poster-link {
     display: block;
     text-decoration: none;
@@ -91,4 +101,25 @@ dialog {
 
 dialog::backdrop {
     background: rgb(0 0 0 / 50%);
+}
+
+.wikkit-page .poster-conference-set {
+    padding: 0.15rem 0.4rem;
+    font-size: 0.85em;
+}
+
+#conference-results label {
+    display: block;
+    margin: 0.75rem 0;
+}
+
+#conference-results-options {
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.conference-results-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 1rem;
 }

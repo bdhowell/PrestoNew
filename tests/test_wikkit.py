@@ -566,6 +566,55 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.evaluate("numberToWords(3)"), "three")
         self.assertEqual(self.errors, [])
 
+    async def test_poster_conference_search_cancel_and_confirm(self) -> None:
+        self.prompt_on_connect = False
+        requests = []
+        request = wikkit.Request({
+            "type": "http", "method": "GET", "path": "/posters/list",
+            "headers": [], "query_string": b"", "state": {"user_id": 7},
+        })
+        rendered = wikkit.render_page(
+            request, "posters/list.html", "posters-list", items=[self.current_poster],
+            q="", sort="name", direction="asc", view="list", notice=None,
+        )
+
+        async def list_page(route) -> None:
+            await route.fulfill(body=rendered.body, content_type="text/html")
+
+        async def conference_api(route) -> None:
+            requests.append((urlsplit(route.request.url).path, route.request.post_data_json))
+            if route.request.url.endswith("/search"):
+                await route.fulfill(json={"search_id": "token", "conferences": [
+                    {"name": "Science <Meeting>", "location": "Boston", "purpose": "Research",
+                     "starts": "2028-01-02", "ends": "2028-01-03"},
+                ]})
+            else:
+                await route.fulfill(json={"conference": {"name": "Science <Meeting>"}})
+
+        await self.page.route("**/posters/list", list_page)
+        await self.page.route("**/conferences/poster/11/*", conference_api)
+        await self.page.goto("http://wikkit.test/posters/list")
+        for action in ("Cancel", "OK"):
+            await self.page.get_by_role("button", name="Set conference for Poster").click()
+            await expect(self.page.locator("#chatinput")).to_be_visible()
+            await self.page.locator("#chatinput").fill("science in Boston")
+            await self.page.locator("#chatinput").press("Enter")
+            dialog = self.page.locator("#conference-results")
+            await expect(dialog).to_be_visible()
+            await expect(dialog).to_contain_text("Science <Meeting>")
+            if action == "OK":
+                await expect(dialog.get_by_role("button", name="OK")).to_be_disabled()
+                await dialog.get_by_role("radio").check()
+            await dialog.get_by_role("button", name=action).click()
+            await expect(dialog).to_be_hidden()
+            if action == "Cancel":
+                self.assertEqual(len(requests), 1)
+        await expect(self.page.locator('[data-poster-id="11"]')).to_contain_text("Conference: Science <Meeting>")
+        self.assertEqual(requests[-1], (
+            "/conferences/poster/11/select", {"index": 0, "search_id": "token"},
+        ))
+        self.assertEqual(self.errors, [])
+
     async def test_continue_buttons_are_centered_with_a_blank_line(self) -> None:
         self.prompt_on_connect = False
         await self.page.goto("http://wikkit.test/layout/dimensions")
@@ -1323,6 +1372,41 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         await expect(self.page.locator("#chatbot")).to_have_class(re.compile(r"\binput-closed\b"))
         await expect(self.page.locator("#chatinput")).to_be_hidden()
         self.assertTrue(await self.page.locator("#chatinput").evaluate("element => element.inert"))
+
+    async def test_log_buttons_close_input_before_running_their_action(self) -> None:
+        self.prompt_on_connect = False
+        await self.page.goto("http://wikkit.test/layout/dimensions")
+        await self.page.evaluate("""async () => {
+            registerWikkitCommands({commands: {checkInput: {does: () => {
+                window.inputWasClosed = document.querySelector('#chatinput').inert;
+            }}}});
+            await wikkit.say('<p>Text</p><button data-does="checkInput"><span>Choose</span></button>');
+            await wikkit.execute({does: 'open-input'});
+        }""")
+        chatinput = self.page.locator("#chatinput")
+        await chatinput.fill("Draft")
+        await self.page.locator("#chatlog p").click()
+        await self.assert_response_available()
+        await self.page.locator("#chatlog button span").click()
+        await expect(chatinput).to_be_hidden()
+        self.assertTrue(await chatinput.evaluate("element => element.inert"))
+        await expect(chatinput).to_have_attribute("aria-hidden", "true")
+        self.assertEqual(await chatinput.text_content(), "Draft")
+        await self.page.wait_for_function("window.inputWasClosed === true")
+        self.assertEqual(self.errors, [])
+
+    async def test_embedded_ok_closes_input_and_button_can_reopen_it(self) -> None:
+        self.prompt_on_connect = False
+        await self.page.goto("http://wikkit.test/layout/dimensions")
+        await self.page.evaluate("""async () => {
+            await wikkit.say('<input><button data-does="open-input">Reopen</button>');
+            await wikkit.execute({does: 'open-input'});
+        }""")
+        await self.page.locator("#chatlog button.embedded-ok").click()
+        await expect(self.page.locator("#chatinput")).to_be_hidden()
+        await self.page.locator('#chatlog button[data-does="open-input"]').click()
+        await self.assert_response_available()
+        self.assertEqual(self.errors, [])
 
     async def test_startup_commands_open_input_after_immediate_output(self) -> None:
         self.prompt_on_connect = False

@@ -196,6 +196,8 @@ class Poster:
     theme_settings: dict[str, object] | None = None
     owner: bool = True
     editor: bool = True
+    cid: int | None = None
+    conference_name: str | None = None
 
     @property
     def font_sizes(self) -> FontSizing:
@@ -289,18 +291,20 @@ class PosterStore:
                coalesce(nullif(t.content, ''), nullif(p.description, ''), 'Untitled poster') AS name,
                p.description, p.width, p.height, p.template, p.theme,
                EXISTS (SELECT 1 FROM purchase b WHERE b.pid = p.pid) AS purchased,
-               (SELECT min(c.starts) FROM show s JOIN conference c USING (cid)
-                WHERE s.pid = p.pid) AS conference_date,
+               coalesce(assigned.starts, (SELECT min(c.starts) FROM show s JOIN conference c USING (cid)
+                WHERE s.pid = p.pid)) AS conference_date,
                p.resumption, p.units, p.logo, p.logotype, p.moreinfopng, p.fonts,
                p.attributes->'layout-resizing',
                p.attributes->'font-sizing',
                p.attributes->'layout-geometry',
                p.attributes->'theme-settings',
                p.uid = viewer.uid AS owner,
-               poster_access(p.uid, p.pid, viewer.uid, TRUE) AS editor
+               poster_access(p.uid, p.pid, viewer.uid, TRUE) AS editor,
+               p.cid, assigned.name AS conference_name
         FROM poster p
         CROSS JOIN (SELECT %s::integer AS uid) viewer
         LEFT JOIN section t ON t.pid = p.pid AND t.which = 'title'
+        LEFT JOIN conference assigned ON assigned.cid = p.cid
         WHERE poster_access(p.uid, p.pid, viewer.uid)
     """
 

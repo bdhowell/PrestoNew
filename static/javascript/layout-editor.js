@@ -49,18 +49,7 @@
                     await window.downloadPosterPdf(Number(poster.dataset.pid));
                     return;
                 }
-                const name = (document.body.dataset.userName || "there").replace(
-                    /[&<>"']/g,
-                    character => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[character],
-                );
-                window.wikkit.say(
-                    `<p>${name}, are you ready to purchase your poster? ` +
-                    "After purchasing, you can download a printable PDF but you won't be able to make changes.</p>" +
-                    '<p class="centered"><button data-sends="ready">I\'m Ready to Download</button> ' +
-                    '<button data-sends="cancel">My Poster Isn\'t Finished</button></p>',
-                );
-                const response = await window.wikkit.requestResponse();
-                if (response === "ready") {
+                if (await window.confirmPosterPurchase()) {
                     if (typeof window.flushPosterContent !== "function") {
                         throw new Error("Poster changes could not be saved. Please try again.");
                     }
@@ -68,7 +57,6 @@
                     window.location.assign("/account/download");
                     return;
                 }
-                window.wikkit.say("<p>All right. Keep working on your poster, and let me know when it&rsquo;s ready.</p>");
             } catch (error) {
                 if (error.redirect) {
                     window.location.assign(error.redirect);

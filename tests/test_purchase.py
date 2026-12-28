@@ -18,6 +18,7 @@ import layout
 import poster_rendering
 import posters
 from routers import account, system
+from routers import posters as poster_routes
 
 
 DRAFT = posters.Poster(11, "Research", None, 36, 48, None, None, False, None, units="in")
@@ -187,6 +188,115 @@ class PurchaseRouteTests(unittest.TestCase):
 
 
 class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
+    async def test_list_buy_uses_selected_draft_and_editor_confirmation(self) -> None:
+        session = {"poster_id": 99}
+        store = AsyncMock()
+        store.list.return_value = [DRAFT, replace(DRAFT, pid=13, name="Second"), replace(PURCHASED, pid=12)]
+        store.get.side_effect = lambda uid, pid: replace(DRAFT, pid=pid)
+
+        async def identity(connection: HTTPConnection) -> None:
+            connection.state.user_id = 7
+            connection.state.user = {"user-name": "Ada <img src=x>"}
+            connection.scope["session"] = session
+
+        application = FastAPI(dependencies=[Depends(identity)])
+        application.include_router(poster_routes.router)
+        application.include_router(account.router)
+        with (
+            patch.object(posters, "store", return_value=store),
+            patch.dict(os.environ, {"POSTER_PRICE": "12.50"}),
+            TestClient(application) as client,
+        ):
+            response = client.get("/posters/list")
+            document = html.fromstring(response.text)
+            items = html.tostring(document.xpath('//*[contains(@class, "poster-items")]')[0], encoding="unicode")
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.launch()
+                try:
+                    page = await browser.new_page(viewport={"width": 1280, "height": 900})
+
+                    async def serve(route):
+                        path = route.request.url.split("https://presto.test", 1)[1]
+                        if path == "/posters/list":
+                            await route.fulfill(content_type="text/html", body="<html></html>")
+                        else:
+                            result = client.get(path)
+                            await route.fulfill(
+                                status=result.status_code, headers=dict(result.headers), body=result.content,
+                            )
+
+                    await page.route("https://presto.test/**", serve)
+                    await page.goto("https://presto.test/posters/list")
+                    await page.set_content(
+                        '<body class="wikkit-page" data-user-name="Ada &lt;img src=x&gt;">'
+                        '<button data-new-poster>New</button><p class="poster-message"></p>'
+                        '<div id="chatlog"></div>' + items + '</body>',
+                    )
+                    for stylesheet in ("main.css", "router.css", "pages/posters-list.css"):
+                        await page.add_style_tag(path=str(poster_rendering.ROOT / "static/css" / stylesheet))
+                    await page.evaluate("""() => {
+                        window.messages = [];
+                        window.wikkit = {
+                            say: text => {
+                                messages.push(text);
+                                document.getElementById("chatlog").innerHTML = text;
+                            },
+                            requestResponse: () => new Promise(resolve => { window.answer = resolve; }),
+                        };
+                        document.getElementById("chatlog").addEventListener("click", event => {
+                            if (event.target.dataset.sends) window.answer(event.target.dataset.sends);
+                        });
+                    }""")
+                    await page.add_script_tag(path=str(poster_rendering.ROOT / "static/javascript/poster-download.js"))
+                    await page.add_script_tag(path=str(poster_rendering.ROOT / "static/javascript/posters/router.js"))
+                    for width in (320, 1280):
+                        await page.set_viewport_size({"width": width, "height": 900})
+                        for mode in ("list", "grid"):
+                            await page.locator(".poster-items").evaluate(
+                                "(element, mode) => { element.className = 'poster-items ' + mode; }", mode,
+                            )
+                            for pid in (11, 13):
+                                card = page.locator(f'[data-poster-id="{pid}"]')
+                                share = await card.locator("[data-share-poster]").bounding_box()
+                                delete = await card.locator("[data-delete-poster]").bounding_box()
+                                buy = await card.locator("[data-buy-poster]").bounding_box()
+                                self.assertAlmostEqual(delete["x"] - (share["x"] + share["width"]), 10, delta=0.1)
+                                self.assertAlmostEqual(buy["x"] - (delete["x"] + delete["width"]), 20, delta=0.1)
+                                self.assertEqual(share["y"], delete["y"])
+                                self.assertEqual(delete["y"], buy["y"])
+
+                    await page.locator('[data-buy-poster="11"]').click()
+                    self.assertTrue(await page.locator('[data-buy-poster="13"]').is_disabled())
+                    self.assertTrue(await page.locator('[data-delete-poster="11"]').is_disabled())
+                    self.assertEqual(await page.locator("#chatlog button").all_text_contents(),
+                                     ["I'm Ready to Download", "My Poster Isn't Finished"])
+                    self.assertIn("Ada &lt;img src=x&gt;, are you ready to purchase",
+                                  (await page.evaluate("messages"))[0])
+                    style = """button => {
+                        const css = getComputedStyle(button);
+                        return [css.fontFamily, css.fontSize, css.fontWeight, css.lineHeight,
+                                css.padding, css.border, css.color, css.backgroundColor];
+                    }"""
+                    list_style = await page.locator("#chatlog button").first.evaluate(style)
+                    await page.locator("body").evaluate("body => body.classList.remove('wikkit-page')")
+                    editor_style = await page.locator("#chatlog button").first.evaluate(style)
+                    await page.locator("body").evaluate("body => body.classList.add('wikkit-page')")
+                    self.assertEqual(list_style, editor_style)
+                    await page.locator('#chatlog [data-sends="cancel"]').click()
+                    await page.wait_for_function("messages.length === 2")
+                    self.assertIn("Keep working on your poster", (await page.evaluate("messages"))[1])
+                    self.assertEqual(session["poster_id"], 99)
+                    self.assertTrue(await page.locator('[data-buy-poster="13"]').is_enabled())
+
+                    await page.locator('[data-buy-poster="13"]').click()
+                    await page.locator('#chatlog [data-sends="ready"]').click()
+                    await page.wait_for_url("**/account/download?pid=13")
+                    self.assertEqual(session["poster_id"], 13)
+                    self.assertEqual(await page.locator("#buy-poster").get_attribute("data-pid"), "13")
+                    store.purchase.assert_not_awaited()
+                finally:
+                    await browser.close()
+
     async def test_buy_redirects_downloads_thanks_and_print_does_not_repurchase(self) -> None:
         session = {"poster_id": 11}
         store = AsyncMock()
@@ -569,6 +679,9 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                             requestResponse: () => Promise.resolve("cancel"),
                         };
                     }"""
+                )
+                await page.add_script_tag(
+                    path=str(Path("static/javascript/poster-download.js").resolve())
                 )
                 await page.add_script_tag(
                     path=str(Path("static/javascript/layout-editor.js").resolve())

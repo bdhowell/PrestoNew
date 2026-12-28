@@ -119,6 +119,7 @@ class ConferenceRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.uid = 7
         self.pid = 11
+        self.session = {"poster_id": self.pid}
         self.posters = AsyncMock()
         self.posters.get.return_value = DRAFT
         mocked = patch.object(posters, "store", return_value=self.posters)
@@ -129,7 +130,7 @@ class ConferenceRouteTests(unittest.TestCase):
             connection.state.user_id = self.uid
             connection.state.poster_id = self.pid
             connection.state.user = {"user-name": "<Ada>"}
-            connection.scope["session"] = {"poster_id": self.pid}
+            connection.scope["session"] = self.session
 
         application = FastAPI(dependencies=[Depends(identity)])
         application.include_router(routes.router)
@@ -183,6 +184,71 @@ class ConferenceRouteTests(unittest.TestCase):
         self.posters.set_resumption.assert_awaited_once_with(
             7, 11, "http://testserver/conferences/query?tag=a%2Fb&tag=two&xyzzy=arpa",
         )
+
+    def test_poster_search_and_confirm_uses_server_results_and_target_poster(self) -> None:
+        stored = conference("Stored Meeting", 3)
+        web = conference("Web Meeting")
+        store = AsyncMock()
+        store.search.return_value = [stored]
+        store.select.return_value = conference("Web Meeting", 42)
+        memory = AsyncMock()
+        with patch.object(conferences, "store", return_value=store), \
+                patch.object(routes, "find", AsyncMock(return_value=[web])), \
+                patch.object(routes.editing, "require", AsyncMock()), \
+                patch.object(routes, "KVStore", return_value=memory):
+            response = self.client.post("/conferences/poster/11/search", json={"criteria": "  chemistry  Boston "})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual([item["name"] for item in response.json()["conferences"]], ["Stored Meeting", "Web Meeting"])
+            search_id = response.json()["search_id"]
+            store.search.assert_awaited_once_with("chemistry Boston")
+            self.assertEqual(self.client.post("/conferences/poster/12/select", json={"index": 1, "search_id": search_id}).status_code, 422)
+            self.assertEqual(self.client.post("/conferences/poster/11/select", json={"index": True, "search_id": search_id}).status_code, 422)
+            self.assertEqual(self.client.post("/conferences/poster/11/select", json={"index": 1, "search_id": "stale"}).status_code, 422)
+            response = self.client.post("/conferences/poster/11/select", json={"index": 1, "search_id": search_id})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["conference"]["name"], "Web Meeting")
+            store.select.assert_awaited_once_with(7, 11, web, only_if_unassigned=True)
+            memory.set.assert_awaited_once_with("conference", store.select.return_value.memory())
+            self.assertEqual(self.client.post("/conferences/poster/11/select", json={"index": 1, "search_id": search_id}).status_code, 422)
+
+    def test_poster_search_rejects_noneditable_or_already_assigned_posters(self) -> None:
+        from dataclasses import replace
+
+        for poster, status in (
+            (None, 404), (replace(DRAFT, purchased=True), 403),
+            (replace(DRAFT, editor=False), 403), (replace(DRAFT, cid=3), 409),
+        ):
+            with self.subTest(poster=poster):
+                self.posters.get.return_value = poster
+                response = self.client.post("/conferences/poster/11/search", json={"criteria": "meeting"})
+                self.assertEqual(response.status_code, status)
+        self.uid = None
+        self.posters.get.return_value = DRAFT
+        self.assertEqual(self.client.post("/conferences/poster/11/search", json={"criteria": "meeting"}).status_code, 401)
+
+    def test_poster_selection_rechecks_permissions_and_surfaces_search_errors(self) -> None:
+        from dataclasses import replace
+
+        store = AsyncMock()
+        store.search.return_value = [conference("Meeting", 3)]
+        with patch.object(conferences, "store", return_value=store), \
+                patch.object(routes, "find", AsyncMock(return_value=[])):
+            response = self.client.post("/conferences/poster/11/search", json={"criteria": "meeting"})
+            search_id = response.json()["search_id"]
+            self.posters.get.return_value = replace(DRAFT, purchased=True)
+            self.assertEqual(self.client.post(
+                "/conferences/poster/11/select", json={"index": 0, "search_id": search_id},
+            ).status_code, 403)
+            store.select.assert_not_awaited()
+            self.posters.get.return_value = DRAFT
+            store.search.side_effect = psycopg.OperationalError("down")
+            with self.assertLogs("routers.conferences", "ERROR"):
+                self.assertEqual(self.client.post(
+                    "/conferences/poster/11/search", json={"criteria": "meeting"},
+                ).status_code, 503)
+            self.assertEqual(self.client.post(
+                "/conferences/poster/11/select", json={"index": 0, "search_id": search_id},
+            ).status_code, 422)
 
 
 class QueryWorkflowTests(unittest.IsolatedAsyncioTestCase):
@@ -384,6 +450,15 @@ class ConferenceDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.connection.execute(
             "SELECT count(*) FROM conference"
         ).fetchone()[0], 2)
+
+    async def test_select_unassigned_does_not_replace_an_existing_assignment(self) -> None:
+        first = await self.store.select(7, self.pid, conference("First Meeting"))
+        with self.assertRaises(LookupError):
+            await self.store.select(7, self.pid, conference("Second Meeting"), only_if_unassigned=True)
+        self.assertEqual(self.connection.execute(
+            "SELECT cid FROM poster WHERE pid = %s", (self.pid,)
+        ).fetchone()[0], first.cid)
+        self.assertEqual(self.connection.execute("SELECT count(*) FROM conference").fetchone()[0], 1)
 
 
 if __name__ == "__main__":

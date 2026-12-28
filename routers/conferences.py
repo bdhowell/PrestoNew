@@ -2,6 +2,7 @@
 
 import logging
 import re
+import secrets
 
 import Levenshtein
 import openai
@@ -16,6 +17,7 @@ import identity
 import posters
 from common import clean_response
 from conferences import Conference
+from kvstore import KVStore
 from routers import wikkit
 from routers.wikkit import read_json, render_page
 from wikkit import Chatbot
@@ -149,6 +151,79 @@ async def find_conferences(request: Request) -> JSONResponse:
         logger.exception("Could not find conferences")
         raise HTTPException(503, "Conferences could not be searched. Please try again.") from None
     return JSONResponse({"ok": True, "conferences": [conference.public() for conference in found]})
+
+
+async def unassigned_draft(request: Request, pid: int) -> int:
+    uid = getattr(request.state, "user_id", None)
+    if uid is None:
+        raise HTTPException(401, "Please sign in to set a conference.")
+    poster = await posters.store().get(uid, pid)
+    if poster is None:
+        raise HTTPException(404, "Poster not found.")
+    if poster.purchased or not poster.editor:
+        raise HTTPException(403, "You cannot edit this poster.")
+    if poster.cid is not None:
+        raise HTTPException(409, "This poster already has a conference.")
+    return uid
+
+
+@router.post("/poster/{pid}/search")
+async def search_for_poster(request: Request, pid: int) -> JSONResponse:
+    data = await read_json(request)
+    criteria = data.get("criteria")
+    if not isinstance(criteria, str) or not criteria.strip() or len(criteria) > MAX_CRITERIA_LENGTH:
+        raise HTTPException(422, f"Please describe the conference in up to {MAX_CRITERIA_LENGTH} characters.")
+    session = identity.session(request)
+    if session is None:
+        raise HTTPException(503, "Conference selection requires a server-side session.")
+    session.pop("conference_selection", None)
+    try:
+        await unassigned_draft(request, pid)
+        criteria = " ".join(criteria.split())
+        table = await conferences.store().search(criteria)
+        merge(table, await find(criteria))
+    except (psycopg.Error, *FIND_ERRORS):
+        logger.exception("Could not search conferences for poster %s", pid)
+        raise HTTPException(503, "Conferences could not be searched. Please try again.") from None
+    search_id = secrets.token_urlsafe(24)
+    session["conference_selection"] = {"pid": pid, "search_id": search_id, "results": table}
+    return JSONResponse({"ok": True, "search_id": search_id, "conferences": [item.public() for item in table]})
+
+
+@router.post("/poster/{pid}/select")
+async def select_for_poster(request: Request, pid: int) -> JSONResponse:
+    data = await read_json(request)
+    index = data.get("index")
+    session = identity.session(request)
+    if session is None:
+        raise HTTPException(503, "Conference selection requires a server-side session.")
+    selection = session.get("conference_selection")
+    if (
+        type(index) is not int or not isinstance(selection, dict)
+        or selection.get("pid") != pid or selection.get("search_id") != data.get("search_id")
+        or not isinstance(selection.get("results"), list)
+        or not 0 <= index < len(selection["results"])
+        or not isinstance(selection["results"][index], Conference)
+    ):
+        raise HTTPException(422, "Please search again and select a conference.")
+    try:
+        uid = await unassigned_draft(request, pid)
+        await editing.require(request, pid, uid)
+        selected = await conferences.store().select(uid, pid, selection["results"][index], only_if_unassigned=True)
+    except LookupError as error:
+        raise HTTPException(409, str(error)) from None
+    except psycopg.Error:
+        logger.exception("Could not set conference for poster %s", pid)
+        raise HTTPException(503, "Your conference could not be saved. Please try again.") from None
+    session.pop("conference_selection", None)
+    try:
+        await KVStore("poster_memory", "poster", foreign_key_value=pid).set("conference", selected.memory())
+    except psycopg.Error:
+        logger.exception("Could not remember conference for poster %s", pid)
+        raise HTTPException(
+            503, "The conference was assigned, but its details could not be remembered. Please reload the page."
+        ) from None
+    return JSONResponse({"ok": True, "conference": selected.public()})
 
 
 @router.get("/query")

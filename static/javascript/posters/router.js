@@ -86,10 +86,34 @@
         });
     }
 
+    let confirmingPosterAction = false;
+    function setConfirmationPending(pending) {
+        confirmingPosterAction = pending;
+        document.querySelectorAll("[data-delete-poster], [data-buy-poster]")
+            .forEach(button => { button.disabled = pending; });
+    }
+
+    for (const button of document.querySelectorAll("[data-buy-poster]")) {
+        button.addEventListener("click", async () => {
+            if (confirmingPosterAction) return;
+            setConfirmationPending(true);
+            try {
+                if (await window.confirmPosterPurchase()) {
+                    location.assign(`/account/download?pid=${encodeURIComponent(button.dataset.buyPoster)}`);
+                }
+            } catch (error) {
+                console.error("Could not start poster purchase", error);
+                window.wikkit.say(error.say || "<p>I couldn&rsquo;t complete that request. Please try again.</p>");
+            } finally {
+                setConfirmationPending(false);
+            }
+        });
+    }
+
     for (const button of document.querySelectorAll("[data-delete-poster]")) {
         button.addEventListener("click", async () => {
-            const buttons = document.querySelectorAll("[data-delete-poster]");
-            buttons.forEach((item) => { item.disabled = true; });
+            if (confirmingPosterAction) return;
+            setConfirmationPending(true);
             message.textContent = "";
             try {
                 const pid = Number(button.dataset.deletePoster);
@@ -110,7 +134,7 @@
                 console.error("Poster deletion failed", error);
                 message.textContent = error.message;
             } finally {
-                buttons.forEach((item) => { item.disabled = false; });
+                setConfirmationPending(false);
             }
         });
     }

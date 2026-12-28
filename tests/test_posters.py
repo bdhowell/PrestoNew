@@ -3,6 +3,7 @@ import os
 import unittest
 import uuid
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, patch
@@ -67,16 +68,23 @@ class PosterRouteTests(unittest.TestCase):
             self.assertEqual(response.text.count("Unpurchased poster</strong>"), 2)
             self.assertIn('/account/download?pid=12', response.text)
             self.assertIn('data-download-poster', response.text)
-            self.assertEqual(response.text.count('>Print</button>'), 1)
             self.assertIn('data-download-url="/account/download?pid=12"', response.text)
             self.assertNotIn('data-download-url="/account/download?pid=11"', response.text)
             self.assertIn('href="/posters/view?pid=12"', response.text)
             document = html.fromstring(response.text)
-            for pid in (11, 12):
-                share = document.xpath(f'//*[@data-poster-id="{pid}"]/button[@data-share-poster="{pid}"]')
+            print_buttons = document.xpath('//button[@data-download-poster]')
+            self.assertEqual(len(print_buttons), 1)
+            self.assertEqual(print_buttons[0].get("aria-label"), "Print <Research>")
+            self.assertTrue(print_buttons[0].xpath('.//i[contains(concat(" ", normalize-space(@class), " "), " fa-print ")]'))
+            for pid in (11, 12, 13):
+                share = document.xpath(f'//*[@data-poster-id="{pid}"]//button[@data-share-poster="{pid}"]')
                 self.assertEqual(len(share), 1)
                 self.assertEqual(share[0].get("type"), "button")
-                self.assertEqual(share[0].text_content(), "Share")
+                self.assertEqual(share[0].get("aria-label"), "Share <Research>")
+                self.assertTrue(share[0].xpath('.//i[contains(concat(" ", normalize-space(@class), " "), " fa-share-from-square ")]'))
+                buttons = document.xpath(f'//*[@data-poster-id="{pid}"]//button[@data-buy-poster]')
+                self.assertEqual([button.get("data-buy-poster") for button in buttons],
+                                 [str(pid)] if pid != 12 else [])
             self.assertFalse(document.xpath('//a[contains(@class, "poster-share")]'))
             purchased_link = document.xpath('//*[@data-poster-id="12"]/a')[0]
             self.assertIsNone(purchased_link.get("data-download-poster"))
@@ -116,6 +124,27 @@ class PosterRouteTests(unittest.TestCase):
                 self.assertEqual(self.session["poster_id"], 99)
         self.store.get.assert_awaited_with(7, 11)
         self.store.conference_details.assert_not_awaited()
+
+    def test_shared_draft_has_no_buy_button(self) -> None:
+        self.store.list.return_value = [replace(DRAFT, owner=False, editor=True)]
+        response = self.client.get("/posters/list")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("data-buy-poster", response.text)
+
+    def test_list_displays_assigned_conference_and_only_offers_set_on_editable_drafts(self) -> None:
+        self.store.list.return_value = [
+            replace(DRAFT, cid=5, conference_name="<Science Meeting>"),
+            replace(DRAFT, pid=12, conference_date=datetime(2028, 1, 2)),
+            replace(DRAFT, pid=13, purchased=True),
+            replace(DRAFT, pid=14, owner=False, editor=False),
+            replace(DRAFT, pid=15, owner=False, editor=True),
+        ]
+        document = html.fromstring(self.client.get("/posters/list").text)
+        self.assertIn("<Science Meeting>", document.xpath('//*[@data-poster-id="11"]')[0].text_content())
+        self.assertEqual(
+            document.xpath("//button[@data-set-conference]/@data-set-conference"), ["12", "15"],
+        )
+        self.assertIn("Not set", document.xpath('//*[@data-poster-id="13"]')[0].text_content())
 
     def test_viewer_checks_ownership_inputs_and_handles_drafts_and_errors(self) -> None:
         response = self.client.get("/posters/view?pid=11", follow_redirects=False)
@@ -1243,6 +1272,18 @@ class PosterDatabaseTests(unittest.TestCase):
         descending = asyncio.run(self.store.list(7, sort="conference_date", direction="desc"))
         self.assertEqual([row.pid for row in ascending], [early, late, unset])
         self.assertEqual([row.pid for row in descending], [late, early, unset])
+
+    def test_list_reads_assigned_conference_from_poster(self) -> None:
+        pid = self.create("Assigned")
+        cid = self.connection.execute(
+            "INSERT INTO conference (name, description, starts, ends, location, "
+            "administrator, password, notify, created, updated, hideafter) "
+            "VALUES ('Assigned Meeting', '', '2028-01-02', '2028-01-03', '', '', '', 'never', now(), now(), 0) RETURNING cid"
+        ).fetchone()[0]
+        self.connection.execute("UPDATE poster SET cid = %s WHERE pid = %s", (cid, pid))
+        poster = asyncio.run(self.store.list(7))[0]
+        self.assertEqual((poster.cid, poster.conference_name), (cid, "Assigned Meeting"))
+        self.assertEqual(poster.conference_date.date().isoformat(), "2028-01-02")
 
     def test_delete_checks_owner_and_cascades_dependents_including_memory(self) -> None:
         pid = self.create("Delete me")

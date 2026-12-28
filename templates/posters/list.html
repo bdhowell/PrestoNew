@@ -49,22 +49,41 @@
             </div>
             <h2>{{ poster.name }}</h2>
             <p>{% if not poster.owner %}Shared with you ({{ 'can edit' if poster.editor and not poster.purchased else 'view only' }}){% elif not poster.purchased %}<strong>Unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
-            <p>Conference: {% if poster.conference_date %}{{ poster.conference_date.strftime("%B %d, %Y") }}{% else %}Not set{% endif %}</p>
         </a>
+        <p>Conference:
+            {% if poster.cid is not none %}{{ poster.conference_name }}{% else %}Not set
+            {% if poster.editor and not poster.purchased %}
+            <button type="button" class="poster-conference-set" data-set-conference="{{ poster.pid }}" aria-label="Set conference for {{ poster.name }}">Set</button>
+            {% endif %}{% endif %}
+        </p>
         {% if not poster.owner and poster.editor and not poster.purchased %}
         <a href="/posters/{{ poster.pid }}/open" aria-label="Edit {{ poster.name }}">Edit</a>
         {% endif %}
         {% if poster.owner %}
-        <button type="button" class="poster-share navigation-button" data-share-poster="{{ poster.pid }}" aria-label="Share {{ poster.name }}">Share</button>
+        <div class="poster-actions{% if not poster.purchased %} poster-actions-draft{% endif %}">
+        <button type="button" class="poster-share" data-share-poster="{{ poster.pid }}" title="Share &ldquo;{{ poster.name }}&rdquo;" aria-label="Share {{ poster.name }}"><i class="fa-solid fa-share-from-square"></i></button>
         {% if poster.purchased %}
         <button type="button" data-download-poster data-download-url="/account/download?pid={{ poster.pid }}"
-                data-poster-name="{{ poster.name }}" aria-label="Print {{ poster.name }}">Print</button>
+                data-poster-name="{{ poster.name }}" title="Print &ldquo;{{ poster.name }}&rdquo;" aria-label="Print {{ poster.name }}"><i class="fa-solid fa-print"></i></button>
         {% endif %}
-        <button type="button" data-delete-poster="{{ poster.pid }}" aria-label="Delete {{ poster.name }}">Delete</button>
+        <button type="button" data-delete-poster="{{ poster.pid }}" title="Delete &ldquo;{{ poster.name }}&rdquo;" aria-label="Delete {{ poster.name }}"><i class="fa-solid fa-xmark"></i></button>
+        {% if not poster.purchased %}
+        <button type="button" class="poster-buy" data-buy-poster="{{ poster.pid }}" title="Buy and print&ldquo;{{ poster.name }}&rdquo;" aria-label="Buy {{ poster.name }}"><i class="fa-solid fa-print"></i></button>
+        {% endif %}
+        </div>
         {% endif %}
     </article>
 {% else %}
     <p>{{ "No posters match your search." if q else "You haven't created any posters yet." }}</p>
 {% endfor %}
 </div>
+<dialog id="conference-results" aria-labelledby="conference-results-title">
+    <h2 id="conference-results-title">Matching conferences and fairs</h2>
+    <p id="conference-results-status" role="status"></p>
+    <div id="conference-results-options"></div>
+    <div class="conference-results-actions">
+        <button type="button" id="conference-results-ok" disabled>OK</button>
+        <button type="button" id="conference-results-cancel">Cancel</button>
+    </div>
+</dialog>
 {% endblock %}
