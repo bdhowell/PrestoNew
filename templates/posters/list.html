@@ -57,7 +57,7 @@
             {% endif %}{% endif %}
         </p>
         <a class="poster-link" href="{{ poster_url }}">
-            <p>{% if not poster.owner %}Shared with you ({{ 'can edit' if poster.editor and not poster.purchased else 'view only' }}){% elif not poster.purchased %}<strong>Unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
+            <p>{% if not poster.owner %}Shared with you ({{ 'can edit' if poster.editor and not poster.purchased else 'view only' }}){% elif not poster.purchased %}<strong class="poster-unpurchased">Unpurchased poster</strong>{% else %}Purchased{% endif %}</p>
         </a>
         {% if not poster.owner and poster.editor and not poster.purchased %}
         <a href="/posters/{{ poster.pid }}/open" aria-label="Edit {{ poster.name }}">Edit</a>

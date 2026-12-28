@@ -265,6 +265,26 @@ class PurchaseBrowserAndPdfTests(unittest.IsolatedAsyncioTestCase):
                                     self.assertEqual(left["y"], right["y"])
                             else:
                                 self.assertGreater(cards[1]["y"], cards[0]["y"])
+                            for pid in (11, 12):
+                                card = page.locator(f'[data-poster-id="{pid}"]')
+                                bounds = await card.bounding_box()
+                                buttons = card.locator(".poster-actions button")
+                                first = await buttons.first.bounding_box()
+                                last = await buttons.last.bounding_box()
+                                self.assertAlmostEqual((first["x"] + last["x"] + last["width"]) / 2,
+                                                       bounds["x"] + bounds["width"] / 2, delta=0.1)
+                            unpurchased = page.locator('[data-poster-id="11"] .poster-unpurchased')
+                            self.assertEqual(await unpurchased.evaluate(
+                                "element => getComputedStyle(element).fontStyle",
+                            ), "italic")
+                            text_bounds = await unpurchased.evaluate("""element => {
+                                const range = document.createRange();
+                                range.selectNodeContents(element);
+                                const rect = range.getBoundingClientRect();
+                                return {x: rect.x, width: rect.width};
+                            }""")
+                            self.assertAlmostEqual(text_bounds["x"] + text_bounds["width"] / 2,
+                                                   cards[0]["x"] + cards[0]["width"] / 2, delta=0.1)
                             for pid in (11, 13):
                                 card = page.locator(f'[data-poster-id="{pid}"]')
                                 bounds = await card.bounding_box()

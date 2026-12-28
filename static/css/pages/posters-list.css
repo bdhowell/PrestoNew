@@ -52,8 +52,19 @@
     background: #f7f0ff;
 }
 
+.poster-unpurchased {
+    display: block;
+    text-align: center;
+    font-style: italic;
+}
+
+.poster-actions {
+    text-align: center;
+}
+
 .poster-actions-draft {
     display: flex;
+    justify-content: center;
     gap: 10px;
     overflow-x: auto;
 }
