@@ -230,6 +230,11 @@ class QueryWorkflowTests(unittest.IsolatedAsyncioTestCase):
     def redirected(self, bot: SimpleNamespace) -> bool:
         return bot.sent[-1]["command"] == {"does": "redirect", "payload": "/layout/dimensions"}
 
+    async def test_missing_poster_opens_input_after_notice(self) -> None:
+        bot = await self.run_workflow(poster_id=None)
+        self.assertIn("Please create or open a poster", bot.sent[0]["say"])
+        self.assertEqual(bot.sent[0]["command"], {"does": "open-input"})
+
     async def test_no_information_continues_to_dimensions(self) -> None:
         for reply in ("I don't know", "idk", "No", "skip", "continue without conference information"):
             with self.subTest(reply=reply):

@@ -1177,6 +1177,8 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
                                 inputBottom: inputRect.bottom, botBottom: botRect.bottom};
                     };
                     const transitions = [];
+                    await window.wikkit.execute({does: 'open-input'});
+                    await new Promise(resolve => setTimeout(resolve, 600));
                     for (const command of ['close-input', 'open-input']) {
                         await window.wikkit.execute({does: command});
                         const frames = [];
@@ -1280,7 +1282,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.wait_for_url("**/account/signin")
         self.assertEqual(self.errors, [])
 
-    async def test_signout_does_not_close_input_on_later_pages(self) -> None:
+    async def test_input_starts_closed_on_later_pages(self) -> None:
         client = TestClient(app)
         self.addCleanup(client.close)
         signout = client.get("/account/signout")
@@ -1296,20 +1298,59 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         await expect(self.page.locator('#chatlog button[data-sends="login"]')).to_be_focused()
         # Without a socket, the sign-out page closes its own input while it waits.
         await expect(self.page.locator("#chatbot")).to_have_class(re.compile(r"\binput-closed\b"))
-        self.assertFalse(await self.page.evaluate(
+        self.assertTrue(await self.page.evaluate(
             "JSON.parse(sessionStorage.getItem('wikkit.chatbot'))['input-closed']"
         ))
-        # The next page in the tab has a socket and must start with a usable input,
-        # even though nothing on it requests a response.
         await self.page.goto("http://wikkit.test/layout/dimensions")
         chatbot = self.page.locator("#chatbot")
-        await expect(chatbot).not_to_have_class(re.compile(r"\binput-closed\b"))
+        await expect(chatbot).to_have_class(re.compile(r"\binput-closed\b"))
         chatinput = self.page.locator("#chatinput")
-        await expect(chatinput).to_be_visible()
-        self.assertFalse(await chatinput.evaluate("element => element.inert"))
-        self.assertIsNone(await chatinput.get_attribute("aria-hidden"))
-        await chatinput.click()
-        await expect(chatinput).to_be_focused()
+        await expect(chatinput).to_be_hidden()
+        self.assertTrue(await chatinput.evaluate("element => element.inert"))
+        await expect(chatinput).to_have_attribute("aria-hidden", "true")
+        self.assertEqual(self.errors, [])
+
+    async def test_new_page_does_not_restore_open_input(self) -> None:
+        self.prompt_on_connect = False
+        await self.page.goto("http://wikkit.test/layout/dimensions")
+        await expect(self.page.locator("#chatinput")).to_be_hidden()
+        self.assertTrue(await self.page.locator("#chatinput").evaluate("element => element.inert"))
+        await self.page.evaluate("window.wikkit.execute({does: 'open-input'})")
+        await self.page.wait_for_function(
+            "JSON.parse(sessionStorage.getItem('wikkit.chatbot'))['input-closed'] === false"
+        )
+        await self.page.reload()
+        await expect(self.page.locator("#chatbot")).to_have_class(re.compile(r"\binput-closed\b"))
+        await expect(self.page.locator("#chatinput")).to_be_hidden()
+        self.assertTrue(await self.page.locator("#chatinput").evaluate("element => element.inert"))
+
+    async def test_startup_commands_open_input_after_immediate_output(self) -> None:
+        self.prompt_on_connect = False
+        await self.page.goto("http://wikkit.test/layout/dimensions")
+        await self.page.clock.install()
+        await self.page.evaluate("""() => {
+            wikkit.execute({does: 'configure', payload: {CHAT_WORD_INTERVAL: 400, CHAT_WORD_DEVIATION: 0}});
+        }""")
+        for command in ("request-response", "open-input"):
+            with self.subTest(command=command):
+                await self.page.evaluate("window.wikkit.execute({does: 'close-input'})")
+                self.socket.send(json.dumps({
+                    "say": "First second",
+                    "command": {"does": command},
+                }))
+                await expect(self.page.locator("#chatlog [aria-busy]")).to_have_count(1)
+                await expect(self.page.locator("#chatinput")).to_be_hidden()
+                await self.page.clock.run_for(500)
+                await self.assert_response_available()
+        await self.page.evaluate("""async () => {
+            await wikkit.execute({does: 'close-input'});
+            wikkit.say('Local startup output');
+        }""")
+        self.socket.send(json.dumps({"command": {"does": "open-input"}}))
+        await expect(self.page.locator("#chatlog [aria-busy]")).to_have_count(1)
+        self.assertTrue(await self.page.locator("#chatinput").evaluate("element => element.inert"))
+        await self.page.clock.run_for(1000)
+        await self.assert_response_available()
         self.assertEqual(self.errors, [])
 
     async def start_timed_output(self) -> None:
@@ -1322,6 +1363,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_output_preserves_html_whitespace_and_queues_commands(self) -> None:
         await self.start_timed_output()
+        await self.page.evaluate("window.wikkit.execute({does: 'open-input'})")
         markup = '  First\t <strong>second</strong>\n\nthird  <button data-sends="ok">Done</button> '
         self.socket.send(json.dumps({
             "say": markup, "command": {"does": "close-input"},
@@ -1675,6 +1717,11 @@ class WikkitSocketTests(unittest.TestCase):
                     "does": "configure",
                     "payload": {"CHAT_WORD_INTERVAL": 80, "CHAT_WORD_DEVIATION": 20},
                 }})
+
+    def test_editor_page_opens_input(self) -> None:
+        with self.client.websocket_connect("/wikkit/ws") as socket:
+            socket.send_json({"page": "layout-edit"})
+            self.assertEqual(socket.receive_json(), {"command": {"does": "open-input"}})
 
     def test_memory_frame_stores_before_response_and_accepts_length_limit(self) -> None:
         async def workflow(session: chatbot.Chatbot, message: str) -> None:

@@ -1115,6 +1115,10 @@ class ChatbotToggleTests(unittest.IsolatedAsyncioTestCase):
         await self.prompt()
         await self.page.locator("#chatinput").fill("Answer")
         await self.page.locator("#chatinput").press("Enter")
+        await self.page.route(
+            "https://presto.test/next",
+            lambda route: route.fulfill(body='<!doctype html><body data-clear-chat="false"></body>'),
+        )
         await self.page.goto("https://presto.test/next")
         await self.page.add_script_tag(path=str(ROOT / "static/javascript/wikkit.js"))
         self.assertGreater(await self.page.locator("#chatlog button").count(), 0)

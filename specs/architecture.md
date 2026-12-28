@@ -88,7 +88,9 @@ into the tab's `sessionStorage` under `wikkit.chatbot`, including live form valu
 Position and dimensions are saved initially and on moves, resizes, and page exit.
 On each new page, Wikkit restores that content and geometry (or uses an empty log/input
 and default geometry). Restored controls have their event handlers reattached.
-Hidden-chat and closed-input state are restored too. Storage failures are logged.
+Hidden-chat state is restored too. The input starts closed and hidden on every page;
+response requests open it, as do the conference query and layout editor after
+their immediate output. Storage failures are logged.
 
 When a page loads, it calls `connect(listen)` to initialize its local Wikkit instance.
 The listen parameter is a callback that delivers chatbot messages to the client page.
