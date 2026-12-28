@@ -118,10 +118,8 @@ class ContentRouteTests(unittest.TestCase):
                 response = self.client.get("/content/evaluate?from=template")
                 disabled = value is not None and value.lower() == "false"
                 destination = "/layout/edit" if disabled else "/content/optimize"
-                label = "Poster" if disabled else "Optimization"
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(f'"next_page": "{destination}"', response.text)
-                self.assertIn(f'"continue_label": "Continue to {label}"', response.text)
                 self.assertNotIn('id="continue-poster"', response.text)
 
     def test_processing_pages_show_their_wizard_banners(self) -> None:
@@ -140,7 +138,7 @@ class ContentRouteTests(unittest.TestCase):
         initial_message = json.loads(response.text.split("window.wikkit.say(", 1)[1].split(");", 1)[0])
         self.assertIn(
             '<br><button class="action finish-upload-action" data-does="finished-uploading">'
-            'I&rsquo;m Finished</button>', initial_message,
+            'Continue</button>', initial_message,
         )
 
     def test_reduced_conversion_notice_is_visible_on_page_and_upload_response(self) -> None:

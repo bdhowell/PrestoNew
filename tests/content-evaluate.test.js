@@ -27,7 +27,7 @@ function node() {
 
 async function evaluate(suitableCount, classification = "figure", failContinue = false) {
     const nodes = {
-        "#evaluation-poster": {...node(), textContent: '{"pid":1,"next_page":"/content/optimize","continue_label":"Continue to Optimization"}'},
+        "#evaluation-poster": {...node(), textContent: '{"pid":1,"next_page":"/content/optimize"}'},
         "#evaluation-status": node(),
         "#graphic-evaluations": node(),
         "#evaluation-progress": node(),
@@ -118,7 +118,7 @@ test("evaluation offers optimization without announcing the optimization spell",
     assert.deepEqual(errors, []);
     const spells = messages.filter(message => message.includes("Imagio"));
     assert.equal(spells.length, 0);
-    assert.ok(messages.some(message => message.includes("Continue to Optimization")));
+    assert.ok(messages.some(message => message.includes('<button data-sends="ok">Continue</button>')));
 });
 
 test("a failed Wikkit continuation offers retry instead of a missing page button", async () => {

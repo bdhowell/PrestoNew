@@ -76,6 +76,7 @@ Every page loads Wikkit's code and stylesheet through the shared page template.
 Wikkit creates a draggable, resizable in-page element (#chatbot) with z-index 9999,
 a scrollable chat log, and a fixed-height contentEditable input region.
 There is no iframe.
+Continue buttons in the log are horizontally centered with at least one blank line above them.
 
 User input messages are moved from the contentEditable region to the bottom of the scrollable region before being sent to the server over the websocket.
 Each page opens its own websocket connection to the chatbot and announces its page name.
@@ -833,8 +834,8 @@ Write a local function that takes a Python text or binary object and produces a 
   `SOURCE_TEXT_MIN_LENGTH` defaults to **4000**;
   exactly the minimum passes. Spreadsheet/table HTML markup, summaries and
   descriptions are not counted, and child text is not counted twice.
-  The Finished button and Wikkit's `I'm Finished` chat button invoke this same
-  endpoint. On the upload page, chat replies are cleaned with
+  Wikkit's `Continue` chat button invokes this same endpoint. On the upload page,
+  chat replies are cleaned with
   `common.clean_response()` against `finished`, `imfinished`, `done`,
   `imdone` and `alldone`; matches run the page's `finished-uploading` command,
   and other replies receive normal intent handling. The upload page waits for

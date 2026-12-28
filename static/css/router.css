@@ -190,6 +190,11 @@ body:has(> #chatbot) > #controls {
     margin-right: 0.35rem;
 }
 
+#chatlog button.continue-action {
+    display: block;
+    margin: 1.3rem auto 0.25rem;
+}
+
 #chatlog button:hover:not(:disabled) {
     border-color: #f4d35e;
     background: #443784;

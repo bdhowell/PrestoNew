@@ -473,6 +473,9 @@
             div.addEventListener("submit", (event) => event.preventDefault());
             for (const button of div.querySelectorAll("button:not(.embedded-ok)")) {
                 button.type = "button";
+                if (button.textContent.trim() === "Continue") {
+                    button.classList.add("continue-action");
+                }
                 button.addEventListener("click", async () => {
                     if (button.disabled) {
                         return;

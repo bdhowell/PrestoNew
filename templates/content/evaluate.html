@@ -14,5 +14,5 @@
 <div class="evaluation-actions">
     <button id="retry-evaluation" type="button" hidden>Try Again</button>
 </div>
-<script id="evaluation-poster" type="application/json">{{ {"pid": pid, "next_page": next_page, "continue_label": "Continue to Optimization" if optimize else "Continue to Poster"} | tojson }}</script>
+<script id="evaluation-poster" type="application/json">{{ {"pid": pid, "next_page": next_page} | tojson }}</script>
 {% endblock %}

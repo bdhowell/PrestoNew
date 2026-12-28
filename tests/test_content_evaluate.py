@@ -17,7 +17,7 @@ EVALUATION_MARKUP = """
     <main>
     <img class="wizard-banner" width="2400" height="400" alt="Wikkit examining a diagram">
     <h1>Evaluating your graphics</h1>
-    <script id="evaluation-poster" type="application/json">{"pid":11,"next_page":"/content/optimize","continue_label":"Continue to Optimization"}</script>
+    <script id="evaluation-poster" type="application/json">{"pid":11,"next_page":"/content/optimize"}</script>
     <p id="evaluation-status"></p>
     <div id="evaluation-progress" hidden>
         <progress id="evaluation-progress-meter" aria-label="Graphics evaluated"></progress>
@@ -42,9 +42,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
     async def load_page(self, events: list[dict[str, object]], *, poster: bool = False) -> None:
         markup = EVALUATION_MARKUP
         if poster:
-            markup = markup.replace("/content/optimize", "/layout/edit").replace(
-                "Continue to Optimization", "Continue to Poster",
-            )
+            markup = markup.replace("/content/optimize", "/layout/edit")
         await self.page.set_content(markup)
         await self.page.evaluate("""() => {
             document.body.classList.add('wikkit-page');
@@ -233,7 +231,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(result["gap"], -1)
             self.assertAlmostEqual(result["actual"], result["target"], delta=2)
 
-    async def test_live_countdown_and_results(self) -> None:
+    async def test_live_progress_countdown_and_results(self) -> None:
         await self.page.set_content(EVALUATION_MARKUP)
         await self.page.evaluate("""() => {
             document.body.classList.add('wikkit-page');
@@ -275,7 +273,6 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
 
         await emit({"type": "start", "total": 2, "estimate_word": "zero point seven"})
         await emit(result(99))
-        await emit({"type": "progress", "current": 1, "total": 2, "current_word": "one", "total_word": "two"})
         await self.page.wait_for_function("document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/99/image'")
         self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "Preparing to evaluate 2 graphics.")
         self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 0)
@@ -284,10 +281,16 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.clock.run_for(3000)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
                          "(00:37 estimated remaining)")
+        await emit({"type": "progress", "current": 1, "total": 2, "current_word": "one", "total_word": "two"})
+        await self.page.wait_for_function("document.querySelector('#evaluation-progress-meter').value === 1")
+        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate(
+            "meter => meter.value / meter.max"), 0.5)
+        estimate = int((await self.page.locator("#evaluation-remaining").text_content()).split()[0][4:])
+        self.assertIn(estimate, (3, 4))
         await emit(result(1))
         await self.page.wait_for_function(
             "document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/1/image'")
-        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 0)
+        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 1)
         self.assertEqual(await self.page.locator(".evaluation-preview img").first.get_attribute("src"), "/content/1/image")
         self.assertIn("Details for 1.", await self.page.locator(".evaluation-details").first.inner_text())
 
@@ -295,16 +298,19 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
 
         await self.page.clock.run_for(1000)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
-                         "(00:36 estimated remaining)")
-        await emit({"type": "progress", "current": 2, "total": 2, "current_word": "two", "total_word": "two"})
+                         f"(00:{estimate - 1:02d} estimated remaining)")
         self.assertEqual(await self.page.locator("#evaluation-status").text_content(), "Preparing to evaluate 2 graphics.")
         await self.page.clock.run_for(2000)
+        await emit({"type": "progress", "current": 2, "total": 2, "current_word": "two", "total_word": "two"})
+        await self.page.wait_for_function("document.querySelector('#evaluation-progress-meter').value === 2")
+        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate(
+            "meter => meter.value / meter.max"), 1)
         await emit(result(2))
         await self.page.wait_for_function(
             "document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/2/image'")
-        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 0)
+        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 2)
         self.assertEqual(await self.page.locator("#evaluation-remaining").text_content(),
-                         "(00:34 estimated remaining)")
+                         "(00:00 estimated remaining)")
         self.assertEqual(await self.page.locator(".evaluation-preview img").evaluate_all(
             "images => images.map(image => image.getAttribute('src'))"),
             ["/content/2/image", "/content/1/image", "/content/99/image"])
@@ -314,6 +320,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.wait_for_function(
             "document.querySelector('.evaluation-preview img')?.getAttribute('src') === '/content/1/image'")
         self.assertEqual(await self.page.locator(".graphic-evaluation").count(), 3)
+        self.assertEqual(await self.page.locator("#evaluation-progress-meter").evaluate("meter => meter.value"), 2)
         await emit({"type": "complete"})
         await self.page.evaluate("window.finish()")
         await self.page.wait_for_function(
@@ -599,7 +606,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         self.assertEqual(await self.page.evaluate("commands"), [])
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
-        self.assertIn('data-sends="ok">Continue to Optimization</button>', await self.page.evaluate("messages.join(' ')"))
+        self.assertIn('data-sends="ok">Continue</button>', await self.page.evaluate("messages.join(' ')"))
 
     async def test_no_graphics_offers_optimization(self) -> None:
         await self.load_page([{"type": "start", "total": 0, "uploaded": 0, "extracted": 0},
@@ -651,7 +658,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.page.locator("#retry-evaluation").is_hidden())
         self.assertEqual(await self.page.locator("main #continue-poster").count(), 0)
         self.assertEqual(await self.page.evaluate("commands"), [])
-        self.assertIn('<button data-sends="ok">Continue to Optimization</button>',
+        self.assertIn('<button data-sends="ok">Continue</button>',
                       await self.page.evaluate("messages.join(' ')"))
         await self.page.evaluate("window.answerWikkit('ok')")
         await self.page.wait_for_function("commands.length === 1")
@@ -663,7 +670,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.load_page([{"type": "complete"}], poster=True)
         button = self.page.locator('#chatlog button[data-sends="ok"]')
         await button.wait_for(state="visible")
-        self.assertEqual(await button.text_content(), "Continue to Poster")
+        self.assertEqual(await button.text_content(), "Continue")
         self.assertEqual(await self.page.locator("main button").count(), 1)
         await self.page.evaluate("window.answerWikkit('ok')")
         await self.page.wait_for_function("commands.length === 1")
@@ -691,9 +698,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_wikkit_button_waits_for_success_and_continues(self) -> None:
         await self.page.route("https://evaluate.test/**", lambda route: route.fulfill(body="Poster"))
         await self.page.goto("https://evaluate.test/")
-        await self.page.set_content(EVALUATION_MARKUP.replace(
-            "/content/optimize", "/layout/edit",
-        ).replace("Continue to Optimization", "Continue to Poster"))
+        await self.page.set_content(EVALUATION_MARKUP.replace("/content/optimize", "/layout/edit"))
         await self.page.evaluate("""() => {
             document.body.className = "wikkit-page";
             document.body.dataset.wikkitOffline = "true";
@@ -719,7 +724,7 @@ class GraphicEvaluationPageTests(unittest.IsolatedAsyncioTestCase):
         await self.page.locator('#chatlog button[data-sends="ok"]').wait_for(state="visible")
         button = self.page.locator('#chatlog button[data-sends="ok"]')
         await button.wait_for(state="visible")
-        self.assertEqual(await button.text_content(), "Continue to Poster")
+        self.assertEqual(await button.text_content(), "Continue")
         self.assertEqual(self.page.url, "https://evaluate.test/")
         await button.click()
         await self.page.wait_for_url("https://evaluate.test/layout/edit")

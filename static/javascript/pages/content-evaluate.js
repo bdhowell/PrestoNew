@@ -18,8 +18,6 @@
     let timer = null;
     let deadline = 0;
     let total = 0;
-    let completed = 0;
-    let processing = null;
     let evaluationStarted = 0;
     class EvaluationInterruptedError extends Error {}
     function rethrowConnectionError(error) {
@@ -174,13 +172,11 @@
         if (event.type === "start") {
             stopCountdown();
             total = event.total;
-            completed = 0;
-            processing = null;
             evaluationStarted = performance.now();
             progress.hidden = total === 0;
             if (total > 0) {
                 meter.max = total;
-                meter.value = completed;
+                meter.value = 0;
                 estimateRemaining(event.estimate_seconds ?? total * 20);
                 timer = setInterval(updateCountdown, 1000);
             }
@@ -203,33 +199,15 @@
             terminalEventReceived = true;
             status.textContent = "Poster preparation complete.";
             completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate.</p>";
-        } /* else if (event.type === "progress") {
-            processing = {index: event.current};
-            status.textContent = `I am reviewing image ${event.current} of ${event.total}.`;
-            const response = [
-                'I&rsquo;m reviewing graphic',
-                'I&rsquo;m looking at graphic',
-                'Now I&rsquo;m reviewing graphic',
-                'I&rsquo;m considering graphic',
-                'I am thinking about graphic',
-                'I am making progress. I am on graphic',
-                'It&rsquo;s worth the wait, I promise. I&rsquo;m on graphic',
-            ][Math.floor(Math.random() * 7)];
-            await window.wikkit.say(
-                `<p>${response} ${event.current_word} of ${event.total_word}.</p>`
-            );
-        } */ else if (event.type === "result") {
+        } else if (event.type === "progress") {
+            meter.value = event.current;
+            if (event.current > 0) {
+                const elapsed = (performance.now() - evaluationStarted) / 1000;
+                estimateRemaining(elapsed / event.current * (total - event.current));
+            }
+        } else if (event.type === "result") {
             results.set(event.source.sid, event);
             render(event);
-            if (processing !== null) {
-                // Several graphics are evaluated at once, so estimate from the
-                // elapsed time rather than the time each one took.
-                completed = processing.index;
-                processing = null;
-                meter.value = completed;
-                const elapsed = (performance.now() - evaluationStarted) / 1000;
-                estimateRemaining(elapsed / completed * (total - completed));
-            }
         } else if (event.type === "error") {
             throw new Error(event.detail);
         } else if (event.type === "complete") {
@@ -254,7 +232,7 @@
 
     async function promptToContinue(message) {
         try {
-            await window.wikkit.say(`${message}<button data-sends="ok">${poster.continue_label}</button>`);
+            await window.wikkit.say(`${message}<button data-sends="ok">Continue</button>`);
             if (leaving) return;
             await window.wikkit.requestResponse();
             if (!leaving) await window.wikkit.execute({does: "redirect", payload: preserveTemplateOrigin(poster.next_page)});

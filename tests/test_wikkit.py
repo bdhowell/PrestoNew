@@ -566,6 +566,35 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.evaluate("numberToWords(3)"), "three")
         self.assertEqual(self.errors, [])
 
+    async def test_continue_buttons_are_centered_with_a_blank_line(self) -> None:
+        self.prompt_on_connect = False
+        await self.page.goto("http://wikkit.test/layout/dimensions")
+        await self.page.evaluate("""async () => {
+            await window.wikkit.say('<p><span>First message.</span><button>Continue</button><button>Other</button></p>');
+            await window.wikkit.say('<p><span>Previous message.</span></p>');
+            await window.wikkit.say('<button>Continue</button>');
+        }""")
+        layout = await self.page.evaluate("""() => {
+            const buttons = [...document.querySelectorAll("#chatlog button.continue-action")];
+            return buttons.map((button, index) => {
+                const text = document.querySelectorAll("#chatlog span")[index];
+                const range = document.createRange();
+                range.selectNodeContents(text);
+                const buttonRect = button.getBoundingClientRect();
+                const parentRect = button.parentElement.getBoundingClientRect();
+                return {
+                    alignment: (buttonRect.left + buttonRect.right - parentRect.left - parentRect.right) / 2,
+                    gap: buttonRect.top - range.getBoundingClientRect().bottom,
+                    lineHeight: parseFloat(getComputedStyle(document.querySelector("#chatbot")).lineHeight),
+                };
+            });
+        }""")
+        self.assertEqual(len(layout), 2)
+        for item in layout:
+            self.assertAlmostEqual(item["alignment"], 0, delta=1)
+            self.assertGreaterEqual(item["gap"], item["lineHeight"])
+        self.assertEqual(self.errors, [])
+
     async def test_upload_finish_button_is_centered_and_redirects(self) -> None:
         from routers import content as content_routes
         from tests.test_content import ITEM
@@ -594,6 +623,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.goto("http://wikkit.test/content/upload")
         button = self.page.locator('#chatlog button[data-does="finished-uploading"]')
         await expect(button).to_be_visible()
+        await expect(button).to_have_text("Continue")
         alignment = await button.evaluate("""button => {
             const buttonRect = button.getBoundingClientRect();
             const parentRect = button.parentElement.getBoundingClientRect();
@@ -948,7 +978,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.page.add_init_script("""(() => {
             sessionStorage.setItem('wikkit.chatbot', JSON.stringify({
                 content: '<header class="chatbot-handle">Wikkit</header>'
-                    + '<div id="chatlog"><div class="chat">Saved conversation</div></div>'
+                    + '<div id="chatlog"><div class="chat">Saved conversation<button>Continue</button></div></div>'
                     + '<div id="chatinput"></div><span class="chatbot-resize"></span>',
                 geometry: {left: 100, top: 100, width: 400, height: 300},
             }));
@@ -957,6 +987,7 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         chatbot = self.page.locator("#chatbot")
         await expect(chatbot).to_be_visible()
         await expect(chatbot.locator("#chatlog")).to_contain_text("Saved conversation")
+        await expect(chatbot.locator("#chatlog button.continue-action")).to_have_count(1)
         await expect(chatbot.locator(".chatbot-resize")).to_have_count(0)
         viewport = self.page.viewport_size
         menu_bottom = await self.page.locator(".basic-menu").evaluate(
