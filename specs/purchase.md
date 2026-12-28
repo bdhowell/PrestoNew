@@ -4,7 +4,7 @@ Wikkit shows buttons <button data-sends="ready">I'm Ready to Download</button> a
 
 Wait for user input for the buttons.
 
-If "ready", save pending editor changes and redirect to `/account/download`. For an unpurchased poster this displays a single large Buy button, centered in the viewport in the Aladin font. This is a placeholder for future Stripe checkout. Clicking Buy posts to `/account/purchase`, records the configured `POSTER_PRICE` in the `purchase` table, and redirects to `/layout/edit`. The purchased layout is read-only, automatically downloads the printable PDF once, and Wikkit thanks the user by name. Its Print button downloads again without purchasing again.
+If "ready", save pending editor changes and redirect to `/account/download?pid={pid}` for the poster being edited. For an unpurchased poster this displays a single large Buy button, centered in the viewport in the Aladin font. This is a placeholder for future Stripe checkout. Clicking Buy posts to `/account/purchase`, records the configured `POSTER_PRICE` in the `purchase` table, and redirects to `/layout/edit`. The purchased layout is read-only, automatically downloads the printable PDF once, and Wikkit thanks the user by name. Its Print button downloads again without purchasing again.
 
 On `/posters/list`, each owned unpurchased poster has a Buy button that uses
 the same confirmation and cancellation messages. Confirming opens checkout for

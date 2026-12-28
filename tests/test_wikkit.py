@@ -615,6 +615,27 @@ class WikkitBrowserTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertEqual(self.errors, [])
 
+    async def test_poster_card_fits_narrow_viewport(self) -> None:
+        self.prompt_on_connect = False
+        request = wikkit.Request({
+            "type": "http", "method": "GET", "path": "/posters/list",
+            "headers": [], "query_string": b"", "state": {"user_id": 7},
+        })
+        rendered = wikkit.render_page(
+            request, "posters/list.html", "posters-list", items=[self.current_poster],
+            q="", sort="name", direction="asc", view="list", notice=None,
+        )
+        await self.page.route("**/posters/list", lambda route: route.fulfill(
+            body=rendered.body, content_type="text/html",
+        ))
+        await self.page.set_viewport_size({"width": 320, "height": 800})
+        await self.page.goto("http://wikkit.test/posters/list")
+        card = self.page.locator(".poster-card")
+        self.assertLessEqual(
+            await card.evaluate("element => element.getBoundingClientRect().right"),
+            await self.page.evaluate("window.innerWidth"),
+        )
+
     async def test_continue_buttons_are_centered_with_a_blank_line(self) -> None:
         self.prompt_on_connect = False
         await self.page.goto("http://wikkit.test/layout/dimensions")
