@@ -239,6 +239,7 @@ def finished_uploading(response: str) -> bool:
 
 
 async def upload_workflow(bot: Chatbot) -> None:
+    await bot.send({"command": {"does": "open-input"}})
     while True:
         response = await bot.request_response(remind=False)
         if finished_uploading(response):

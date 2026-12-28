@@ -10,7 +10,7 @@ import zipfile
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 from urllib.parse import quote
 
 import psycopg
@@ -2583,8 +2583,11 @@ class ProcessingTests(unittest.IsolatedAsyncioTestCase):
                 if bot.handle_message.await_count:
                     break
                 await asyncio.sleep(0)
-            bot.request_response.assert_awaited_with(remind=False)
-            bot.send.assert_awaited_once_with({"command": {"does": "finished-uploading"}})
+            self.assertEqual(bot.request_response.await_args_list, [call(remind=False)] * 3)
+            self.assertEqual(bot.send.await_args_list, [
+                call({"command": {"does": "open-input"}}),
+                call({"command": {"does": "finished-uploading"}}),
+            ])
             bot.handle_message.assert_awaited_once_with("What formats can you read?")
         finally:
             task.cancel()
