@@ -204,7 +204,7 @@
             terminalEventReceived = true;
             status.textContent = "Poster preparation complete.";
             completionMessage = "<p>I didn&rsquo;t find any graphics to evaluate.</p>";
-        } else if (event.type === "progress") {
+        } /* else if (event.type === "progress") {
             processing = {index: event.current};
             status.textContent = `I am reviewing image ${event.current} of ${event.total}.`;
             const response = [
@@ -219,7 +219,7 @@
             await window.wikkit.say(
                 `<p>${response} ${event.current_word} of ${event.total_word}.</p>`
             );
-        } else if (event.type === "result") {
+        } */ else if (event.type === "result") {
             results.set(event.source.sid, event);
             render(event);
             if (processing !== null) {
