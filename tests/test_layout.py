@@ -1218,7 +1218,7 @@ class DimensionWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.bot.request_response.return_value = reply
             await routes.dimensions_workflow(self.bot)
             self.store.set_dimensions.assert_awaited_once_with(7, 11, 121.92, 91.44, "in")
-            self.assertEqual(self.bot.send.await_args.args[0]["command"]["payload"], "/layout/template?from=dimensions")
+            self.assertEqual(self.bot.send.await_args.args[0]["command"]["does"], "maximum-dimensions-ready")
 
     async def test_declining_maxima_allows_custom_dimensions(self) -> None:
         self.store.conference_details.return_value = ("Meeting", {
