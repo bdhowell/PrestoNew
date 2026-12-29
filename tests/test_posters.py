@@ -639,7 +639,7 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
     async def test_shared_draft_check_uses_owner_and_does_not_write(self) -> None:
         store = posters.PosterStore()
         connection = AsyncMock()
-        connection.execute.return_value.fetchone.return_value = (11,)
+        connection.execute.return_value.fetchall.return_value = [(11,)]
         with patch.object(store, "_connect", AsyncMock(return_value=connection)):
             self.assertEqual(await store.unpurchased(7), 11)
         statement, params = connection.execute.call_args.args
@@ -1104,6 +1104,19 @@ class PosterDatabaseTests(unittest.TestCase):
         rows = asyncio.run(self.store.list(7))
         self.assertEqual({row.pid for row in rows}, set(results) | {new_pid})
         self.assertEqual(sum(row.purchased for row in rows), 2)
+
+    def test_unpurchased_ids_are_owner_scoped_and_exclude_purchases(self) -> None:
+        first = self.create("First")
+        second = self.create("Second")
+        self.create("Third")
+        self.create("Someone else's", uid=8)
+        self.assertEqual(asyncio.run(self.store.unpurchased_ids(7)), [first, second])
+        self.purchase(first)
+        remaining = asyncio.run(self.store.unpurchased_ids(7))
+        self.assertEqual(len(remaining), 2)
+        self.assertEqual(remaining[0], second)
+        self.assertNotIn(first, remaining)
+        self.assertEqual(len(asyncio.run(self.store.unpurchased_ids(8))), 1)
 
     def test_basic_draft_has_null_nullable_content_and_owner_scoped_check(self) -> None:
         self.assertIsNone(asyncio.run(self.store.unpurchased(7)))

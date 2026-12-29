@@ -323,13 +323,11 @@ Please sign in and we&rsquo;ll continue working on your poster.
 
 Uses `/account/validate` for AJAX submission of the sign-in form.
 - After successful sign-in, as indicated from the response of `/account/validate`,
-  redirect using `await account.resumption_page(request)`. It reads
-  `poster.resumption` for the signed-in user's session-selected poster and clears
-  that database field to NULL only if the saved URL has the query assignment
-  `xyzzy=arpa`. Otherwise it leaves the field set. The returned URL retains the
-  marker. If there is no selected, owned poster, redirect
-  to `/conferences/find`; an existing poster without a valid local or same-origin
-  resumption URL falls back to `/posters/list`. Query parameters are preserved.
+  continue a pending sharing invitation first. Otherwise, select the sole owned
+  unpurchased poster and redirect to `/layout/edit`, or redirect to `/posters/list`
+  when there are multiple. With no owned unpurchased posters, use
+  `account.resumption_page(request)`, which preserves the existing resumption
+  behavior and query parameters.
 
 **`/account/validate`**
 ### Internal Logic

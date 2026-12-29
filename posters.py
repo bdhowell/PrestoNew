@@ -389,21 +389,27 @@ class PosterStore:
             rows = await cursor.fetchall()
         return [Poster(*row) for row in rows]
 
+    async def unpurchased_ids(
+        self, uid: int, connection: psycopg.AsyncConnection | None = None,
+    ) -> list[int]:
+        """Find up to two of the owner's unpurchased posters."""
+        if connection is None:
+            connection = await self._connect()
+            async with connection:
+                return await self.unpurchased_ids(uid, connection)
+        cursor = await connection.execute(
+            "SELECT pid FROM poster p WHERE uid = %s AND NOT EXISTS "
+            "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) ORDER BY pid LIMIT 2",
+            (uid,),
+        )
+        return [row[0] for row in await cursor.fetchall()]
+
     async def unpurchased(
         self, uid: int, connection: psycopg.AsyncConnection | None = None,
     ) -> int | None:
         """Find the owner's earliest unpurchased poster."""
-        if connection is None:
-            connection = await self._connect()
-            async with connection:
-                return await self.unpurchased(uid, connection)
-        cursor = await connection.execute(
-            "SELECT pid FROM poster p WHERE uid = %s AND NOT EXISTS "
-            "(SELECT 1 FROM purchase b WHERE b.pid = p.pid) ORDER BY pid LIMIT 1",
-            (uid,),
-        )
-        row = await cursor.fetchone()
-        return row[0] if row else None
+        ids = await self.unpurchased_ids(uid, connection)
+        return ids[0] if ids else None
 
     async def purchase(self, uid: int, pid: int, amount: Decimal, transid: str) -> bool:
         """Record one purchase, serializing concurrent attempts for the poster."""
