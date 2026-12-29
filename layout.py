@@ -710,7 +710,7 @@ async def update_sizing(request: Request) -> JSONResponse:
             '//*[@id="layout"]/*[contains(concat(" ", normalize-space(@class), " "), " horizontal ")]'
         ):
             raise HTTPException(422, "This layout has no bottom pane.")
-        if sizing.conclusions is not None and template not in ("central", "vertical"):
+        if sizing.conclusions is not None and "conclusions" not in boundaries:
             raise HTTPException(422, "This layout has no conclusions boundary.")
         saved = await posters.store().set_layout_sizing(uid_for(request), pid, template, sizing)
     except psycopg.Error:
