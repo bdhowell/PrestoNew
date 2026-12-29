@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import json
 import os
+import tempfile
 import unittest
 import uuid
 from pathlib import Path
@@ -17,6 +18,7 @@ from psycopg import sql
 from starlette.requests import HTTPConnection
 
 import conferences
+import llm
 import posters
 from conferences import Conference
 from routers import conferences as routes
@@ -66,6 +68,37 @@ class ConferenceInfoTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(conferences, "interact_with_openai", AsyncMock(return_value=json.dumps(result))):
             with self.assertRaises(ValueError):
                 await conferences.get_important_details({"special_poster_attributes": ["QR codes"]})
+
+    async def test_rejected_classifications_do_not_poison_cache(self) -> None:
+        invalid = {"allowed": ["qrcodes"], "required": [], "prohibited": ["qrcodes"]}
+        valid = {"allowed": [], "required": [], "prohibited": ["qrcodes"]}
+        details = {"special_poster_attributes": ["No QR codes"]}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(llm, "CACHE_DIR", Path(directory)), \
+                patch.object(llm, "_cache_initialized", False), \
+                patch.object(llm, "NO_CACHE", False), \
+                patch.object(llm, "CLEAR_CACHE", False), \
+                patch.object(llm.openai, "AsyncOpenAI") as client:
+            create = client.return_value.__aenter__.return_value.responses.create
+            create.side_effect = [
+                SimpleNamespace(output_text=json.dumps(invalid)),
+                SimpleNamespace(output_text=json.dumps(valid)),
+                SimpleNamespace(output_text=json.dumps(valid)),
+            ]
+            with self.assertRaises(ValueError):
+                await conferences.get_important_details(details)
+            self.assertEqual(list(Path(directory).glob("*.json")), [])
+            self.assertEqual(await conferences.get_important_details(details), valid)
+            self.assertEqual(await conferences.get_important_details(details), valid)
+            self.assertEqual(create.await_count, 2)
+
+            cache_file = next(Path(directory).glob("*.json"))
+            cache_file.write_text(json.dumps({"output_text": json.dumps(invalid)}))
+            with self.assertRaises(ValueError):
+                await conferences.get_important_details(details)
+            self.assertFalse(cache_file.exists())
+            self.assertEqual(await conferences.get_important_details(details), valid)
+            self.assertEqual(create.await_count, 3)
 
     async def test_filters_past_and_undated_parses_dates_and_unifies_requirements(self) -> None:
         response = {"conferences": [

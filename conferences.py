@@ -478,17 +478,21 @@ allowed only for a feature explicitly permitted but not required. Do not invent 
             },
         }
 
-        result = json.loads(
-            await interact_with_openai(intersection_prompt, schema=intersection_schema)
+        def validate_response(output_text: str) -> dict[str, list[str]]:
+            result = json.loads(output_text)
+            if not isinstance(result, dict) or set(result) != {"allowed", "required", "prohibited"}:
+                raise ValueError("Invalid special feature classifications")
+            seen: set[str] = set()
+            for values in result.values():
+                if not isinstance(values, list) or any(
+                    not isinstance(value, str) or value not in IMPORTANT_FEATURES for value in values
+                ) or len(values) != len(set(values)) or seen.intersection(values):
+                    raise ValueError("Invalid or conflicting special feature classifications")
+                seen.update(values)
+            return result
+
+        response = await interact_with_openai(
+            intersection_prompt, schema=intersection_schema, validate_response=validate_response,
         )
-        if not isinstance(result, dict) or set(result) != {"allowed", "required", "prohibited"}:
-            raise ValueError("Invalid special feature classifications")
-        seen: set[str] = set()
-        for values in result.values():
-            if not isinstance(values, list) or any(
-                not isinstance(value, str) or value not in IMPORTANT_FEATURES for value in values
-            ) or len(values) != len(set(values)) or seen.intersection(values):
-                raise ValueError("Invalid or conflicting special feature classifications")
-            seen.update(values)
-        return result
+        return validate_response(response)
     return {"allowed": [], "required": [], "prohibited": []}
