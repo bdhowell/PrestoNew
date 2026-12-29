@@ -529,11 +529,12 @@ TEST_REDIS_URL=redis://localhost:6379/15 bin/python -m unittest tests.test_shari
 
 ## Server-side sessions
 
-After sign-in, the earliest existing unpurchased poster is selected if there is
-no poster selected in the session. Users can create and manage any number of
-unpurchased and purchased posters from the poster list.
-Without a saved workflow resume URL (or when it points to the poster list), the
-user goes directly to `/layout/edit`. Purchased posters retain the list fallback.
+After sign-in, one owned unpurchased poster is selected and opened at
+`/layout/edit`; multiple owned unpurchased posters open `/posters/list`.
+Shared posters do not count toward this choice, and a pending sharing invitation
+continues first. With no owned unpurchased posters, the existing workflow resume
+behavior is retained. Users can create and manage any number of unpurchased and
+purchased posters from the poster list.
 
 Sessions use Redis 7 or newer. Start Redis before the application and set
 `SECRET_KEY` to a random secret of at least 32 bytes. `REDIS_URL` defaults to

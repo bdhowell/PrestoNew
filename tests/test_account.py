@@ -266,11 +266,13 @@ class AccountMenuTests(unittest.TestCase):
         self.store.get_by_email.return_value = self.user
         self.poster_store = AsyncMock()
         self.poster_store.unpurchased.return_value = None
+        self.poster_store.unpurchased_ids.return_value = []
         poster_store = patch.object(posters, "store", return_value=self.poster_store)
         poster_store.start()
         self.addCleanup(poster_store.stop)
         session_store = RedisSessionStore(SECRET)
         session = Session("menu-test", {}, 1, datetime.now(timezone.utc), b"")
+        self.session = session
         for method, result in (("load", session), ("save", None)):
             mocked = patch.object(session_store, method, return_value=result)
             mocked.start()
@@ -317,15 +319,43 @@ class AccountMenuTests(unittest.TestCase):
         self.assertNotIn("signed_in", response.json())
 
     def test_sign_in_with_existing_draft_selects_it_and_opens_editor(self) -> None:
-        self.poster_store.unpurchased.return_value = 11
-        self.poster_store.get.return_value = posters.Poster(
-            11, "Research", None, None, None, None, None, False, None,
-        )
+        self.poster_store.unpurchased_ids.return_value = [11]
         response = self.sign_in()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["redirect"], "/layout/edit")
-        self.poster_store.unpurchased.assert_awaited_once_with(self.user.uid)
-        self.poster_store.get.assert_awaited_once_with(self.user.uid, 11)
+        self.poster_store.unpurchased_ids.assert_awaited_once_with(self.user.uid)
+        self.assertEqual(self.session.data["poster_id"], 11)
+
+    def test_sign_in_with_multiple_drafts_opens_list(self) -> None:
+        self.poster_store.unpurchased_ids.return_value = [11, 12]
+        self.session.data["poster_id"] = 11
+        self.assertEqual(self.sign_in().json()["redirect"], "/posters/list")
+        self.poster_store.get.assert_not_awaited()
+
+    def test_sign_in_with_one_draft_overrides_existing_selection(self) -> None:
+        self.poster_store.unpurchased_ids.return_value = [11]
+        self.session.data["poster_id"] = 12
+        self.assertEqual(self.sign_in().json()["redirect"], "/layout/edit")
+        self.assertEqual(self.session.data["poster_id"], 11)
+
+    def test_sign_in_with_only_purchased_poster_keeps_existing_resumption(self) -> None:
+        self.session.data["poster_id"] = 12
+        self.poster_store.get.return_value = posters.Poster(
+            12, "Research", None, None, None, None, None, True, None,
+            resumption="/posters/view?pid=12",
+        )
+        self.assertEqual(self.sign_in().json()["redirect"], "/posters/view?pid=12")
+
+    def test_sign_in_preserves_pending_sharing_invitation(self) -> None:
+        self.session.data["sharing_token"] = "invitation"
+        self.poster_store.unpurchased_ids.return_value = [11, 12]
+        self.assertEqual(self.sign_in().json()["redirect"], "/poster/share?token=invitation")
+        self.poster_store.unpurchased_ids.assert_not_awaited()
+
+    def test_sign_in_reports_draft_lookup_failure(self) -> None:
+        self.poster_store.unpurchased_ids.side_effect = psycopg.OperationalError("unavailable")
+        with self.assertLogs("routers.account", "ERROR"):
+            self.assertEqual(self.sign_in().status_code, 503)
 
     def test_password_recovery_reports_signed_in_state(self) -> None:
         recovery = datetime.now(timezone.utc)
@@ -335,6 +365,7 @@ class AccountMenuTests(unittest.TestCase):
         )
         self.store.get.return_value = self.user
         self.store.set_password.return_value = self.user
+        self.poster_store.unpurchased_ids.return_value = [11, 12]
         with patch.dict(os.environ, {"SECRET_KEY": SECRET}):
             token = users.link_token(users.RECOVERY_PURPOSE, self.user)
             response = self.client.get(
@@ -344,6 +375,7 @@ class AccountMenuTests(unittest.TestCase):
         response = self.client.post("/account/password", json={"password": "difference"})
         self.assertEqual(response.status_code, 200)
         self.assertIs(response.json()["signed_in"], True)
+        self.assertEqual(response.json()["redirect"], "/posters/list")
         self.assertEqual(self.client.cookies[NAME_COOKIE], self.user.name)
 
     def test_account_deletion_reports_signed_out_state(self) -> None:

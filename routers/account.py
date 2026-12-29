@@ -147,6 +147,26 @@ async def resumption_page(request: Request) -> str:
     return POSTERS_PAGE if poster.purchased else "/layout/edit"
 
 
+async def sign_in_destination(request: Request) -> str:
+    session = identity.session(request)
+    uid = getattr(request.state, "user_id", None)
+    if session is None or uid is None:
+        raise HTTPException(503, "Your sign-in session could not be loaded.")
+    if isinstance(session.get("sharing_token"), str):
+        return await resumption_page(request)
+    try:
+        drafts = await posters.store().unpurchased_ids(uid)
+    except psycopg.Error:
+        logger.exception("Could not load unpurchased posters after sign-in")
+        raise HTTPException(503, "Your posters could not be loaded. Please try again.") from None
+    if len(drafts) == 1:
+        session["poster_id"] = drafts[0]
+        return "/layout/edit"
+    if drafts:
+        return POSTERS_PAGE
+    return await resumption_page(request)
+
+
 def _link(request: Request, path: str, **query: object) -> str:
     """Absolute link for email; set PUBLIC_BASE_URL so links never trust the Host header."""
     base = os.environ.get("PUBLIC_BASE_URL") or str(request.base_url)
@@ -511,7 +531,7 @@ Let&rsquo;s get back to work on your poster!
 """
 
         response = _reply(
-            True, says, redirect=await resumption_page(request), command={"does": "clear-chat"},
+            True, says, redirect=await sign_in_destination(request), command={"does": "clear-chat"},
             signed_in=True,
         )
         identity.set_name_cookie(response, user.name)
@@ -713,7 +733,8 @@ Please <a href="/account/recover">request a new one</a>.
 All done, {identity.display_name(request)}! Your new password is in place.
 </p>
 """
-    response = _reply(True, says, redirect=await resumption_page(request), signed_in=True)
+    destination = await sign_in_destination(request) if grant is not None else await resumption_page(request)
+    response = _reply(True, says, redirect=destination, signed_in=True)
     identity.set_name_cookie(response, request.state.user["user-name"])
     return response
 
