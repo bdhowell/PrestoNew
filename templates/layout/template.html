@@ -15,22 +15,27 @@
         <legend>{% if available_templates %}Available layouts{% else %}Current layout{% endif %}</legend>
         <div class="template-selection-grid">
             {% for option in display_templates %}
+            {% if abstract_discouraged and option.endswith('-abstract') and loop.previtem is defined and not loop.previtem.endswith('-abstract') %}
+        </div>
+        <p id="abstract-discouraged">Abstracts on posters are strongly discouraged.</p>
+        <div class="template-selection-grid">
+            {% endif %}
             <div class="template-card">
-                <span class="template-card-title">{{ option | capitalize }}</span>
+                <span class="template-card-title">{{ option | replace('-', ' ') | capitalize }}</span>
                 <iframe class="template-preview"
                         src="/layout/template-preview/{{ option }}/{{ previews[option].orientation }}"
-                        title="{{ option | capitalize }} template preview"
+                        title="{{ option | replace('-', ' ') | capitalize }} template preview"
                         tabindex="-1" loading="lazy" aria-hidden="true" sandbox="allow-scripts allow-same-origin"
                         style="--poster-aspect: {{ '%.5f' | format(previews[option].aspect) }}"></iframe>
                 <button type="button"
                         class="template-card-select{% if poster.template == option %} current-template{% endif %}"
                         data-template="{{ option }}"
                         data-available="{{ 'true' if option in available_templates else 'false' }}"
-                        aria-label="Use the {{ option | capitalize }} template"
+                        aria-label="Use the {{ option | replace('-', ' ') | capitalize }} template"
                         aria-pressed="false"
                         {% if poster.template == option %}aria-current="true"{% endif %}
                         {% if option not in available_templates %}disabled{% endif %}>
-                    Use {{ option | capitalize }}
+                    Use {{ option | replace('-', ' ') | capitalize }}
                 </button>
                 {% if poster.template == option %}
                 <span class="template-current-label">

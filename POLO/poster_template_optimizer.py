@@ -46,7 +46,7 @@ else:
 # Only the endpoints of the ordering were specified; supply your actual ranking.
 DEFAULT_PRIORITIES = {
     'results': 1, 'conclusions': 2, 'methods': 3, 'introduction': 4,
-    'citations': 5, 'acknowledgements': 6, 'information': 7,
+    'citations': 5, 'acknowledgements': 6, 'information': 7, 'abstract': 8,
 }
 
 

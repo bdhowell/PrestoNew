@@ -153,6 +153,9 @@ and in Wikkit. A successful change returns to the editor; the setup flow continu
 to content upload. On the template page, no design is selected initially.
 Select one to reveal Continue in Wikkit's log, or use Return on the page when
 editing, to save it and proceed.
+If the conference requires abstracts, only layouts with an abstract are offered.
+If it explicitly allows abstracts, both sets are offered with a discouragement notice;
+otherwise only layouts without abstracts are offered.
 Template previews show sample content at a standard size for the poster's
 orientation. They are rendered once at server start-up, so restart the server after
 changing a layout template. Section labels are enlarged and use discretionary soft

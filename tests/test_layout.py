@@ -692,6 +692,64 @@ class LayoutRouteTests(unittest.TestCase):
             ["/layout/dimensions?from=editor"],
         )
 
+    def test_abstract_template_choices_follow_conference_rules(self) -> None:
+        original = ["arena", "central", "vertical", "alternate"]
+        abstract = [f"{name}-abstract" for name in original]
+        self.store.get.return_value = replace(DRAFT, width=48, height=48)
+        for rule, expected in (
+            (None, original),
+            ("prohibited", original),
+            ("required", abstract),
+            ("allowed", original + abstract),
+        ):
+            with self.subTest(rule=rule):
+                features = {kind: [] for kind in ("allowed", "required", "prohibited")}
+                if rule:
+                    features[rule] = ["abstracts"]
+                self.store.conference_details.return_value = ("Meeting", {"special_features": features})
+                document = html.fromstring(self.client.get("/layout/template").text)
+                self.assertEqual(
+                    document.xpath('//*[@id="template-selection"]//button[not(@disabled)]/@data-template'),
+                    expected,
+                )
+                warning = document.xpath('//*[@id="abstract-discouraged"]')
+                self.assertEqual(bool(warning), rule == "allowed")
+                if warning:
+                    self.assertIn("strongly discouraged", warning[0].text_content())
+                    self.assertEqual(
+                        warning[0].xpath('preceding::button[@data-template]/@data-template'), original,
+                    )
+                    self.assertEqual(
+                        warning[0].xpath('following::button[@data-template]/@data-template'), abstract,
+                    )
+                for template in (original[0], abstract[0]):
+                    response = self.client.post("/layout/template", json={"pid": 11, "template": template})
+                    self.assertEqual(response.status_code, 200 if template in expected else 422)
+
+    def test_abstract_template_preview_and_orientation(self) -> None:
+        self.store.conference_details.return_value = (
+            "Meeting", {"special_features": {"required": ["abstracts"], "allowed": [], "prohibited": []}},
+        )
+        self.store.get.return_value = replace(DRAFT, template="arena-abstract")
+        document = html.fromstring(self.client.get("/layout/template").text)
+        self.assertEqual(
+            document.xpath('//*[@id="template-selection"]//button[not(@disabled)]/@data-template'),
+            ["central-abstract", "vertical-abstract", "alternate-abstract"],
+        )
+        current = document.xpath('//button[@data-template="arena-abstract"]')[0]
+        self.assertIsNotNone(current.get("disabled"))
+        self.assertEqual(self.client.post(
+            "/layout/template", json={"pid": 11, "template": "arena-abstract"},
+        ).status_code, 422)
+        routes.prepare_template_previews()
+        for template in ("arena", "central", "vertical", "alternate"):
+            with self.subTest(template=template):
+                preview = html.fromstring(self.client.get(
+                    f"/layout/template-preview/{template}-abstract/square",
+                ).text)
+                self.assertTrue(preview.xpath(f'//link[@href="/static/css/layouts/{template}-abstract.css"]'))
+                self.assertTrue(preview.get_element_by_id("abstract").text_content().strip())
+
     def test_template_previews_are_rendered_at_startup_and_only_read_by_requests(self) -> None:
         import app
 

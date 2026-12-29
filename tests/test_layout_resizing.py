@@ -252,7 +252,7 @@ class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):
                     unscaledHeight: parseFloat(getComputedStyle(element).height)};
             };
             return Object.fromEntries(["layout", "pane0", "pane1", "pane2", "pane3",
-                "introduction", "methods", "conclusions", "citations-acknowledgements-information-parent",
+                "abstract", "introduction", "methods", "conclusions", "citations-acknowledgements-information-parent",
                 "citations", "acknowledgements", "information"]
                 .filter(id => document.getElementById(id)).map(id => [id, rect(id)]));
         }""")
@@ -370,7 +370,7 @@ class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await self.drag("left", x=-after["layout"]["width"] * 0.3)
                 restored = await self.geometry()
                 self.assertAlmostEqual(restored["pane0"]["unscaledWidth"], before["pane0"]["unscaledWidth"], delta=0.1)
-                if template != "alternate":
+                if template.removesuffix("-abstract") != "alternate":
                     await self.drag("right", x=-before["layout"]["width"] * 0.2)
                     after = await self.geometry()
                     self.assertAlmostEqual((after["pane2"]["unscaledWidth"] - before["pane2"]["unscaledWidth"])
@@ -543,20 +543,24 @@ class SizingBrowserTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.errors, [])
         self.assertEqual(await self.page.evaluate("window.sizingRequests"), [])
 
-    async def test_introduction_split_is_available_for_all_templates(self) -> None:
+    async def test_first_section_split_is_available_for_all_templates(self) -> None:
         for template in posters.TEMPLATES:
             with self.subTest(template=template):
                 await self.load(template)
-                self.assertFalse(await self.page.locator("#resize-introduction").is_visible())
-                await self.drag("introduction", y=10000)
+                first, second = (
+                    ("abstract", "introduction") if template == "arena-abstract"
+                    else ("introduction", "methods")
+                )
+                self.assertFalse(await self.page.locator(f"#resize-{first}").is_visible())
+                await self.drag(first, y=10000)
                 geometry = await self.geometry()
                 self.assertAlmostEqual(
-                    geometry["introduction"]["height"]
-                    / (geometry["introduction"]["height"] + geometry["methods"]["height"]),
+                    geometry[first]["height"] / (geometry[first]["height"] + geometry[second]["height"]),
                     0.75, delta=0.001,
                 )
                 self.assertEqual(
-                    await self.page.locator("#resize-bottom").count(), 1 if template != "central" else 0,
+                    await self.page.locator("#resize-bottom").count(),
+                    0 if template.removesuffix("-abstract") == "central" else 1,
                 )
 
     async def test_central_conclusions_boundary_resizes_and_restores(self) -> None:

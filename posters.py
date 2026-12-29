@@ -30,6 +30,7 @@ TEMPLATES = {
     "vertical" : ["portrait", "square"],
     "alternate": ["landscape", "portrait", "square"]
 }
+TEMPLATES.update({f"{name}-abstract": orientations for name, orientations in TEMPLATES.items()})
 THEME_COLORS = (
     "blue", "red", "yellow", "green", "brown", "orange", "purple",
     "dark-grey", "light-grey", "black-and-white",
