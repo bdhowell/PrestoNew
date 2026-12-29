@@ -56,6 +56,9 @@ MANUAL_ADJUSTMENT_SECTIONS = {
 PREVIEW_SIZES = {"landscape": (48, 36), "portrait": (36, 48), "square": (48, 48)}
 PREVIEW_SECTIONS = [
     ("title", "Your Poster Title Appears Here"),
+    ("abstract", (
+        "<p>Summarize the question, approach, key findings, and conclusions of your work.</p>"
+    )),
     ("introduction", (
         "<p>Introduce the problem, summarize what is already known, and explain why the "
         "question matters to your audience.</p>"
@@ -507,6 +510,18 @@ def template_cancel_url(request: Request) -> str:
     return "/layout/edit"
 
 
+def conference_templates(details: dict) -> tuple[list[str], bool]:
+    features = details.get("special_features") or {}
+    required = "abstracts" in features.get("required", [])
+    allowed = "abstracts" in features.get("allowed", [])
+    choices = [
+        template for template in posters.TEMPLATES
+        if (template.endswith("-abstract") and (required or allowed))
+        or (not template.endswith("-abstract") and not required)
+    ]
+    return choices, allowed and not required
+
+
 @router.get("/template")
 async def template_page(request: Request) -> Response:
     if getattr(request.state, "user_id", None) is None:
@@ -528,14 +543,21 @@ async def template_page(request: Request) -> Response:
     except (KeyError, ValueError):
         logger.exception("Poster %s has invalid dimensions", poster.pid)
         raise HTTPException(503, "Your poster dimensions could not be loaded.") from None
+    try:
+        _, details = await posters.store().conference_details(uid_for(request), poster.pid)
+    except psycopg.Error:
+        logger.exception("Could not load conference template rules for poster %s", poster.pid)
+        raise HTTPException(503, "Your conference requirements could not be loaded.") from None
+    eligible_templates, abstract_discouraged = conference_templates(details)
     orientation = poster_orientation(poster.width, poster.height)
     available_templates = [
-        template for template, orientations in posters.TEMPLATES.items()
-        if orientation in orientations
+        template for template in eligible_templates
+        if orientation in posters.TEMPLATES[template]
     ]
-    display_templates = list(available_templates)
-    if poster.template in posters.TEMPLATES and poster.template not in display_templates:
-        display_templates.append(poster.template)
+    display_templates = [
+        template for template in eligible_templates
+        if template in available_templates or template == poster.template
+    ]
     # A current template that no longer fits is previewed in an orientation it supports.
     previews = {}
     for template in display_templates:
@@ -558,6 +580,7 @@ async def template_page(request: Request) -> Response:
         poster=poster, orientation=orientation, display_dimensions=display_dimensions,
         available_templates=available_templates,
         display_templates=display_templates, previews=previews,
+        abstract_discouraged=abstract_discouraged,
         cancel_url=cancel_url, from_dimensions=from_dimensions,
     )
 
@@ -590,6 +613,10 @@ async def update_template(request: Request) -> JSONResponse:
         orientation = poster_orientation(poster.width, poster.height)
         if orientation not in posters.TEMPLATES[template]:
             raise HTTPException(422, "Choose a template for this poster's orientation.")
+        _, details = await posters.store().conference_details(uid_for(request), poster.pid)
+        eligible_templates, _ = conference_templates(details)
+        if template not in eligible_templates:
+            raise HTTPException(422, "Choose a template allowed by your conference.")
         width, height = poster.centimeters
         saved = await posters.store().set_dimensions(
             uid_for(request), poster.pid, width, height, poster.units, template,

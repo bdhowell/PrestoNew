@@ -613,11 +613,15 @@ class GeometryBrowserTests(unittest.IsolatedAsyncioTestCase):
                 await self.load(template, initial=initial, edited=True)
                 self.assertEqual(await self.all_areas(), before)
                 self.assertEqual(await self.page.evaluate("geometryRequests.length"), 0)
-                await self.drag("introduction", y=10000)
+                first, second = (
+                    ("abstract", "introduction") if template == "arena-abstract"
+                    else ("introduction", "methods")
+                )
+                await self.drag(first, y=10000)
                 current = await self.geometry()
                 self.assertAlmostEqual(
-                    current["introduction"]["height"] /
-                    (current["introduction"]["height"] + current["methods"]["height"]), 0.75, delta=0.001,
+                    current[first]["height"] / (current[first]["height"] + current[second]["height"]),
+                    0.75, delta=0.001,
                 )
                 await self.page.wait_for_timeout(350)
                 sizing = await self.page.evaluate("geometryRequests.at(-1).data.sizing")

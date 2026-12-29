@@ -1171,15 +1171,19 @@ class TextBalancingTests(unittest.IsolatedAsyncioTestCase):
                                 resultsBottom: document.getElementById("results")
                                     .getBoundingClientRect().bottom,
                                 paneBottom: pane.getBoundingClientRect().bottom,
+                                nextTop: section.nextElementSibling?.getBoundingClientRect().top,
                                 height: pane.clientHeight, scrollHeight: pane.scrollHeight,
                                 overflow: getComputedStyle(section).overflow,
                                 clipped: section.scrollHeight > section.clientHeight,
                                 fit: document.getElementById("poster-content").style.transform,
                             };
                         }""")
-                        if template != "alternate":
+                        if template.removesuffix("-abstract") != "alternate" and template != "arena-abstract":
                             self.assertAlmostEqual(bounds["bottom"], bounds["resultsBottom"], delta=1)
-                        self.assertAlmostEqual(bounds["bottom"], bounds["paneBottom"], delta=1)
+                        if template == "arena-abstract":
+                            self.assertLessEqual(bounds["bottom"], bounds["nextTop"] + 1)
+                        else:
+                            self.assertAlmostEqual(bounds["bottom"], bounds["paneBottom"], delta=1)
                         self.assertLessEqual(bounds["scrollHeight"], bounds["height"] + 1)
                         self.assertEqual(bounds["overflow"], "hidden")
                         if template == "arena":
