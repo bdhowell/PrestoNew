@@ -254,6 +254,7 @@ CREATE TABLE section (
     which       section_which NOT NULL,
     alias       TEXT,
     content     TEXT NOT NULL,
+    original    TEXT,
     updated     TIMESTAMPTZ NOT NULL,
     search_vector tsvector,
     embedding   vector(1536),
@@ -379,6 +380,25 @@ WHERE NOT EXISTS (SELECT 1 FROM administration WHERE username = 'root');
 -- =========================================================================
 -- Full-text search
 -- =========================================================================
+
+CREATE FUNCTION trg_section_original()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        NEW.original := OLD.original;
+    ELSE
+        NEW.original := NULL;
+    END IF;
+    IF NEW.original IS NULL AND NEW.content ~ '[^[:space:]]' THEN
+        NEW.original := NEW.content;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER section_original
+BEFORE INSERT OR UPDATE ON section
+FOR EACH ROW EXECUTE FUNCTION trg_section_original();
 
 -- Source and section vectors use NEW values so inserts and edits are indexed
 -- before the row is visible to queries.

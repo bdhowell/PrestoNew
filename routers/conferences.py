@@ -215,6 +215,9 @@ async def select_for_poster(request: Request, pid: int) -> JSONResponse:
     except psycopg.Error:
         logger.exception("Could not set conference for poster %s", pid)
         raise HTTPException(503, "Your conference could not be saved. Please try again.") from None
+    except FIND_ERRORS:
+        logger.exception("Could not classify conference requirements for poster %s", pid)
+        raise HTTPException(503, "Conference requirements could not be checked. Please try again.") from None
     session.pop("conference_selection", None)
     try:
         await KVStore("poster_memory", "poster", foreign_key_value=pid).set("conference", selected.memory())
@@ -265,6 +268,10 @@ async def choose(bot: Chatbot, uid: int, pid: int, conference: Conference) -> bo
     except psycopg.Error:
         logger.exception("Could not select conference for poster %s", pid)
         await bot.send({"say": "<p>I&rsquo;m sorry, I couldn&rsquo;t save that conference. Please try again.</p>"})
+        return False
+    except FIND_ERRORS:
+        logger.exception("Could not classify conference requirements for poster %s", pid)
+        await bot.send({"say": "<p>I couldn&rsquo;t check the conference requirements. Please try again.</p>"})
         return False
     await bot.send({"command": {"does": "redirect", "payload": DIMENSIONS_PAGE}})
     return True
