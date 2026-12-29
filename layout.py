@@ -710,7 +710,7 @@ async def update_sizing(request: Request) -> JSONResponse:
             '//*[@id="layout"]/*[contains(concat(" ", normalize-space(@class), " "), " horizontal ")]'
         ):
             raise HTTPException(422, "This layout has no bottom pane.")
-        if sizing.conclusions is not None and template not in ("central", "vertical"):
+        if sizing.conclusions is not None and "conclusions" not in boundaries:
             raise HTTPException(422, "This layout has no conclusions boundary.")
         saved = await posters.store().set_layout_sizing(uid_for(request), pid, template, sizing)
     except psycopg.Error:
@@ -1164,19 +1164,27 @@ async def update_dimensions(request: Request) -> JSONResponse:
         raise HTTPException(422, "Invalid dimensions source.")
     try:
         poster = await owned(request, draft=True)
-        rules = await rules_for(uid_for(request), poster.pid)
+        name, details = await posters.store().conference_details(uid_for(request), poster.pid)
+        rules = DimensionRules.from_details(name, details)
         width, height, units = parse_dimensions(text, rules.units if rules.name else poster.units)
         errors = rules.errors(width, height, units)
         payload = dimensions_payload(width, height, units)
         if errors:
             return JSONResponse({"ok": False, "errors": errors, "preview": payload}, status_code=422)
+        eligible_templates, _ = conference_templates(details)
+        if template is not None and template not in eligible_templates:
+            raise HTTPException(422, "Choose a template allowed by your conference.")
         if template is None and from_editor:
             orientation = poster_orientation(width, height)
             if (
-                poster.template in posters.TEMPLATES
+                poster.template in eligible_templates
                 and orientation in posters.TEMPLATES[poster.template]
             ):
                 template = poster.template
+        if template is None:
+            fallback = "arena" if width >= height else "vertical"
+            if fallback not in eligible_templates:
+                template = f"{fallback}-abstract"
         await save_dimensions(uid_for(request), poster.pid, width, height, units, template)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
@@ -1185,7 +1193,7 @@ async def update_dimensions(request: Request) -> JSONResponse:
         raise HTTPException(503, "Your poster dimensions could not be saved.") from None
     return JSONResponse({
         "ok": True, "preview": payload,
-        "redirect": "/layout/edit" if from_editor or template is not None
+        "redirect": "/layout/edit" if from_editor or data.get("template") is not None
         else "/layout/template?from=dimensions",
     })
 

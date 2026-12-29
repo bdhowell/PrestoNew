@@ -118,11 +118,15 @@ class SizingRouteTests(unittest.TestCase):
         for template, sizing in (
             ("central", {"conclusions": 0.65}),
             ("vertical", {"bottom": 0.1, "conclusions": 0.65}),
+            ("central-abstract", {"conclusions": 0.65}),
+            ("vertical-abstract", {"bottom": 0.1, "conclusions": 0.65}),
         ):
-            self.store.get.return_value = replace(DRAFT, template=template)
-            self.assertEqual(self.client.post("/layout/sizing", json={
-                "pid": 11, "template": template, "sizing": sizing,
-            }).status_code, 200)
+            with self.subTest(template=template):
+                self.store.get.return_value = replace(DRAFT, template=template)
+                self.assertEqual(self.client.post("/layout/sizing", json={
+                    "pid": 11, "template": template, "sizing": sizing,
+                }).status_code, 200)
+                self.assertEqual(self.store.set_layout_sizing.await_args.args[3].conclusions, 0.65)
         self.store.get.return_value = replace(DRAFT, template="central")
         for value in (0.24, 0.76, True):
             self.assertEqual(self.client.post("/layout/sizing", json={

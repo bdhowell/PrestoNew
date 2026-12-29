@@ -1015,6 +1015,55 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.store.set_dimensions.assert_awaited_once_with(7, 11, 91.44, 121.92, "in")
 
+    def test_dimension_updates_enforce_conference_template_rules(self) -> None:
+        for rule, template, allowed in (
+            ("required", "central", False),
+            ("required", "central-abstract", True),
+            ("prohibited", "central-abstract", False),
+            ("prohibited", "central", True),
+            ("allowed", "central-abstract", True),
+        ):
+            with self.subTest(rule=rule, template=template):
+                self.store.set_dimensions.reset_mock()
+                self.store.conference_details.return_value = (
+                    "Meeting", {"special_features": {rule: ["abstracts"]}},
+                )
+                response = self.client.post("/layout/dimensions", json={
+                    "dimensions": "48 in x 36 in", "template": template,
+                })
+                self.assertEqual(response.status_code, 200 if allowed else 422)
+                if allowed:
+                    self.store.set_dimensions.assert_awaited_once_with(
+                        7, 11, 91.44, 121.92, "in", template,
+                    )
+                else:
+                    self.store.set_dimensions.assert_not_awaited()
+
+    def test_dimension_fallbacks_follow_conference_template_rules(self) -> None:
+        for rule, current, dimensions, from_editor, expected in (
+            ("required", "arena-abstract", "48 in x 36 in", True, "vertical-abstract"),
+            ("required", "arena", "36 in x 48 in", True, "arena-abstract"),
+            ("required", "arena", "36 in x 48 in", False, "arena-abstract"),
+            ("required", "central-abstract", "48 in x 36 in", True, "central-abstract"),
+            ("prohibited", "central-abstract", "48 in x 36 in", True, None),
+        ):
+            with self.subTest(rule=rule, current=current, dimensions=dimensions, from_editor=from_editor):
+                self.store.set_dimensions.reset_mock()
+                self.store.get.return_value = replace(DRAFT, template=current)
+                self.store.conference_details.return_value = (
+                    "Meeting", {"special_features": {rule: ["abstracts"]}},
+                )
+                response = self.client.post("/layout/dimensions", json={
+                    "dimensions": dimensions, "from_editor": from_editor,
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response.json()["redirect"],
+                    "/layout/edit" if from_editor else "/layout/template?from=dimensions",
+                )
+                args = self.store.set_dimensions.await_args.args
+                self.assertEqual(args[5] if len(args) == 6 else None, expected)
+
     def test_dimension_updates_can_preserve_a_selected_template(self) -> None:
         response = self.client.post(
             "/layout/dimensions",
