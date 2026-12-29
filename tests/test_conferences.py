@@ -375,19 +375,18 @@ class QueryWorkflowTests(unittest.IsolatedAsyncioTestCase):
         shown = [reply["command"]["payload"] for reply in bot.sent if reply.get("command", {}).get("does") == "show-conferences"]
         self.assertEqual(shown[0][0]["cid"], 3)
 
-    async def test_classifies_requirements_before_selecting_conference(self) -> None:
+    async def test_remembers_classified_requirements_from_selected_conference(self) -> None:
         from dataclasses import replace
 
         stored = replace(conference("Meeting", 3), details={
             "special_poster_attributes": ["No QR codes."],
         })
         self.store.search.return_value = [stored]
-        self.store.select.side_effect = lambda uid, pid, item: item
         features = {"allowed": [], "required": [], "prohibited": ["qrcodes"]}
-        with patch.object(conferences, "interact_with_openai", AsyncMock(return_value=json.dumps(features))):
-            bot = await self.run_workflow("Meeting", "yes")
-        selected = self.store.select.await_args.args[2]
-        self.assertEqual(selected.details["special_features"], features)
+        self.store.select.side_effect = None
+        self.store.select.return_value = replace(stored, details={**stored.details, "special_features": features})
+        bot = await self.run_workflow("Meeting", "yes")
+        self.store.select.assert_awaited_once_with(7, 11, stored)
         self.assertEqual(bot.long_term_memory.set.await_args.args[1]["details"]["special_features"], features)
 
     async def test_web_results_are_added_to_the_table_and_selected_by_number(self) -> None:
@@ -489,17 +488,86 @@ class ConferenceDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.store.search("the and"), [])
 
     async def test_existing_conference_retains_classified_requirements(self) -> None:
-        from dataclasses import replace
-
-        original = replace(conference("Meeting"), details={
-            "special_poster_attributes": ["QR codes are forbidden."],
-        })
-        saved = await self.store.select(7, self.pid, original)
+        saved = await self.store.select(7, self.pid, conference("Meeting"))
+        self.connection.execute(
+            "UPDATE conference SET details = %s WHERE cid = %s",
+            (psycopg.types.json.Jsonb({"special_poster_attributes": ["QR codes are forbidden."]}), saved.cid),
+        )
         features = {"allowed": [], "required": [], "prohibited": ["qrcodes"]}
-        prepared = replace(saved, details={**saved.details, "special_features": features})
-        selected = await self.store.select(7, self.pid, prepared)
+        with patch.object(conferences, "get_important_details", AsyncMock(return_value=features)):
+            selected = await self.store.select(7, self.pid, saved)
         self.assertEqual(selected.details["special_features"], features)
         self.assertEqual((await self.store.search("Meeting"))[0].details["special_features"], features)
+
+    async def test_new_web_conference_saves_classified_requirements(self) -> None:
+        from dataclasses import replace
+
+        web = replace(conference("Meeting"), details={"special_poster_attributes": ["No QR codes."]})
+        features = {"allowed": [], "required": [], "prohibited": ["qrcodes"]}
+        with patch.object(conferences, "get_important_details", AsyncMock(return_value=features)):
+            selected = await self.store.select(7, self.pid, web)
+        self.assertEqual(selected.details["special_features"], features)
+        self.assertEqual((await self.store.search("Meeting"))[0].details, selected.details)
+
+    async def test_web_duplicate_classifies_stored_requirements_and_retries_changes(self) -> None:
+        from dataclasses import replace
+
+        saved = await self.store.select(7, self.pid, conference("Meeting"))
+        initial = ["QR codes are forbidden."]
+        changed = ["An abstract is required."]
+        self.connection.execute(
+            "UPDATE conference SET details = %s WHERE cid = %s",
+            (psycopg.types.json.Jsonb({"special_poster_attributes": initial}), saved.cid),
+        )
+        self.connection.execute("UPDATE poster SET cid = NULL WHERE pid = %s", (self.pid,))
+        web = replace(conference("Meeting"), details={"special_poster_attributes": ["Handouts are allowed."]})
+        features = {"allowed": [], "required": ["abstracts"], "prohibited": []}
+
+        async def classify(details: dict) -> dict:
+            if details["special_poster_attributes"] == initial:
+                self.connection.execute(
+                    "UPDATE conference SET details = %s WHERE cid = %s",
+                    (psycopg.types.json.Jsonb({"special_poster_attributes": changed}), saved.cid),
+                )
+                return {"allowed": [], "required": [], "prohibited": ["qrcodes"]}
+            self.assertEqual(details["special_poster_attributes"], changed)
+            return features
+
+        with patch.object(conferences, "get_important_details", AsyncMock(side_effect=classify)) as classify_mock:
+            selected = await self.store.select(7, self.pid, web, only_if_unassigned=True)
+        self.assertEqual(classify_mock.await_count, 2)
+        self.assertEqual(selected.cid, saved.cid)
+        self.assertEqual(selected.details, {"special_poster_attributes": changed, "special_features": features})
+        self.assertEqual((await self.store.search("Meeting"))[0].details, selected.details)
+        self.assertEqual(self.connection.execute("SELECT cid FROM poster WHERE pid = %s", (self.pid,)).fetchone()[0], saved.cid)
+
+    async def test_unstable_or_invalid_stored_requirements_do_not_attach_poster(self) -> None:
+        saved = await self.store.select(7, self.pid, conference("Meeting"))
+        self.connection.execute("UPDATE poster SET cid = NULL WHERE pid = %s", (self.pid,))
+        self.connection.execute(
+            "UPDATE conference SET details = %s WHERE cid = %s",
+            (psycopg.types.json.Jsonb({"special_poster_attributes": ["No QR codes."]}), saved.cid),
+        )
+
+        with patch.object(conferences, "get_important_details", AsyncMock(side_effect=ValueError("Invalid"))):
+            with self.assertRaises(ValueError):
+                await self.store.select(7, self.pid, conference("Meeting"), only_if_unassigned=True)
+        self.assertIsNone(self.connection.execute("SELECT cid FROM poster WHERE pid = %s", (self.pid,)).fetchone()[0])
+
+        async def change_requirements(details: dict) -> dict:
+            attributes = details["special_poster_attributes"] + ["Changed."]
+            self.connection.execute(
+                "UPDATE conference SET details = %s WHERE cid = %s",
+                (psycopg.types.json.Jsonb({"special_poster_attributes": attributes}), saved.cid),
+            )
+            return {"allowed": [], "required": [], "prohibited": ["qrcodes"]}
+
+        with patch.object(conferences, "get_important_details", AsyncMock(side_effect=change_requirements)) as classify:
+            with self.assertRaisesRegex(ValueError, "requirements changed"):
+                await self.store.select(7, self.pid, conference("Meeting"), only_if_unassigned=True)
+        self.assertEqual(classify.await_count, 3)
+        self.assertIsNone(self.connection.execute("SELECT cid FROM poster WHERE pid = %s", (self.pid,)).fetchone()[0])
+        self.assertNotIn("special_features", (await self.store.search("Meeting"))[0].details)
 
     async def test_purchased_or_foreign_posters_cannot_be_attached(self) -> None:
         self.connection.execute("INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (self.pid,))

@@ -355,7 +355,41 @@ class ConferenceStore(PosterStore):
         self, uid: int, pid: int, conference: Conference, *, only_if_unassigned: bool = False,
     ) -> Conference:
         """Store the conference if it is new, then attach it to the owner's editable poster."""
-        prepared_details = conference.details
+        authoritative = await self._resolve(conference)
+        for _ in range(3):
+            prepared = await prepare_conference(authoritative)
+            try:
+                return await self._select(uid, pid, conference, prepared, only_if_unassigned=only_if_unassigned)
+            except _RequirementsChanged as error:
+                authoritative = error.conference
+        raise ValueError("Conference requirements changed while selecting. Please try again.")
+
+    async def _resolve(self, conference: Conference) -> Conference:
+        connection = await self._connect()
+        async with connection:
+            if conference.cid is not None:
+                cursor = await connection.execute(
+                    f"SELECT {self._COLUMNS} FROM conference c WHERE c.cid = %s AND c.hidden IS NULL",
+                    (conference.cid,),
+                )
+            else:
+                cursor = await connection.execute(
+                    f"SELECT {self._COLUMNS} FROM conference c "
+                    "WHERE lower(regexp_replace(c.name, '\\s+', ' ', 'g')) = %s AND c.starts::date = %s "
+                    "ORDER BY c.cid LIMIT 1",
+                    conference.key,
+                )
+            row = await cursor.fetchone()
+        if row is None:
+            if conference.cid is not None:
+                raise LookupError("That conference is no longer available.")
+            return conference
+        return self._row(row)
+
+    async def _select(
+        self, uid: int, pid: int, conference: Conference, prepared: Conference, *, only_if_unassigned: bool,
+    ) -> Conference:
+        prepared_details = prepared.details
         connection = await self._connect()
         async with connection:
             await connection.execute('SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (uid,))
@@ -394,6 +428,18 @@ class ConferenceStore(PosterStore):
                     assert row is not None
                     conference = replace(conference, cid=row[0])
             if (
+                conference.details is not None
+                and "special_features" not in conference.details
+                and conference.details.get("special_poster_attributes") not in (None, [])
+                and (
+                    prepared_details is None
+                    or "special_features" not in prepared_details
+                    or conference.details.get("special_poster_attributes")
+                        != prepared_details.get("special_poster_attributes")
+                )
+            ):
+                raise _RequirementsChanged(conference)
+            if (
                 prepared_details is not None and conference.details is not None
                 and "special_features" in prepared_details
                 and "special_features" not in conference.details
@@ -417,6 +463,11 @@ class ConferenceStore(PosterStore):
                 await connection.rollback()
                 raise LookupError("Your poster can no longer be edited.")
         return conference
+
+
+class _RequirementsChanged(Exception):
+    def __init__(self, conference: Conference):
+        self.conference = conference
 
 
 _store = ConferenceStore()

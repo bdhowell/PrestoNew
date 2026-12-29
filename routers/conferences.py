@@ -209,8 +209,7 @@ async def select_for_poster(request: Request, pid: int) -> JSONResponse:
     try:
         uid = await unassigned_draft(request, pid)
         await editing.require(request, pid, uid)
-        candidate = await conferences.prepare_conference(selection["results"][index])
-        selected = await conferences.store().select(uid, pid, candidate, only_if_unassigned=True)
+        selected = await conferences.store().select(uid, pid, selection["results"][index], only_if_unassigned=True)
     except LookupError as error:
         raise HTTPException(409, str(error)) from None
     except psycopg.Error:
@@ -259,7 +258,6 @@ async def choose(bot: Chatbot, uid: int, pid: int, conference: Conference) -> bo
         if poster is None or poster.purchased or not poster.editor:
             raise LookupError("You no longer have permission to edit this poster.")
         await editing.require(bot.websocket, pid, uid)
-        conference = await conferences.prepare_conference(conference)
         conference = await conferences.store().select(uid, pid, conference)
         if bot.long_term_memory is None:
             raise LookupError("Poster memory is unavailable.")
