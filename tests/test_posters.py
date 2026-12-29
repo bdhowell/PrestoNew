@@ -769,6 +769,35 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipUnless(os.environ.get("POSTERS_TEST_DATABASE_URL"), "Set POSTERS_TEST_DATABASE_URL for isolated PostgreSQL tests")
+class SectionOriginalMigrationTests(unittest.TestCase):
+    def test_backfill_and_repeat_preserve_first_content(self) -> None:
+        schema = "test_section_original_" + uuid.uuid4().hex
+        connection = psycopg.connect(os.environ["POSTERS_TEST_DATABASE_URL"], autocommit=True)
+        self.addCleanup(connection.close)
+        connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        self.addCleanup(
+            connection.execute, sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)),
+        )
+        connection.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema)))
+        connection.execute("CREATE TABLE section (id INTEGER PRIMARY KEY, content TEXT NOT NULL)")
+        connection.execute("INSERT INTO section VALUES (1, 'Existing edit'), (2, E' \\n\\t')")
+        migration = (ROOT / "schema/section-original.sql").read_text()
+        connection.execute(migration)
+        self.assertEqual(
+            connection.execute("SELECT id, original FROM section ORDER BY id").fetchall(),
+            [(1, "Existing edit"), (2, None)],
+        )
+        connection.execute("UPDATE section SET content = 'New edit' WHERE id = 1")
+        connection.execute("UPDATE section SET content = '<p>First</p>' WHERE id = 2")
+        connection.execute("INSERT INTO section (id, content) VALUES (3, '<p><br></p>')")
+        connection.execute(migration)
+        self.assertEqual(
+            connection.execute("SELECT id, original FROM section ORDER BY id").fetchall(),
+            [(1, "Existing edit"), (2, "<p>First</p>"), (3, "<p><br></p>")],
+        )
+
+
+@unittest.skipUnless(os.environ.get("POSTERS_TEST_DATABASE_URL"), "Set POSTERS_TEST_DATABASE_URL for isolated PostgreSQL tests")
 class PosterDatabaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -1160,6 +1189,25 @@ class PosterDatabaseTests(unittest.TestCase):
         self.assertFalse(asyncio.run(self.store.save_section(7, pid, "results", "Purchased")))
         sections, _ = asyncio.run(self.store.content(7, pid))
         self.assertIn(("results", "<p>Quasar evidence</p>"), sections)
+
+    def test_section_original_captures_first_content_and_survives_edits(self) -> None:
+        pid = self.create("Research")
+        self.assertTrue(asyncio.run(self.store.save_section_alias(7, pid, "results", "Findings")))
+        self.assertTrue(asyncio.run(self.store.save_section(7, pid, "results", " \n\t")))
+        row = self.connection.execute(
+            "SELECT original FROM section WHERE pid = %s AND which = 'results'", (pid,),
+        ).fetchone()
+        self.assertEqual(row, (None,))
+        first = "<p>Original evidence</p>"
+        self.assertTrue(asyncio.run(self.store.save_section(7, pid, "results", first)))
+        self.assertTrue(asyncio.run(self.store.save_section(7, pid, "results", "Revised")))
+        self.connection.execute(
+            "UPDATE section SET content = 'Auto-fit', original = 'Changed' "
+            "WHERE pid = %s AND which = 'results'", (pid,),
+        )
+        self.assertEqual(self.connection.execute(
+            "SELECT content, original FROM section WHERE pid = %s AND which = 'results'", (pid,),
+        ).fetchone(), ("Auto-fit", first))
 
     def test_qrcode_migration_preserves_and_saves_existing_sections(self) -> None:
         pid = self.create("Research")

@@ -22,6 +22,12 @@ For a detailed feature inventory, see [FEATURES.md](FEATURES.md). For search and
 - Download-ready PDF output
 - Optional AI-assisted features for extraction and enrichment
 
+When selecting a conference, explicitly stated special poster requirements are
+classified under `conference.details.special_features` as allowed, required,
+or prohibited. Unspecified features are not classified. These classifications
+are stored for later use; they do not yet disable poster content or guarantee
+conference compliance.
+
 Wikkit opens as a fixed panel on the right. Use its close button to collapse it
 and the wizard-hat Wikkit tab at the right edge to reopen it. Page content and the poster
 editor viewport resize with the panel.
@@ -95,6 +101,7 @@ psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/poster-download
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/download-cooldown.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/sharing.sql
 psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/review-resumption-cleanup.sql
+psql -d presto -v ON_ERROR_STOP=1 --single-transaction -f schema/section-original.sql
 ```
 
 The poster-attributes migration moves poster-wide editor settings from the
@@ -109,6 +116,11 @@ downloads cleanup removes the obsolete counter; individual downloads remain
 recorded. The download cooldown migration adds the per-poster wait. The review
 resumption cleanup repoints posters saved at the removed `/content/review` page
 to `/content/evaluate`.
+
+The section-original migration captures each existing non-whitespace section's
+current content; earlier versions cannot be recovered by this migration. For new
+or empty sections, `section.original` records the first non-whitespace stored
+content, including HTML or graphics, and remains unchanged by subsequent edits.
 
 After the feature migrations, add the foreign-key and query indexes without
 wrapping the migration in a transaction:

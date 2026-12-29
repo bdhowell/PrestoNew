@@ -209,12 +209,16 @@ async def select_for_poster(request: Request, pid: int) -> JSONResponse:
     try:
         uid = await unassigned_draft(request, pid)
         await editing.require(request, pid, uid)
-        selected = await conferences.store().select(uid, pid, selection["results"][index], only_if_unassigned=True)
+        candidate = await conferences.prepare_conference(selection["results"][index])
+        selected = await conferences.store().select(uid, pid, candidate, only_if_unassigned=True)
     except LookupError as error:
         raise HTTPException(409, str(error)) from None
     except psycopg.Error:
         logger.exception("Could not set conference for poster %s", pid)
         raise HTTPException(503, "Your conference could not be saved. Please try again.") from None
+    except FIND_ERRORS:
+        logger.exception("Could not classify conference requirements for poster %s", pid)
+        raise HTTPException(503, "Conference requirements could not be checked. Please try again.") from None
     session.pop("conference_selection", None)
     try:
         await KVStore("poster_memory", "poster", foreign_key_value=pid).set("conference", selected.memory())
@@ -255,6 +259,7 @@ async def choose(bot: Chatbot, uid: int, pid: int, conference: Conference) -> bo
         if poster is None or poster.purchased or not poster.editor:
             raise LookupError("You no longer have permission to edit this poster.")
         await editing.require(bot.websocket, pid, uid)
+        conference = await conferences.prepare_conference(conference)
         conference = await conferences.store().select(uid, pid, conference)
         if bot.long_term_memory is None:
             raise LookupError("Poster memory is unavailable.")
@@ -265,6 +270,10 @@ async def choose(bot: Chatbot, uid: int, pid: int, conference: Conference) -> bo
     except psycopg.Error:
         logger.exception("Could not select conference for poster %s", pid)
         await bot.send({"say": "<p>I&rsquo;m sorry, I couldn&rsquo;t save that conference. Please try again.</p>"})
+        return False
+    except FIND_ERRORS:
+        logger.exception("Could not classify conference requirements for poster %s", pid)
+        await bot.send({"say": "<p>I couldn&rsquo;t check the conference requirements. Please try again.</p>"})
         return False
     await bot.send({"command": {"does": "redirect", "payload": DIMENSIONS_PAGE}})
     return True

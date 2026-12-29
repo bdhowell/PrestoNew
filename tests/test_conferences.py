@@ -47,6 +47,26 @@ def conference(name: str, cid: int | None = None, kind: str = "conference") -> C
 
 
 class ConferenceInfoTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prepares_explicit_feature_requirements_once(self) -> None:
+        from dataclasses import replace
+
+        original = replace(conference("Meeting"), details={
+            "special_poster_attributes": ["QR codes are forbidden.", "An abstract is required."],
+        })
+        expected = {"allowed": [], "required": ["abstracts"], "prohibited": ["qrcodes"]}
+        with patch.object(conferences, "interact_with_openai", AsyncMock(return_value=json.dumps(expected))) as ask:
+            prepared = await conferences.prepare_conference(original)
+            self.assertEqual(prepared.details["special_features"], expected)
+            self.assertIs(await conferences.prepare_conference(prepared), prepared)
+            ask.assert_awaited_once()
+        self.assertNotIn("special_features", original.details)
+
+    async def test_rejects_conflicting_feature_classifications(self) -> None:
+        result = {"allowed": ["qrcodes"], "required": [], "prohibited": ["qrcodes"]}
+        with patch.object(conferences, "interact_with_openai", AsyncMock(return_value=json.dumps(result))):
+            with self.assertRaises(ValueError):
+                await conferences.get_important_details({"special_poster_attributes": ["QR codes"]})
+
     async def test_filters_past_and_undated_parses_dates_and_unifies_requirements(self) -> None:
         response = {"conferences": [
             result("Past Meeting", "2001-03-01"),
@@ -322,6 +342,21 @@ class QueryWorkflowTests(unittest.IsolatedAsyncioTestCase):
         shown = [reply["command"]["payload"] for reply in bot.sent if reply.get("command", {}).get("does") == "show-conferences"]
         self.assertEqual(shown[0][0]["cid"], 3)
 
+    async def test_classifies_requirements_before_selecting_conference(self) -> None:
+        from dataclasses import replace
+
+        stored = replace(conference("Meeting", 3), details={
+            "special_poster_attributes": ["No QR codes."],
+        })
+        self.store.search.return_value = [stored]
+        self.store.select.side_effect = lambda uid, pid, item: item
+        features = {"allowed": [], "required": [], "prohibited": ["qrcodes"]}
+        with patch.object(conferences, "interact_with_openai", AsyncMock(return_value=json.dumps(features))):
+            bot = await self.run_workflow("Meeting", "yes")
+        selected = self.store.select.await_args.args[2]
+        self.assertEqual(selected.details["special_features"], features)
+        self.assertEqual(bot.long_term_memory.set.await_args.args[1]["details"]["special_features"], features)
+
     async def test_web_results_are_added_to_the_table_and_selected_by_number(self) -> None:
         self.store.search.return_value = [conference("Stored Meeting", 3)]
         raw = result("Chem Expo", NEXT_YEAR.isoformat(), event_type="fair")
@@ -419,6 +454,19 @@ class ConferenceDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item.cid for item in results], [stored.cid])
         self.assertEqual(results[0].details, {"event_type": "conference"})
         self.assertEqual(await self.store.search("the and"), [])
+
+    async def test_existing_conference_retains_classified_requirements(self) -> None:
+        from dataclasses import replace
+
+        original = replace(conference("Meeting"), details={
+            "special_poster_attributes": ["QR codes are forbidden."],
+        })
+        saved = await self.store.select(7, self.pid, original)
+        features = {"allowed": [], "required": [], "prohibited": ["qrcodes"]}
+        prepared = replace(saved, details={**saved.details, "special_features": features})
+        selected = await self.store.select(7, self.pid, prepared)
+        self.assertEqual(selected.details["special_features"], features)
+        self.assertEqual((await self.store.search("Meeting"))[0].details["special_features"], features)
 
     async def test_purchased_or_foreign_posters_cannot_be_attached(self) -> None:
         self.connection.execute("INSERT INTO purchase VALUES (%s, 7, 10, 'test', now())", (self.pid,))
