@@ -4,18 +4,70 @@ import unittest
 import uuid
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import psycopg
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from playwright.sync_api import sync_playwright
 from starlette.requests import HTTPConnection
 
 import posters
 import pricing
 from routers import wikkit
+
+
+class PricingPageTests(unittest.TestCase):
+    def test_coupon_layout_and_apply(self):
+        app = FastAPI()
+        app.include_router(wikkit.router)
+        plans = [{
+            "prid": 1, "name": "Standard", "price": Decimal("29.95"),
+            "posters": 1, "eligibility": "general", "description": "One poster",
+        }]
+        with patch.object(wikkit.pricing_store, "plans", new_callable=AsyncMock, return_value=plans):
+            with TestClient(app) as client:
+                response = client.get("/wikkit/pricing")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('href="/static/css/pages/wikkit-pricing.css"', response.text)
+
+        root = Path(__file__).resolve().parents[1]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page()
+                page.route("http://testserver/wikkit/pricing/quote", lambda route: route.fulfill(
+                    json={"amount": "23.96"}
+                ))
+                page.set_content('<base href="http://testserver/">' + response.text)
+                page.add_style_tag(path=str(root / "static/css/main.css"))
+                page.add_style_tag(path=str(root / "static/css/pages/wikkit-pricing.css"))
+                page.add_script_tag(path=str(root / "static/javascript/pages/wikkit-pricing.js"))
+                for width in (320, 900):
+                    page.set_viewport_size({"width": width, "height": 800})
+                    geometry = page.locator(".coupon-row").evaluate("""row => {
+                        const label = row.querySelector('label');
+                        const shiftedTop = label.getBoundingClientRect().top;
+                        label.style.top = '0px';
+                        const originalTop = label.getBoundingClientRect().top;
+                        label.style.top = '';
+                        const input = row.querySelector('input').getBoundingClientRect();
+                        const button = row.querySelector('button').getBoundingClientRect();
+                        const panel = row.closest('.panel').getBoundingClientRect();
+                        return {shift: shiftedTop - originalTop, input, button, panel};
+                    }""")
+                    self.assertAlmostEqual(geometry["shift"], 6, delta=0.1)
+                    self.assertGreaterEqual(geometry["input"]["width"], 100)
+                    self.assertGreaterEqual(geometry["button"]["left"], geometry["input"]["right"])
+                    self.assertLessEqual(geometry["button"]["right"], geometry["panel"]["right"])
+                    self.assertAlmostEqual(geometry["input"]["top"], geometry["button"]["top"], delta=1)
+                page.locator("#coupon").fill("SAVE")
+                page.get_by_role("button", name="Apply", exact=True).click()
+                page.get_by_text("Plan total: $23.96").wait_for()
+            finally:
+                browser.close()
 
 
 @unittest.skipUnless(os.environ.get("PRICING_TEST_DATABASE_URL"), "requires a disposable PostgreSQL database")

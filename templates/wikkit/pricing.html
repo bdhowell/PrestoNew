@@ -20,9 +20,13 @@
                 </label><br>
                 {% endfor %}
             </fieldset>
-            <label for="coupon">Coupon code</label>
-            <input id="coupon" name="coupon" autocomplete="off">
-            <button type="button" id="quote-plan">Apply coupon / update price</button>
+            <div class="coupon-row">
+                <label for="coupon">Coupon code</label>
+                <div class="coupon-entry">
+                    <input id="coupon" name="coupon" autocomplete="off">
+                    <button type="button" id="quote-plan">Apply</button>
+                </div>
+            </div>
             <p id="plan-price" aria-live="polite"></p>
             <label><input id="plan-eligible" type="checkbox"> I meet the eligibility requirements for the selected plan.</label>
             <p>Test checkout only: no payment is collected.</p>

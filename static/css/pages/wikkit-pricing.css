@@ -1,0 +1,23 @@
+.coupon-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.coupon-row label {
+    position: relative;
+    top: 6px;
+}
+
+.coupon-entry {
+    display: flex;
+    flex: 1 1 12rem;
+    min-width: 0;
+    gap: 0.5rem;
+}
+
+.coupon-entry input {
+    flex: 1;
+    min-width: 0;
+}
