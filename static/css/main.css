@@ -199,6 +199,24 @@
   padding-left: 1.25rem;
 }
 
+.account-update-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.account-update-header h1 {
+  min-width: 0;
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-update-header form {
+  flex: none;
+}
+
 .account-form {
   display: grid;
   gap: 0.9rem;

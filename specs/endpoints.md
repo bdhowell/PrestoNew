@@ -55,10 +55,9 @@ parameter and response details.
 | GET | `/account/signin` | Show the sign-in page. |
 | POST | `/account/validate` | Validate credentials and create a signed-in session. |
 | GET | `/account/signout` | Sign out. `/account/signout/` is also accepted as an alias. |
-| GET | `/account/update` | Show account actions. |
+| GET, POST | `/account/update` | Show account settings and submit a password change or reset. |
 | GET, POST | `/account/recover` | Request a password-recovery link. |
 | GET | `/account/recovered` | Validate a password-recovery link. |
-| GET, POST | `/account/password` | Show and submit a password change or reset. |
 | GET, POST | `/account/delete` | Confirm and delete the signed-in account. |
 | GET | `/account/purchase` | Show the purchase page for the selected poster. |
 | POST | `/account/purchase` | Record a poster purchase. |

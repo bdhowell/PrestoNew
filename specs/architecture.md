@@ -381,16 +381,11 @@ I hope to see you again soon.
 </p>
 """
 
-## Account Password Change
-
-**`/account/password`**
-Change user's password feature.
-
-## Account Settings Update (placeholder)
+## Account Settings Update
 
 **`/account/update`**
-change password
-delete acccount
+Change the user's password or navigate to account deletion. A valid recovery grant
+also permits a signed-out user to reset their password here.
 
 
 ## Password Recovery
@@ -416,7 +411,7 @@ Form for the user's email address
 **`/account/recovered`**
 ### Internal Logic
 Validate the user's password recovery link.
-If the link is valid then redirect to `/account/password`.
+If the link is valid then redirect to `/account/update`.
 
 ### Template Content
 Appropriate messaging.

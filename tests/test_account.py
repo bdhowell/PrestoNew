@@ -223,11 +223,15 @@ class AccountWithoutDatabaseTests(unittest.TestCase):
         self.assertFalse(response.json()["ok"])
 
     def test_signed_out_pages_redirect_to_sign_in(self) -> None:
-        for path in ("/account", "/account/update", "/account/password", "/account/delete"):
+        for path in ("/account", "/account/update", "/account/delete"):
             with self.subTest(path=path):
                 response = self.client.get(path, follow_redirects=False)
                 self.assertEqual(response.status_code, 303)
                 self.assertEqual(response.headers["location"], "/account/signin")
+
+    def test_password_route_is_removed(self) -> None:
+        self.assertEqual(self.client.get("/account/password").status_code, 404)
+        self.assertEqual(self.client.post("/account/password", json={}).status_code, 404)
 
     def test_public_pages_render_with_wikkit_and_account_script(self) -> None:
         for path, page in (
@@ -418,13 +422,84 @@ class AccountMenuTests(unittest.TestCase):
             token = users.link_token(users.RECOVERY_PURPOSE, self.user)
             response = self.client.get(
                 "/account/recovered", params={"uid": self.user.uid, "token": token},
+                follow_redirects=False,
             )
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/account/update")
+        response = self.client.get(response.headers["location"])
         self.assertEqual(response.status_code, 200)
-        response = self.client.post("/account/password", json={"password": "difference"})
+        self.assertIn('action="/account/update"', response.text)
+        self.assertNotIn('name="current_password"', response.text)
+        self.assertNotIn('action="/account/delete"', response.text)
+        response = self.client.post("/account/update", json={"password": "difference"})
         self.assertEqual(response.status_code, 200)
         self.assertIs(response.json()["signed_in"], True)
         self.assertEqual(response.json()["redirect"], "/posters/list")
         self.assertEqual(self.client.cookies[NAME_COOKIE], self.user.name)
+
+    def test_update_changes_password_and_offers_deletion(self) -> None:
+        self.sign_in()
+        markup = self.client.get("/account/update").text
+        page = html.fromstring(markup)
+        self.assertEqual(len(page.xpath('//form[@action="/account/update"]//input[@name="current_password"]')), 1)
+        self.assertEqual(len(page.xpath('//form[@action="/account/update"]//input[@name="password"]')), 1)
+        self.assertEqual(len(page.xpath('//form[@method="get" and @action="/account/delete"]//button[normalize-space()="Delete"]')), 1)
+
+        with sync_playwright() as playwright, ExitStack() as stack:
+            browser = playwright.chromium.launch()
+            stack.callback(browser.close)
+            browser_page = browser.new_page()
+            browser_page.route("http://testserver/account/delete*", lambda route: route.fulfill(body="Delete account"))
+            browser_page.set_content('<base href="http://testserver/">' + markup)
+            browser_page.add_style_tag(path=str(ROOT / "static/css/main.css"))
+            for width in (320, 900):
+                browser_page.set_viewport_size({"width": width, "height": 800})
+                geometry = browser_page.locator(".panel").evaluate("""panel => {
+                    const button = panel.querySelector('button.danger').getBoundingClientRect();
+                    const heading = panel.querySelector('h1').getBoundingClientRect();
+                    const fields = panel.querySelector('.account-form').getBoundingClientRect();
+                    const bounds = panel.getBoundingClientRect();
+                    const style = getComputedStyle(panel);
+                    return {
+                        right: bounds.right - button.right,
+                        top: button.top - bounds.top,
+                        rightInset: parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight),
+                        topInset: parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+                        headingRight: heading.right,
+                        buttonLeft: button.left,
+                        buttonBottom: button.bottom,
+                        fieldsTop: fields.top,
+                    };
+                }""")
+                self.assertAlmostEqual(geometry["right"], geometry["rightInset"], delta=1)
+                self.assertAlmostEqual(geometry["top"], geometry["topInset"], delta=1)
+                self.assertLessEqual(geometry["headingRight"], geometry["buttonLeft"])
+                self.assertLessEqual(geometry["buttonBottom"], geometry["fieldsTop"])
+            with browser_page.expect_navigation():
+                browser_page.get_by_role("button", name="Delete", exact=True).click()
+            self.assertEqual(urlsplit(browser_page.url).path, "/account/delete")
+
+        response = self.client.post("/account/update", json={
+            "current_password": "wrong", "password": "difference",
+        })
+        self.assertEqual(response.status_code, 403)
+        self.store.set_password.assert_not_awaited()
+        response = self.client.post("/account/update", json={
+            "current_password": "analytical", "password": "difference",
+        })
+        self.assertTrue(response.json()["ok"])
+        self.store.set_password.assert_awaited_once()
+
+    def test_expired_recovery_grant_does_not_allow_update(self) -> None:
+        self.session.data[account.RECOVERY_GRANT] = {
+            "uid": self.user.uid, "recovery": datetime.now(timezone.utc) - timedelta(hours=2),
+        }
+        response = self.client.get("/account/update", follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/account/signin")
+        response = self.client.post("/account/update", json={"password": "difference"})
+        self.assertEqual(response.status_code, 401)
+        self.store.set_password.assert_not_awaited()
 
     def test_account_deletion_reports_signed_out_state(self) -> None:
         self.sign_in()
@@ -594,10 +669,11 @@ class AccountFlowTests(unittest.TestCase):
         path, query = self.mailed_link()
         self.assertEqual(path, "/account/recovered")
         response = self.client.get(path, params=query, follow_redirects=False)
-        self.assertEqual(response.headers["location"], "/account/password")
-        page = self.client.get("/account/password")
+        self.assertEqual(response.headers["location"], "/account/update")
+        page = self.client.get("/account/update")
         self.assertNotIn('name="current_password"', page.text)
-        response = self.client.post("/account/password", json={"password": "difference"})
+        self.assertNotIn('action="/account/delete"', page.text)
+        response = self.client.post("/account/update", json={"password": "difference"})
         self.assertTrue(response.json()["ok"])
         self.assertEqual(response.json()["redirect"], "/conferences/find")
         self.client.get("/account/signout")
@@ -608,12 +684,12 @@ class AccountFlowTests(unittest.TestCase):
     def test_signed_in_password_change_requires_current_password(self) -> None:
         self.register()
         self.confirm()
-        self.assertIn('name="current_password"', self.client.get("/account/password").text)
-        response = self.client.post("/account/password", json={
+        self.assertIn('name="current_password"', self.client.get("/account/update").text)
+        response = self.client.post("/account/update", json={
             "current_password": "wrong", "password": "difference",
         })
         self.assertEqual(response.status_code, 403)
-        response = self.client.post("/account/password", json={
+        response = self.client.post("/account/update", json={
             "current_password": "analytical", "password": "difference",
         })
         self.assertTrue(response.json()["ok"])
