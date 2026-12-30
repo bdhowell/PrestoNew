@@ -1,0 +1,4 @@
+curl --noproxy '*' -i -X POST 'http://localhost:8000/system/purge' \
+  -H 'Content-Type: application/json' \
+  -d '{"confirm":"purge"}'
+

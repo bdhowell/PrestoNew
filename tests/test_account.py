@@ -2,9 +2,11 @@ import asyncio
 import os
 import re
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from html import unescape
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,6 +14,8 @@ import psycopg
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from httpx import Response
+from lxml import html
+from playwright.sync_api import sync_playwright
 
 with patch.dict(os.environ, {"SESSION_BACKEND": "none"}):
     import app  # noqa: F401  (loads .env and the routers in application order)
@@ -25,6 +29,7 @@ from routers import account, wikkit
 from sessions import RedisSessionMiddleware, RedisSessionStore, Session
 
 SECRET = "s" * 48
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class PasswordAndLinkTests(unittest.TestCase):
@@ -250,6 +255,49 @@ class AccountWithoutDatabaseTests(unittest.TestCase):
         self.assertIn("&lt;b&gt;Ada&lt;/b&gt;", response.text)
         self.assertNotIn("<b>Ada</b>", response.text)
         self.assertIn('src="/static/graphics/wizard.svg"', response.text)
+
+
+class RegistrationPasswordVisibilityTests(unittest.TestCase):
+    def test_toggle_preserves_password_and_does_not_submit(self) -> None:
+        with TestClient(app.app) as client:
+            response = client.get("/account/register")
+        form = html.fromstring(response.text).xpath('//form[contains(@class, "account-form")]')[0]
+
+        with sync_playwright() as playwright, ExitStack() as stack:
+            browser = playwright.chromium.launch()
+            stack.callback(browser.close)
+            page = browser.new_page(viewport={"width": 320, "height": 640})
+            page.set_content(f'<body class="wikkit-page">{html.tostring(form, encoding="unicode")}</body>')
+            page.add_style_tag(path=str(ROOT / "static/css/main.css"))
+            page.add_script_tag(path=str(ROOT / "static/javascript/account/router.js"))
+            self.assertEqual(
+                page.get_by_role("button", name="Register").evaluate(
+                    "button => [getComputedStyle(button).marginTop, getComputedStyle(button).marginBottom]"
+                ),
+                ["8px", "8px"],
+            )
+            page.eval_on_selector("form", """form => {
+                form.addEventListener("submit", () => { form.dataset.submitted = "yes"; });
+            }""")
+
+            password = page.locator("#register-password")
+            toggle = page.get_by_role("button", name="Show password")
+            password.fill("my secret password")
+            self.assertEqual(password.get_attribute("type"), "password")
+            self.assertLess(password.bounding_box()["x"] + password.bounding_box()["width"],
+                            toggle.bounding_box()["x"])
+            toggle.click()
+            self.assertEqual(password.get_attribute("type"), "text")
+            self.assertEqual(password.input_value(), "my secret password")
+            self.assertEqual(page.eval_on_selector("form", "form => new FormData(form).get('password')"),
+                             "my secret password")
+            self.assertIsNone(page.locator("form").get_attribute("data-submitted"))
+
+            page.get_by_role("button", name="Hide password").focus()
+            page.keyboard.press("Space")
+            self.assertEqual(password.get_attribute("type"), "password")
+            self.assertEqual(password.input_value(), "my secret password")
+            self.assertEqual(page.get_by_role("button", name="Show password").count(), 1)
 
 
 class AccountMenuTests(unittest.TestCase):

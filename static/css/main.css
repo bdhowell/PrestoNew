@@ -231,6 +231,27 @@
   border-color: #ff7b7b;
 }
 
+.account-form .password-field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.account-form .password-entry {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.account-form .password-entry input {
+  flex: 1;
+  min-width: 0;
+}
+
+.wikkit-page .account-form .password-toggle {
+  padding: 0.5rem;
+  background: transparent;
+  color: #f4d35e;
+}
+
 .field-error,
 .form-message {
   margin: 0;
@@ -246,6 +267,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
+}
+
+.account-form .registration-button {
+  margin-block: 8px;
 }
 
 .wikkit-page button,

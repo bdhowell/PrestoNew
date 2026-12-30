@@ -422,10 +422,14 @@ failed font loads. The selected dimensions are the trim size; PDFs include a
 quarter-inch bleed on every side, crop marks outside the bleed, and PDF trim and
 bleed boxes. Artwork extends into the bleed and will be cut at the crop marks.
 Print saves the draft and opens `/account/download` for purchase confirmation.
-Until Stripe checkout is integrated, the centered Aladin Buy button records
-`POSTER_PRICE`, returns to the read-only layout, and downloads the PDF while
-Wikkit thanks the buyer by name. `POST /system/unprint` with `{}` reverses the
-selected owned poster's purchase without deleting download history or cooldowns.
+Choose an active global plan or a plan for the selected poster's conference on
+`/wikkit/pricing`; eligible users can apply a
+valid coupon. Plan checkout is a **test placeholder** and collects no payment.
+It grants poster credits, one of which is consumed when a draft is purchased.
+Purchased posters remain downloadable while retained on the server.
+Existing databases must apply `schema/pricing.sql` through the migration runner.
+`POST /system/unprint` with `{}` reverses the selected owned poster's purchase,
+restores its credit, and retains download history and cooldowns.
 After each download, the same poster has a random cooldown of 1 through
 `PRINT_INTERVAL` minutes (default 1). Wikkit reports the remaining wait and,
 when `PRINT_INTERVAL` is below `PRINT_INTERVAL_THRESHOLD` (default 3), the

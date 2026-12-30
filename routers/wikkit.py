@@ -4,6 +4,7 @@ import html
 import logging
 import os
 import re
+import uuid
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -11,8 +12,10 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Form, HTTPException, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+import psycopg
 
 import identity
+import pricing as pricing_store
 from common import clean_response
 from wikkit import Chatbot, Workflow
 
@@ -297,28 +300,88 @@ async def remember_name(request: Request) -> JSONResponse:
     return response
 
 
-def _price() -> str:
-    try:
-        price = float(os.environ.get("RENDER_PRICE", "0"))
-    except ValueError:
-        price = 0.0
-    return f"${price:,.2f}" if price > 0 else "free"
-
-
 @router.get("/pricing", response_class=HTMLResponse)
 async def pricing(request: Request) -> HTMLResponse:
+    session = identity.session(request)
+    uid = getattr(request.state, "user_id", None)
+    pid = session.get("poster_id") if session else None
+    try:
+        plans = await pricing_store.plans(
+            uid if type(uid) is int else None, pid if type(pid) is int else None,
+        )
+    except (psycopg.Error, KeyError):
+        logger.exception("Could not load pricing plans")
+        raise HTTPException(503, "Pricing is unavailable. Please try again later.") from None
+    if session is not None:
+        session["plan_checkout_token"] = str(uuid.uuid4())
     says = f"""
 <p>
 Here is our pricing information, {identity.display_name(request)}.
-As you can see, it&rsquo;s really simple: you pay only when you&rsquo;re ready to download your print-ready poster.
+Choose a plan to get credits for your print-ready posters.
 </p>
 <p>
 Do you have any questions?
 </p>
 """
     return render_page(
-        request, "wikkit/pricing.html", "wikkit-pricing", says, price=_price()
+        request, "wikkit/pricing.html", "wikkit-pricing", says, plans=plans
     )
+
+
+@router.post("/pricing/quote")
+async def pricing_quote(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    prid, code = data.get("plan"), data.get("coupon", "")
+    if type(prid) is not int or prid <= 0 or not isinstance(code, str) or len(code) > 200:
+        raise HTTPException(422, "Choose a valid plan and coupon.")
+    session = identity.session(request)
+    pid = session.get("poster_id") if session else None
+    uid = getattr(request.state, "user_id", None)
+    try:
+        async with await pricing_store.connect() as conn:
+            if type(pid) is int and type(uid) is int:
+                cursor = await conn.execute(
+                    "SELECT pid FROM poster WHERE pid = %s AND uid = %s", (pid, uid),
+                )
+                if await cursor.fetchone() is None:
+                    pid = None
+            else:
+                pid = None
+            _, _, amount = await pricing_store.quote(conn, prid, code.strip(), pid, uid=uid)
+    except pricing_store.InvalidCheckout as exc:
+        raise HTTPException(400, str(exc)) from None
+    except (psycopg.Error, KeyError):
+        logger.exception("Could not quote pricing")
+        raise HTTPException(503, "Pricing is unavailable. Please try again later.") from None
+    return JSONResponse({"amount": f"{amount:.2f}"}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/pricing/checkout")
+async def pricing_checkout(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    uid = getattr(request.state, "user_id", None)
+    if type(uid) is not int or uid <= 0:
+        raise HTTPException(401, "Please sign in before purchasing a plan.")
+    session = identity.session(request)
+    if session is None or not isinstance(session.get("plan_checkout_token"), str):
+        raise HTTPException(409, "Please reload the pricing page before purchasing.")
+    prid, code = data.get("plan"), data.get("coupon", "")
+    expected_amount = data.get("amount")
+    if (type(prid) is not int or prid <= 0 or not isinstance(code, str) or len(code) > 200
+            or not isinstance(expected_amount, str)):
+        raise HTTPException(422, "Choose a valid plan and coupon.")
+    pid = session.get("poster_id")
+    try:
+        await pricing_store.checkout(
+            uid, prid, code.strip(), pid if type(pid) is int else None,
+            session["plan_checkout_token"], data.get("eligible") is True, expected_amount,
+        )
+    except pricing_store.InvalidCheckout as exc:
+        raise HTTPException(400, str(exc)) from None
+    except (psycopg.Error, KeyError):
+        logger.exception("Could not purchase pricing plan")
+        raise HTTPException(503, "The plan could not be purchased. Please try again.") from None
+    return JSONResponse({"ok": True, "redirect": "/account/download" if type(pid) is int else "/posters/list"})
 
 
 @router.get("/help", response_class=HTMLResponse)

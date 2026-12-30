@@ -29,3 +29,4 @@ query-indexes.sql
 generator-generated.sql
 review-resumption-cleanup.sql
 section-original.sql
+pricing.sql

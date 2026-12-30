@@ -148,6 +148,7 @@ class UserStore:
                         password    TEXT NOT NULL,
                         superuser   BOOLEAN NOT NULL DEFAULT FALSE,
                         pwd_updated TIMESTAMPTZ NOT NULL,
+                        printable   INTEGER NOT NULL DEFAULT 0 CHECK (printable >= 0),
                         recovery    TIMESTAMPTZ,
                         created     TIMESTAMPTZ NOT NULL,
                         updated     TIMESTAMPTZ NOT NULL,

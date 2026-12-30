@@ -427,6 +427,12 @@ class PosterStore:
                 (uid, pid),
             )
             if await cursor.fetchone() is None:
+                cursor = await connection.execute(
+                    'UPDATE "user" SET printable = printable - 1 '
+                    'WHERE uid = %s AND printable >= 1 RETURNING printable', (uid,),
+                )
+                if await cursor.fetchone() is None:
+                    return False
                 await connection.execute(
                     "INSERT INTO purchase (pid, uid, amount, transid, created) "
                     "VALUES (%s, %s, %s, %s, now())",
@@ -451,6 +457,9 @@ class PosterStore:
             )
             if await cursor.fetchone() is None:
                 return False
+            await connection.execute(
+                'UPDATE "user" SET printable = printable + 1 WHERE uid = %s', (uid,),
+            )
         self.invalidate(uid, pid)
         return True
 
@@ -466,6 +475,10 @@ class PosterStore:
                 ") RETURNING p.pid, p.uid",
             )
             row = await cursor.fetchone()
+            if row is not None:
+                await connection.execute(
+                    'UPDATE "user" SET printable = printable + 1 WHERE uid = %s', (row[1],),
+                )
         if row is None:
             return None
         pid, uid = row
