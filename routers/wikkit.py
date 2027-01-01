@@ -312,8 +312,6 @@ async def pricing(request: Request) -> HTMLResponse:
     except (psycopg.Error, KeyError):
         logger.exception("Could not load pricing plans")
         raise HTTPException(503, "Pricing is unavailable. Please try again later.") from None
-    if session is not None:
-        session["plan_checkout_token"] = str(uuid.uuid4())
     says = f"""
 <p>
 Here is our pricing information, {identity.display_name(request)}.
@@ -323,9 +321,12 @@ Choose a plan to get credits for your print-ready posters.
 Do you have any questions?
 </p>
 """
-    return render_page(
-        request, "wikkit/pricing.html", "wikkit-pricing", says, plans=plans
+    response = render_page(
+        request, "wikkit/pricing.html", "wikkit-pricing", says, plans=plans,
+        checkout_token=str(uuid.uuid4()),
     )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @router.post("/pricing/quote")
@@ -363,18 +364,24 @@ async def pricing_checkout(request: Request) -> JSONResponse:
     if type(uid) is not int or uid <= 0:
         raise HTTPException(401, "Please sign in before purchasing a plan.")
     session = identity.session(request)
-    if session is None or not isinstance(session.get("plan_checkout_token"), str):
+    if session is None:
         raise HTTPException(409, "Please reload the pricing page before purchasing.")
     prid, code = data.get("plan"), data.get("coupon", "")
     expected_amount = data.get("amount")
+    token = data.get("token")
     if (type(prid) is not int or prid <= 0 or not isinstance(code, str) or len(code) > 200
             or not isinstance(expected_amount, str)):
         raise HTTPException(422, "Choose a valid plan and coupon.")
+    try:
+        if not isinstance(token, str) or str(uuid.UUID(token, version=4)) != token:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "Please reload the pricing page before purchasing.") from None
     pid = session.get("poster_id")
     try:
         await pricing_store.checkout(
             uid, prid, code.strip(), pid if type(pid) is int else None,
-            session["plan_checkout_token"], data.get("eligible") is True, expected_amount,
+            token, data.get("eligible") is True, expected_amount,
         )
     except pricing_store.InvalidCheckout as exc:
         raise HTTPException(400, str(exc)) from None

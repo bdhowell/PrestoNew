@@ -427,7 +427,8 @@ Choose an active global plan or a plan for the selected poster's conference on
 valid coupon. Plan checkout is a **test placeholder** and collects no payment.
 It grants poster credits, one of which is consumed when a draft is purchased.
 Purchased posters remain downloadable while retained on the server.
-Existing databases must apply `schema/pricing.sql` through the migration runner.
+Existing databases must apply `schema/pricing.sql` and
+`schema/plan-checkout-payload.sql` through the migration runner.
 `POST /system/unprint` with `{}` reverses the selected owned poster's purchase,
 restores its credit, and retains download history and cooldowns.
 After each download, the same poster has a random cooldown of 1 through

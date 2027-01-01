@@ -10,6 +10,7 @@
         <p>Purchased posters can be downloaded again for as long as they remain on our servers, subject to the download cooldown.</p>
         {% if plans %}
         <form id="plan-form">
+            <input type="hidden" name="token" value="{{ checkout_token }}">
             <fieldset>
                 <legend>Choose a plan</legend>
                 {% for plan in plans %}

@@ -178,6 +178,7 @@ CREATE TABLE plan_purchase (
     amount       NUMERIC(10, 2) NOT NULL,
     credits      INTEGER NOT NULL,
     transid      TEXT NOT NULL UNIQUE,
+    checkout_payload JSONB,
     created      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_poster_embedding_ivfflat ON poster

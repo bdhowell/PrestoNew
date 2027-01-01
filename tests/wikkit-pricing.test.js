@@ -17,6 +17,7 @@ function setup(responses, confirmations = [true]) {
     const status = {textContent: ""};
     const price = {textContent: ""};
     const form = {
+        elements: {token: {value: "checkout-token"}},
         querySelector(selector) {
             return selector === 'input[name="plan"]:checked' ? plan : button;
         },
@@ -67,7 +68,9 @@ test("lost checkout response retries the confirmed coupon payload without anothe
     assert.deepEqual(page.requests.map(request => request.path), [
         "/wikkit/pricing/quote", "/wikkit/pricing/checkout", "/wikkit/pricing/checkout",
     ]);
-    assert.deepEqual(page.requests[1].data, {plan: 1, coupon: "SAVE", eligible: true, amount: "23.96"});
+    assert.deepEqual(page.requests[1].data, {
+        plan: 1, coupon: "SAVE", eligible: true, amount: "23.96", token: "checkout-token",
+    });
     assert.deepEqual(page.requests[2].data, page.requests[1].data);
     assert.equal(page.confirms, 1);
     assert.deepEqual(page.redirects, ["/posters/list"]);

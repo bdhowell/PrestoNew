@@ -53,7 +53,7 @@
                 const result = await request("/wikkit/pricing/quote", data);
                 price.textContent = `Plan total: $${result.amount}`;
                 if (!window.confirm(`Confirm test checkout for $${result.amount}? No payment will be collected.`)) return;
-                confirmedCheckout = {...data, amount: result.amount};
+                confirmedCheckout = {...data, amount: result.amount, token: form.elements.token.value};
             }
             const checkout = await request("/wikkit/pricing/checkout", confirmedCheckout);
             window.location.assign(checkout.redirect);
