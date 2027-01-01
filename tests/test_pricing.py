@@ -56,9 +56,12 @@ class PricingPageTests(unittest.TestCase):
                         const input = row.querySelector('input').getBoundingClientRect();
                         const button = row.querySelector('button').getBoundingClientRect();
                         const panel = row.closest('.panel').getBoundingClientRect();
-                        return {shift: shiftedTop - originalTop, input, button, panel};
+                        const gap = row.getBoundingClientRect().top - row.previousElementSibling.getBoundingClientRect().bottom;
+                        const lineHeight = parseFloat(getComputedStyle(row).lineHeight);
+                        return {shift: shiftedTop - originalTop, input, button, panel, gap, lineHeight};
                     }""")
                     self.assertAlmostEqual(geometry["shift"], 6, delta=0.1)
+                    self.assertAlmostEqual(geometry["gap"], geometry["lineHeight"], delta=0.1)
                     self.assertGreaterEqual(geometry["input"]["width"], 100)
                     self.assertGreaterEqual(geometry["button"]["left"], geometry["input"]["right"])
                     self.assertLessEqual(geometry["button"]["right"], geometry["panel"]["right"])

@@ -25,7 +25,7 @@ from kvstore import KVStore
 import users
 from identity import NAME_COOKIE, identity_context
 from memory import memory_context
-from routers import account, wikkit
+from routers import account, system, wikkit
 from sessions import RedisSessionMiddleware, RedisSessionStore, Session
 
 SECRET = "s" * 48
@@ -338,6 +338,7 @@ class AccountMenuTests(unittest.TestCase):
         )
         application.include_router(wikkit.router)
         application.include_router(account.router)
+        application.include_router(system.router)
         self.client = TestClient(application)
 
     def sign_in(self) -> Response:
@@ -617,6 +618,21 @@ class AccountFlowTests(unittest.TestCase):
         )
         self.assertEqual(self.client.get(path, params=query).status_code, 400)
         self.assertEqual(self.client.get(path, params={**query, "token": "x"}).status_code, 400)
+
+    def test_local_verify_consumes_confirmation_and_signs_in(self) -> None:
+        self.register()
+        path, query = self.mailed_link()
+        client = TestClient(
+            self.client.app, base_url="http://localhost", client=("127.0.0.1", 50000),
+        )
+        with patch.dict(os.environ, {"SYSTEM_VERIFY_ENABLED": "true"}):
+            response = client.get("/system/verify?username=ADA", follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/account/confirmation")
+        confirmation = client.get(response.headers["location"])
+        self.assertEqual(confirmation.status_code, 200)
+        self.assertIn('data-signed-in="true"', confirmation.text)
+        self.assertEqual(self.client.get(path, params=query).status_code, 400)
 
     def test_unconfirmed_sign_in_resends_confirmation(self) -> None:
         self.register()

@@ -192,6 +192,9 @@ class UserStore:
     async def get_by_email(self, email: str) -> User | None:
         return await self._one(self._select("lower(email) = lower(%s)"), (email,))
 
+    async def get_by_username(self, username: str) -> User | None:
+        return await self._one(self._select("lower(username) = lower(%s)"), (username,))
+
     async def conflicts(self, username: str, email: str) -> set[str]:
         query = sql.SQL(
             "SELECT lower(username) = lower(%s), lower(email) = lower(%s) FROM {} "

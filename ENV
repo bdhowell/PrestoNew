@@ -85,6 +85,7 @@ CHAT_WORD_INTERVAL=300 # milliseconds
 CHAT_WORD_DEVIATION=100 # milliseconds
 
 SYSTEM_PURGE_ENABLED=true # allow /system/purge endpoint to be used locally only
+SYSTEM_VERIFY_ENABLED=true
 
 GENERATED_IMAGE_INSET=32.0 # pixels to inset generated images
 

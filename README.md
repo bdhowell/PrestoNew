@@ -490,6 +490,14 @@ and keep it in the untracked `.env` file or your deployment's secret manager.
 All application instances must use the same key. Changing it invalidates
 outstanding invitation links; never put the actual key in the tracked `ENV` template.
 
+For local account testing without email delivery, set `MAIL_BACKEND=console` and
+explicitly enable `SYSTEM_VERIFY_ENABLED=true`. After registering, open
+`http://localhost:8000/system/verify?username=USERNAME` in the same browser
+(adjust the port as needed). This confirms a pending account and signs it in.
+The route requires a direct localhost connection and server-side sessions; it
+is disabled by default. Never enable it in production: anyone with local access
+can verify and sign in as a pending account.
+
 ## Shared posters and edit leases
 
 Apply `schema/sharing.sql` before deploying shared-poster support. It preserves
