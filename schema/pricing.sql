@@ -74,7 +74,7 @@ CREATE INDEX idx_coupon_pid ON coupon (pid);
 CREATE TABLE plan_purchase (
     id SERIAL PRIMARY KEY,
     uid INTEGER NOT NULL REFERENCES "user"(uid) ON DELETE CASCADE,
-    prid INTEGER NOT NULL REFERENCES pricing(prid),
+    prid INTEGER REFERENCES pricing(prid) ON DELETE SET NULL,
     cpid INTEGER REFERENCES coupon(cpid) ON DELETE SET NULL,
     amount NUMERIC(10,2) NOT NULL,
     credits INTEGER NOT NULL,

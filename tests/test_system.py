@@ -827,6 +827,56 @@ class SystemDatabaseTests(unittest.TestCase):
         self.assertEqual(self.connection.execute('SELECT count(*) FROM "user"').fetchone()[0], 0)
         self.assertEqual(self.connection.execute("SELECT count(*) FROM user_memory").fetchone()[0], 0)
 
+    def assert_conference_plan_purge(self) -> None:
+        self.connection.execute(
+            "INSERT INTO pricing (name, description, eligibility, downloads, posters, extent, "
+            "price, referred, referrals, scope, cid, begins) VALUES "
+            "('Meeting plan', 'Meeting', 'general', 0, 1, 'exactly', 5, 0, 0, 'conference', 1, now())",
+        )
+        self.connection.execute(
+            "INSERT INTO plan_purchase (uid, prid, amount, credits, transid) "
+            "SELECT 7, prid, price, posters, 'conference-checkout' FROM pricing WHERE scope = 'conference'",
+        )
+        self.connection.execute(
+            "INSERT INTO plan_purchase (uid, prid, amount, credits, transid) "
+            "SELECT 7, prid, price, posters, 'global-checkout' FROM pricing WHERE prid = 1",
+        )
+        self.connection.execute('UPDATE "user" SET printable = 2 WHERE uid = 7')
+        self.assertEqual(asyncio.run(self.store.purge()), {"posters": 1, "conferences": 1, "users": 0})
+        self.assertEqual(self.connection.execute(
+            "SELECT transid, prid, credits FROM plan_purchase ORDER BY transid",
+        ).fetchall(), [("conference-checkout", None, 1), ("global-checkout", 1, 1)])
+        self.assertEqual(self.connection.execute('SELECT printable FROM "user"').fetchone()[0], 2)
+
+        self.connection.execute(
+            "INSERT INTO conference (cid, name, description, starts, ends, location, administrator, "
+            "password, notify, created, updated, hideafter) "
+            "VALUES (1, 'Meeting', 'Research', now(), now(), 'Local', '', '', 'never', now(), now(), 0)",
+        )
+        self.connection.execute(
+            "INSERT INTO pricing (name, description, eligibility, downloads, posters, extent, "
+            "price, referred, referrals, scope, cid, begins) VALUES "
+            "('Meeting plan', 'Meeting', 'general', 0, 1, 'exactly', 5, 0, 0, 'conference', 1, now())",
+        )
+        self.connection.execute(
+            "INSERT INTO plan_purchase (uid, prid, amount, credits, transid) "
+            "SELECT 7, prid, price, posters, 'second-checkout' FROM pricing WHERE scope = 'conference'",
+        )
+        self.assertEqual(asyncio.run(self.store.purge(users=True)), {
+            "posters": 0, "conferences": 1, "users": 1,
+        })
+        self.assertEqual(self.connection.execute("SELECT count(*) FROM plan_purchase").fetchone()[0], 0)
+
+    def test_purge_with_purchased_conference_plan(self) -> None:
+        self.assert_conference_plan_purge()
+
+    def test_pricing_migration_purge_with_purchased_conference_plan(self) -> None:
+        self.connection.execute("DROP TABLE plan_purchase, coupon, campaign, pricing CASCADE")
+        self.connection.execute("DROP TYPE extent, eligibility")
+        self.connection.execute('ALTER TABLE "user" DROP COLUMN printable')
+        self.connection.execute((Path(__file__).resolve().parent.parent / "schema/pricing.sql").read_text())
+        self.assert_conference_plan_purge()
+
     def test_user_delete_failure_rolls_back_entire_purge(self) -> None:
         self.connection.execute('CREATE TABLE protected_user (uid integer REFERENCES "user"(uid))')
         self.connection.execute("INSERT INTO protected_user VALUES (7)")
