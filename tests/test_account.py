@@ -622,6 +622,7 @@ class AccountFlowTests(unittest.TestCase):
     def test_local_verify_consumes_confirmation_and_signs_in(self) -> None:
         self.register()
         path, query = self.mailed_link()
+        self.client.app.include_router(system.router)
         client = TestClient(
             self.client.app, base_url="http://localhost", client=("127.0.0.1", 50000),
         )
