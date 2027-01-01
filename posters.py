@@ -417,6 +417,11 @@ class PosterStore:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
+                'SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (uid,),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            cursor = await connection.execute(
                 "SELECT pid FROM poster WHERE uid = %s AND pid = %s FOR UPDATE",
                 (uid, pid),
             )
@@ -427,6 +432,12 @@ class PosterStore:
                 (uid, pid),
             )
             if await cursor.fetchone() is None:
+                cursor = await connection.execute(
+                    'UPDATE "user" SET printable = printable - 1 '
+                    'WHERE uid = %s AND printable >= 1 RETURNING printable', (uid,),
+                )
+                if await cursor.fetchone() is None:
+                    return False
                 await connection.execute(
                     "INSERT INTO purchase (pid, uid, amount, transid, created) "
                     "VALUES (%s, %s, %s, %s, now())",
@@ -440,6 +451,11 @@ class PosterStore:
         connection = await self._connect()
         async with connection:
             cursor = await connection.execute(
+                'SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (uid,),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            cursor = await connection.execute(
                 "SELECT pid FROM poster WHERE uid = %s AND pid = %s FOR UPDATE",
                 (uid, pid),
             )
@@ -451,26 +467,42 @@ class PosterStore:
             )
             if await cursor.fetchone() is None:
                 return False
+            await connection.execute(
+                'UPDATE "user" SET printable = printable + 1 WHERE uid = %s', (uid,),
+            )
         self.invalidate(uid, pid)
         return True
 
     async def unpurchase_last(self) -> tuple[int, int] | None:
         """Reverse the newest purchase, primarily for local debugging."""
-        connection = await self._connect()
-        async with connection:
-            cursor = await connection.execute(
-                "DELETE FROM purchase p "
-                "WHERE (p.pid, p.uid) = ("
-                "  SELECT pid, uid FROM purchase "
-                "  ORDER BY created DESC, pid DESC LIMIT 1"
-                ") RETURNING p.pid, p.uid",
-            )
-            row = await cursor.fetchone()
-        if row is None:
-            return None
-        pid, uid = row
-        self.invalidate(uid, pid)
-        return pid, uid
+        latest = "SELECT pid, uid, created FROM purchase ORDER BY created DESC, pid DESC LIMIT 1"
+        while True:
+            connection = await self._connect()
+            async with connection:
+                cursor = await connection.execute(latest)
+                candidate = await cursor.fetchone()
+                if candidate is None:
+                    return None
+                pid, uid, _ = candidate
+                cursor = await connection.execute(
+                    'SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (uid,),
+                )
+                if await cursor.fetchone() is None:
+                    continue
+                cursor = await connection.execute(latest)
+                if await cursor.fetchone() != candidate:
+                    continue
+                cursor = await connection.execute(
+                    "DELETE FROM purchase WHERE pid = %s AND uid = %s RETURNING pid",
+                    (pid, uid),
+                )
+                if await cursor.fetchone() is None:
+                    continue
+                await connection.execute(
+                    'UPDATE "user" SET printable = printable + 1 WHERE uid = %s', (uid,),
+                )
+            self.invalidate(uid, pid)
+            return pid, uid
 
     async def download_retry_at(
         self, pid: int, connection: psycopg.AsyncConnection | None = None,

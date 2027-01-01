@@ -648,29 +648,63 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(params, (7,))
         connection.execute.assert_awaited_once()
 
-    async def test_unprint_locks_owner_and_invalidates_only_after_purchase_removal(self) -> None:
+    async def test_purchase_locks_user_before_poster_and_debit(self) -> None:
         store = posters.PosterStore()
-        for owner_row, purchase_row, expected in (
-            (None, (11,), False), ((11,), None, False), ((11,), (11,), True),
+        for user_row, poster_row, purchase_row, credit_row, expected in (
+            (None, None, None, None, False),
+            ((7,), None, None, None, False),
+            ((7,), (11,), (1,), None, True),
+            ((7,), (11,), None, None, False),
+            ((7,), (11,), None, (0,), True),
         ):
             connection = AsyncMock()
-            owner, purchase = AsyncMock(), AsyncMock()
-            owner.fetchone.return_value = owner_row
+            results = [AsyncMock() for _ in range(5)]
+            for result, row in zip(results, (user_row, poster_row, purchase_row, credit_row)):
+                result.fetchone.return_value = row
+            connection.execute.side_effect = results
+            with patch.object(store, "_connect", AsyncMock(return_value=connection)), patch.object(
+                store, "invalidate",
+            ) as invalidate:
+                self.assertEqual(await store.purchase(7, 11, 0, "test"), expected)
+            calls = connection.execute.await_args_list
+            self.assertEqual(calls[0].args, ('SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (7,)))
+            if user_row is not None:
+                self.assertIn("FROM poster", calls[1].args[0])
+                self.assertIn("FOR UPDATE", calls[1].args[0])
+            if len(calls) > 3:
+                self.assertIn('UPDATE "user" SET printable = printable - 1', calls[3].args[0])
+            self.assertEqual(invalidate.call_count, int(expected))
+
+    async def test_unprint_locks_owner_and_invalidates_only_after_purchase_removal(self) -> None:
+        store = posters.PosterStore()
+        for user_row, poster_row, purchase_row, expected in (
+            (None, None, None, False), ((7,), None, None, False),
+            ((7,), (11,), None, False), ((7,), (11,), (11,), True),
+        ):
+            connection = AsyncMock()
+            user, poster, purchase, refund = (AsyncMock() for _ in range(4))
+            user.fetchone.return_value = user_row
+            poster.fetchone.return_value = poster_row
             purchase.fetchone.return_value = purchase_row
-            connection.execute.side_effect = [owner, purchase]
+            connection.execute.side_effect = [user, poster, purchase, refund]
             with patch.object(store, "_connect", AsyncMock(return_value=connection)), patch.object(
                 store, "invalidate",
             ) as invalidate:
                 self.assertEqual(await store.unprint(7, 11), expected)
-                self.assertIn("WHERE uid = %s AND pid = %s FOR UPDATE", connection.execute.call_args_list[0].args[0])
-                self.assertEqual(connection.execute.call_args_list[0].args[1], (7, 11))
-                if owner_row is None:
-                    self.assertEqual(connection.execute.await_count, 1)
-                else:
-                    self.assertEqual(connection.execute.call_args_list[1].args, (
+                calls = connection.execute.await_args_list
+                self.assertEqual(calls[0].args, ('SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (7,)))
+                if user_row is not None:
+                    self.assertEqual(calls[1].args, (
+                        "SELECT pid FROM poster WHERE uid = %s AND pid = %s FOR UPDATE", (7, 11),
+                    ))
+                if poster_row is not None:
+                    self.assertEqual(calls[2].args, (
                         "DELETE FROM purchase WHERE uid = %s AND pid = %s RETURNING pid", (7, 11),
                     ))
                 if expected:
+                    self.assertEqual(calls[3].args, (
+                        'UPDATE "user" SET printable = printable + 1 WHERE uid = %s', (7,),
+                    ))
                     invalidate.assert_called_once_with(7, 11)
                 else:
                     invalidate.assert_not_called()
@@ -678,17 +712,66 @@ class PosterValueTests(unittest.IsolatedAsyncioTestCase):
     async def test_unpurchase_last_deletes_newest_purchase_and_invalidates_cache(self) -> None:
         store = posters.PosterStore()
         connection = AsyncMock()
-        connection.execute.return_value.fetchone.return_value = (11, 7)
+        candidate, owner, latest, deleted, refund = (AsyncMock() for _ in range(5))
+        candidate.fetchone.return_value = latest.fetchone.return_value = (11, 7, "created")
+        owner.fetchone.return_value = (7,)
+        deleted.fetchone.return_value = (11,)
+        connection.execute.side_effect = [candidate, owner, latest, deleted, refund]
         with patch.object(store, "_connect", AsyncMock(return_value=connection)), patch.object(
             store,
             "invalidate",
         ) as invalidate:
             self.assertEqual(await store.unpurchase_last(), (11, 7))
-        statement = connection.execute.call_args.args[0]
-        self.assertIn("DELETE FROM purchase", statement)
-        self.assertIn("ORDER BY created DESC, pid DESC LIMIT 1", statement)
-        self.assertIn("RETURNING p.pid, p.uid", statement)
+        calls = connection.execute.await_args_list
+        self.assertIn("ORDER BY created DESC, pid DESC LIMIT 1", calls[0].args[0])
+        self.assertEqual(calls[1].args, ('SELECT uid FROM "user" WHERE uid = %s FOR UPDATE', (7,)))
+        self.assertEqual(calls[2].args, calls[0].args)
+        self.assertEqual(calls[3].args, (
+            "DELETE FROM purchase WHERE pid = %s AND uid = %s RETURNING pid", (11, 7),
+        ))
+        self.assertEqual(calls[4].args, (
+            'UPDATE "user" SET printable = printable + 1 WHERE uid = %s', (7,),
+        ))
         invalidate.assert_called_once_with(7, 11)
+
+    async def test_unpurchase_last_retries_if_newest_purchase_changes(self) -> None:
+        store = posters.PosterStore()
+        first, second = AsyncMock(), AsyncMock()
+        first_candidate, first_owner, changed = (AsyncMock() for _ in range(3))
+        first_candidate.fetchone.return_value = (11, 7, "earlier")
+        first_owner.fetchone.return_value = (7,)
+        changed.fetchone.return_value = (12, 8, "later")
+        first.execute.side_effect = [first_candidate, first_owner, changed]
+        candidate, owner, latest, deleted, refund = (AsyncMock() for _ in range(5))
+        candidate.fetchone.return_value = latest.fetchone.return_value = (12, 8, "later")
+        owner.fetchone.return_value = (8,)
+        deleted.fetchone.return_value = (12,)
+        second.execute.side_effect = [candidate, owner, latest, deleted, refund]
+        with patch.object(store, "_connect", AsyncMock(side_effect=[first, second])), patch.object(
+            store, "invalidate",
+        ) as invalidate:
+            self.assertEqual(await store.unpurchase_last(), (12, 8))
+        self.assertEqual(first.execute.await_count, 3)
+        first.__aexit__.assert_awaited_once()
+        self.assertEqual(second.execute.await_args_list[1].args[1], (8,))
+        invalidate.assert_called_once_with(8, 12)
+
+    async def test_unpurchase_last_returns_none_if_candidate_disappears(self) -> None:
+        store = posters.PosterStore()
+        first, second = AsyncMock(), AsyncMock()
+        candidate, owner, latest = (AsyncMock() for _ in range(3))
+        candidate.fetchone.return_value = (11, 7, "created")
+        owner.fetchone.return_value = (7,)
+        latest.fetchone.return_value = None
+        first.execute.side_effect = [candidate, owner, latest]
+        second.execute.return_value.fetchone.return_value = None
+        with patch.object(store, "_connect", AsyncMock(side_effect=[first, second])), patch.object(
+            store, "invalidate",
+        ) as invalidate:
+            self.assertIsNone(await store.unpurchase_last())
+        self.assertEqual(first.execute.await_count, 3)
+        self.assertEqual(second.execute.await_count, 1)
+        invalidate.assert_not_called()
 
     async def test_record_download_checks_purchase_after_locking_owned_poster(self) -> None:
         store = posters.PosterStore()

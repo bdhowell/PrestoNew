@@ -8,7 +8,8 @@
     <script src="/static/javascript/account/purchase.js" defer></script>
 {% endblock %}
 {% block content %}
-    <button id="buy-poster" type="button" data-pid="{{ poster.pid }}"
-            aria-label="Buy your poster for {{ price }}" title="{{ price }}">Buy</button>
+    <p>Use one purchased poster credit to make this poster printable.</p>
+    <p><a href="/wikkit/pricing">Choose a plan or buy credits</a></p>
+    <button id="buy-poster" type="button" data-pid="{{ poster.pid }}">Use credit</button>
     <p id="purchase-status" role="status" aria-live="polite"></p>
 {% endblock %}

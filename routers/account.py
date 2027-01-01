@@ -10,7 +10,7 @@ import os
 import re
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import num2words
@@ -200,26 +200,6 @@ async def account(request: Request) -> RedirectResponse:
     )
 
 
-def _poster_price() -> Decimal:
-    try:
-        price = Decimal(os.environ["POSTER_PRICE"])
-    except (KeyError, InvalidOperation):
-        logger.exception("POSTER_PRICE is missing or invalid")
-        raise HTTPException(503, "Poster pricing is unavailable. Please try again later.") from None
-    if not price.is_finite() or price < 0 or price > Decimal("99999999.99"):
-        logger.error("POSTER_PRICE must be a non-negative amount with at most two decimal places")
-        raise HTTPException(503, "Poster pricing is unavailable. Please try again later.")
-    try:
-        rounded = price.quantize(Decimal("0.01"))
-    except InvalidOperation:
-        logger.error("POSTER_PRICE must be a non-negative amount with at most two decimal places")
-        raise HTTPException(503, "Poster pricing is unavailable. Please try again later.") from None
-    if rounded != price:
-        logger.error("POSTER_PRICE must be a non-negative amount with at most two decimal places")
-        raise HTTPException(503, "Poster pricing is unavailable. Please try again later.")
-    return price
-
-
 @router.get("/purchase", response_class=HTMLResponse)
 async def purchase_page(request: Request) -> Response:
     if (redirect := _require_sign_in(request)) is not None:
@@ -249,9 +229,9 @@ async def purchase_poster(request: Request) -> JSONResponse:
         if not poster.owner:
             raise HTTPException(403, "Only the owner can purchase a poster.")
         if not poster.purchased and not await store.purchase(
-            uid, pid, _poster_price(), f"placeholder-{uuid.uuid4()}",
+            uid, pid, Decimal("0"), f"credit-{uuid.uuid4()}",
         ):
-            raise HTTPException(404, "Poster not found")
+            raise HTTPException(409, "You need a poster credit. Choose a plan on the pricing page.")
     except psycopg.Error:
         logger.exception("Could not record purchase for poster %s", pid)
         raise HTTPException(503, "Your poster could not be purchased. Please try again.") from None
@@ -295,7 +275,7 @@ async def download_poster(request: Request, pid: int | None = None) -> Response:
             session["poster_id"] = selected_pid
             return render_page(
                 request, "account/purchase.html", "account-purchase",
-                poster=poster, price=f"${_poster_price():,.2f}",
+                poster=poster,
             )
         if poster.width is None or poster.height is None:
             raise HTTPException(409, "Poster dimensions have not been set.")
@@ -579,14 +559,18 @@ I hope to see you again soon.
 
 @router.get("/update", response_class=HTMLResponse)
 async def update_page(request: Request) -> Response:
-    if (redirect := _require_sign_in(request)) is not None:
+    recovering = _recovery_grant(request) is not None
+    if not recovering and (redirect := _require_sign_in(request)) is not None:
         return redirect
     says = f"""
 <p>
-What would you like to change, {identity.display_name(request)}?
+Let&rsquo;s choose a new password, {identity.display_name(request)}.
 </p>
 """
-    return render_page(request, "account/update.html", "account-update", says)
+    return render_page(
+        request, "account/update.html", "account-update", says,
+        recovering=recovering, can_delete=_signed_in(request),
+    )
 
 
 @router.get("/recover", response_class=HTMLResponse)
@@ -646,7 +630,7 @@ async def recovered(request: Request, uid: int = 0, token: str = "") -> Response
         and users.check_link(users.RECOVERY_PURPOSE, user, token, recovery_max_age())
     ):
         data[RECOVERY_GRANT] = {"uid": user.uid, "recovery": user.recovery}
-        return RedirectResponse("/account/password", status_code=303)
+        return RedirectResponse("/account/update", status_code=303)
     says = f"""
 <p>
 I&rsquo;m sorry, {identity.display_name(request)}, but that recovery link is invalid, already used, or expired.
@@ -671,23 +655,7 @@ def _recovery_grant(request: Request) -> tuple[int, datetime] | None:
     return uid, recovery
 
 
-@router.get("/password", response_class=HTMLResponse)
-async def password_page(request: Request) -> Response:
-    recovering = _recovery_grant(request) is not None
-    if not recovering and (redirect := _require_sign_in(request)) is not None:
-        return redirect
-    says = f"""
-<p>
-Let&rsquo;s choose a new password, {identity.display_name(request)}.
-</p>
-"""
-    return render_page(
-        request, "account/password.html", "account-password", says,
-        recovering=recovering,
-    )
-
-
-@router.post("/password")
+@router.post("/update")
 async def change_password(request: Request) -> JSONResponse:
     data = await read_json(request)
     password = _password(data)

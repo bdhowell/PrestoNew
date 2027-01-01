@@ -422,10 +422,15 @@ failed font loads. The selected dimensions are the trim size; PDFs include a
 quarter-inch bleed on every side, crop marks outside the bleed, and PDF trim and
 bleed boxes. Artwork extends into the bleed and will be cut at the crop marks.
 Print saves the draft and opens `/account/download` for purchase confirmation.
-Until Stripe checkout is integrated, the centered Aladin Buy button records
-`POSTER_PRICE`, returns to the read-only layout, and downloads the PDF while
-Wikkit thanks the buyer by name. `POST /system/unprint` with `{}` reverses the
-selected owned poster's purchase without deleting download history or cooldowns.
+Choose an active global plan or a plan for the selected poster's conference on
+`/wikkit/pricing`; eligible users can apply a
+valid coupon. Plan checkout is a **test placeholder** and collects no payment.
+It grants poster credits, one of which is consumed when a draft is purchased.
+Purchased posters remain downloadable while retained on the server.
+Existing databases must apply `schema/pricing.sql` and
+`schema/plan-checkout-payload.sql` through the migration runner.
+`POST /system/unprint` with `{}` reverses the selected owned poster's purchase,
+restores its credit, and retains download history and cooldowns.
 After each download, the same poster has a random cooldown of 1 through
 `PRINT_INTERVAL` minutes (default 1). Wikkit reports the remaining wait and,
 when `PRINT_INTERVAL` is below `PRINT_INTERVAL_THRESHOLD` (default 3), the
@@ -485,6 +490,14 @@ a Fernet key. Generate one with
 and keep it in the untracked `.env` file or your deployment's secret manager.
 All application instances must use the same key. Changing it invalidates
 outstanding invitation links; never put the actual key in the tracked `ENV` template.
+
+For local account testing without email delivery, set `MAIL_BACKEND=console` and
+explicitly enable `SYSTEM_VERIFY_ENABLED=true`. After registering, open
+`http://localhost:8000/system/verify?username=USERNAME` in the same browser
+(adjust the port as needed). This confirms a pending account and signs it in.
+The route requires a direct localhost connection and server-side sessions; it
+is disabled by default. Never enable it in production: anyone with local access
+can verify and sign in as a pending account.
 
 ## Shared posters and edit leases
 

@@ -282,7 +282,9 @@ class WikkitPageTests(unittest.TestCase):
 
     def test_public_pages_include_overlay_assets_and_menu(self) -> None:
         for path in ("/wikkit/magic", "/wikkit/help", "/wikkit/pricing", "/account/signin"):
-            with self.subTest(path=path):
+            with self.subTest(path=path), patch.object(
+                wikkit.pricing_store, "plans", new=AsyncMock(return_value=[]),
+            ):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertNotIn("<iframe", response.text)
@@ -2186,7 +2188,9 @@ class WikkitRouterPageTests(unittest.TestCase):
     def test_pricing_and_help_greet_by_escaped_name(self) -> None:
         self.client.cookies.set(identity.NAME_COOKIE, "%3Ci%3EAda%3C%2Fi%3E")
         for path, page in (("/wikkit/pricing", "wikkit-pricing"), ("/wikkit/help", "wikkit-help")):
-            with self.subTest(path=path):
+            with self.subTest(path=path), patch.object(
+                wikkit.pricing_store, "plans", new=AsyncMock(return_value=[]),
+            ):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(f'data-page="{page}"', response.text)
@@ -2194,11 +2198,15 @@ class WikkitRouterPageTests(unittest.TestCase):
                 self.assertNotIn("<i>Ada</i>", response.text)
         self.assertIn('href="/account/recover"', self.client.get("/wikkit/help").text)
 
-    def test_pricing_shows_configured_price(self) -> None:
-        with patch.dict(os.environ, {"RENDER_PRICE": "19.5"}):
+    def test_pricing_shows_active_plans(self) -> None:
+        plans = [{
+            "prid": 1, "name": "Example", "price": 19.5, "posters": 1,
+            "eligibility": "general", "description": "Example plan",
+        }]
+        with patch.object(wikkit.pricing_store, "plans", new=AsyncMock(return_value=plans)):
             self.assertIn("$19.50", self.client.get("/wikkit/pricing").text)
-        with patch.dict(os.environ, {"RENDER_PRICE": "0"}):
-            self.assertIn("<strong>free</strong>", self.client.get("/wikkit/pricing").text)
+        with patch.object(wikkit.pricing_store, "plans", new=AsyncMock(return_value=[])):
+            self.assertIn("No plans are currently available", self.client.get("/wikkit/pricing").text)
 
     def test_remember_name_sets_cookie_from_json_only(self) -> None:
         self.assertEqual(self.client.post("/wikkit/name", data={"name": "Ada"}).status_code, 415)

@@ -183,7 +183,8 @@ class SessionMiddlewareTests(unittest.TestCase):
             self.assertEqual(self.client.get(path).status_code, 404)
 
     def test_regular_page_installs_session_monitor(self) -> None:
-        response = self.client.get("/wikkit/pricing")
+        with patch.object(wikkit.pricing_store, "plans", new=AsyncMock(return_value=[])):
+            response = self.client.get("/wikkit/pricing")
         self.assertIn('src="/static/javascript/sessions.js" defer', response.text)
 
     def test_failure_does_not_send_success_and_concurrent_write_returns_conflict(self) -> None:

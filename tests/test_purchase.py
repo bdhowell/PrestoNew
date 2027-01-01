@@ -51,21 +51,27 @@ class PurchaseRouteTests(unittest.TestCase):
             client=("127.0.0.1", 50000),
         )
 
-    def test_purchase_page_is_a_placeholder_and_displays_configured_price(self) -> None:
-        with patch.dict(os.environ, {"POSTER_PRICE": "12.50"}):
-            response = self.client.get("/account/purchase")
+    def test_purchase_page_offers_credit_and_pricing(self) -> None:
+        response = self.client.get("/account/purchase")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("$12.50", response.text)
+        self.assertIn("Use one purchased poster credit", response.text)
+        self.assertIn('href="/wikkit/pricing"', response.text)
         self.assertIn('id="buy-poster"', response.text)
 
-    def test_confirmed_purchase_records_the_configured_amount(self) -> None:
-        with patch.dict(os.environ, {"POSTER_PRICE": "12.50"}):
-            response = self.client.post("/account/purchase", json={"pid": 11})
+    def test_confirmed_purchase_uses_a_credit(self) -> None:
+        response = self.client.post("/account/purchase", json={"pid": 11})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"ok": True, "redirect": "/layout/edit"})
-        self.store.purchase.assert_awaited_once_with(7, 11, Decimal("12.50"), ANY)
+        self.store.purchase.assert_awaited_once_with(7, 11, Decimal("0"), ANY)
         self.assertEqual(self.session["poster_id"], 11)
         self.assertEqual(self.session["purchase_download"], 11)
+
+    def test_purchase_requires_credit(self) -> None:
+        self.store.purchase.return_value = False
+        response = self.client.post("/account/purchase", json={"pid": 11})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("poster credit", response.json()["detail"])
+        self.assertNotIn("purchase_download", self.session)
 
     def test_repeat_purchase_is_idempotent(self) -> None:
         self.store.get.return_value = PURCHASED

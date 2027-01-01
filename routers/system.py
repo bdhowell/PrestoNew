@@ -24,7 +24,8 @@ import content
 import identity
 import posters
 import source_processing
-from routers.wikkit import read_json, render_page, templates
+import users
+from routers.wikkit import check_origin, read_json, render_page, templates
 from sessions import Session
 
 logger = logging.getLogger(__name__)
@@ -90,14 +91,14 @@ async def unpurchase(request: Request) -> JSONResponse:
     )
 
 
-def require_local(request: Request) -> None:
-    if os.environ.get("SYSTEM_PURGE_ENABLED") != "true":
+def require_local(request: Request, *, enabled: str = "SYSTEM_PURGE_ENABLED") -> None:
+    if os.environ.get(enabled) != "true":
         raise HTTPException(403, "Local system maintenance is disabled.")
     if any(
         name.lower() == "forwarded" or name.lower().startswith("x-forwarded-")
         for name in request.headers
     ):
-        raise HTTPException(403, "System purging cannot be accessed through a proxy.")
+        raise HTTPException(403, "Local system maintenance cannot be accessed through a proxy.")
     try:
         local_client = request.client is not None and ipaddress.ip_address(request.client.host).is_loopback
     except ValueError:
@@ -108,7 +109,32 @@ def require_local(request: Request) -> None:
     except ValueError:
         host = None
     if not local_client or host not in ("localhost", "127.0.0.1", "::1"):
-        raise HTTPException(403, "System purging requires a direct localhost connection.")
+        raise HTTPException(403, "Local system maintenance requires a direct localhost connection.")
+
+
+@router.get("/verify")
+async def verify(request: Request, username: Annotated[str, Query(min_length=1, max_length=40)]) -> Response:
+    require_local(request, enabled="SYSTEM_VERIFY_ENABLED")
+    check_origin(request)
+    if request.headers.get("sec-fetch-site", "none") not in ("none", "same-origin"):
+        raise HTTPException(403, "Cross-origin request rejected")
+    if identity.session(request) is None:
+        raise HTTPException(503, "Verification requires server-side sessions.")
+    try:
+        store = users.store()
+        user = await store.get_by_username(username)
+        if user is None or user.verified is not None or user.recovery is None:
+            raise HTTPException(404, "No pending registration found.")
+        confirmed = await store.verify(user.uid, user.recovery)
+    except psycopg.Error:
+        logger.exception("Could not verify local registration")
+        raise HTTPException(503, "The registration could not be verified.") from None
+    if confirmed is None:
+        raise HTTPException(409, "The registration is no longer pending.")
+    identity.sign_in(request, confirmed)
+    response = RedirectResponse("/account/confirmation", status_code=303, headers={"Cache-Control": "no-store"})
+    identity.set_name_cookie(response, confirmed.name)
+    return response
 
 
 def source_directories() -> list[Path]:

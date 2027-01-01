@@ -244,6 +244,12 @@ class AuthorFlowTest(unittest.TestCase):
             page.locator("#download").click()
             page.locator('#chatlog button[data-sends="ready"]').click()
             page.wait_for_url("**/account/download")
+            page.get_by_role("link", name="Choose a plan or buy credits").click()
+            page.wait_for_url("**/wikkit/pricing")
+            page.get_by_role("radio", name=re.compile(r"^Per poster\b")).check()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button", name="Purchase plan credits").click()
+            page.wait_for_url("**/account/download")
             with page.expect_download(timeout=5 * MINUTE) as pending:
                 page.locator("#buy-poster").click()
             page.wait_for_url("**/layout/edit")

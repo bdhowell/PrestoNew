@@ -77,6 +77,15 @@
                 event.preventDefault();
                 submit(form);
             });
+            const passwordToggle = form.querySelector("[data-password-toggle]");
+            passwordToggle?.addEventListener("click", () => {
+                const password = form.elements.password;
+                const show = password.type === "password";
+                password.type = show ? "text" : "password";
+                const label = show ? "Hide password" : "Show password";
+                passwordToggle.setAttribute("aria-label", label);
+                passwordToggle.title = label;
+            });
             const recover = form.querySelector("[data-recover]");
             recover?.addEventListener("click", () => {
                 const email = form.elements.email?.value.trim();

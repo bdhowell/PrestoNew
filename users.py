@@ -148,6 +148,7 @@ class UserStore:
                         password    TEXT NOT NULL,
                         superuser   BOOLEAN NOT NULL DEFAULT FALSE,
                         pwd_updated TIMESTAMPTZ NOT NULL,
+                        printable   INTEGER NOT NULL DEFAULT 0 CHECK (printable >= 0),
                         recovery    TIMESTAMPTZ,
                         created     TIMESTAMPTZ NOT NULL,
                         updated     TIMESTAMPTZ NOT NULL,
@@ -190,6 +191,9 @@ class UserStore:
 
     async def get_by_email(self, email: str) -> User | None:
         return await self._one(self._select("lower(email) = lower(%s)"), (email,))
+
+    async def get_by_username(self, username: str) -> User | None:
+        return await self._one(self._select("lower(username) = lower(%s)"), (username,))
 
     async def conflicts(self, username: str, email: str) -> set[str]:
         query = sql.SQL(

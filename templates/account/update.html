@@ -2,10 +2,27 @@
 {% block title %}Account · {{ app_name() }}{% endblock %}
 {% block content %}
     <section class="panel">
-        <h1>Your account</h1>
-        <ul class="links">
-            <li><a href="/account/password">Change password</a></li>
-            <li><a href="/account/delete">Delete account</a></li>
-        </ul>
+        <div class="account-update-header">
+            <h1>Your account</h1>
+            {% if can_delete %}
+            <form method="get" action="/account/delete">
+                <button type="submit" class="danger">Delete</button>
+            </form>
+            {% endif %}
+        </div>
+        <form class="account-form" method="post" action="/account/update" novalidate>
+            {% if not recovering %}
+            <label>Current password
+                <input name="current_password" type="password" autocomplete="current-password" required>
+                <small class="field-error" data-for="current_password"></small>
+            </label>
+            {% endif %}
+            <label>New password
+                <input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="256">
+                <small class="field-error" data-for="password"></small>
+            </label>
+            <p class="form-message" role="status"></p>
+            <button type="submit">Change password</button>
+        </form>
     </section>
 {% endblock %}

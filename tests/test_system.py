@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
@@ -20,6 +21,86 @@ import identity
 import posters
 import users
 from routers import system
+
+
+class LocalVerifyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.pending = users.User(
+            7, "Ada", "ada", "ada@example.test", "hash", datetime.now(timezone.utc), None,
+        )
+        self.store = Mock()
+        self.store.get_by_username = AsyncMock(return_value=self.pending)
+        self.store.verify = AsyncMock(return_value=self.pending)
+        patcher = patch.object(users, "store", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        environment = patch.dict(os.environ, {"SYSTEM_VERIFY_ENABLED": "true"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.session = {}
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def session_middleware(request, call_next):
+            request.scope["session"] = self.session
+            return await call_next(request)
+
+        app.include_router(system.router)
+        self.client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000))
+
+    def test_verifies_pending_user_and_signs_in(self) -> None:
+        response = self.client.get("/system/verify?username=ada", follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/account/confirmation")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.session["user_id"], 7)
+        self.assertIn("presto_user=Ada", response.headers["set-cookie"])
+        self.store.get_by_username.assert_awaited_once_with("ada")
+        self.store.verify.assert_awaited_once_with(7, self.pending.recovery)
+
+    def test_rejects_disabled_remote_proxy_and_cross_site_requests(self) -> None:
+        with patch.dict(os.environ, {"SYSTEM_VERIFY_ENABLED": "false"}):
+            self.assertEqual(self.client.get("/system/verify?username=ada").status_code, 403)
+        remote = TestClient(self.client.app, base_url="http://localhost", client=("192.0.2.1", 1))
+        self.assertEqual(remote.get("/system/verify?username=ada").status_code, 403)
+        for headers in (
+            {"Host": "example.com"}, {"X-Forwarded-For": "127.0.0.1"},
+            {"Sec-Fetch-Site": "cross-site"}, {"Origin": "https://example.com"},
+        ):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.client.get("/system/verify?username=ada", headers=headers).status_code, 403)
+        self.store.get_by_username.assert_not_awaited()
+
+    def test_rejects_unknown_verified_and_consumed_users(self) -> None:
+        for user in (
+            None,
+            users.User(7, "Ada", "ada", "ada@example.test", "hash", self.pending.recovery, datetime.now(timezone.utc)),
+            users.User(7, "Ada", "ada", "ada@example.test", "hash", None, None),
+        ):
+            with self.subTest(user=user):
+                self.store.get_by_username.return_value = user
+                self.assertEqual(self.client.get("/system/verify?username=ada").status_code, 404)
+        self.store.verify.assert_not_awaited()
+        self.assertNotIn("user_id", self.session)
+
+    def test_changed_pending_confirmation_is_not_signed_in(self) -> None:
+        self.store.verify.return_value = None
+        self.assertEqual(self.client.get("/system/verify?username=ada").status_code, 409)
+        self.assertNotIn("user_id", self.session)
+
+    def test_database_failure_is_reported_without_signing_in(self) -> None:
+        self.store.verify.side_effect = psycopg.OperationalError("offline")
+        with self.assertLogs("routers.system", "ERROR"):
+            self.assertEqual(self.client.get("/system/verify?username=ada").status_code, 503)
+        self.assertNotIn("user_id", self.session)
+
+    def test_requires_username_and_session(self) -> None:
+        self.assertEqual(self.client.get("/system/verify").status_code, 422)
+        app = FastAPI()
+        app.include_router(system.router)
+        client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000))
+        self.assertEqual(client.get("/system/verify?username=ada").status_code, 503)
+        self.store.verify.assert_not_awaited()
 
 
 class DumpRouteTests(unittest.TestCase):
@@ -745,6 +826,56 @@ class SystemDatabaseTests(unittest.TestCase):
         })
         self.assertEqual(self.connection.execute('SELECT count(*) FROM "user"').fetchone()[0], 0)
         self.assertEqual(self.connection.execute("SELECT count(*) FROM user_memory").fetchone()[0], 0)
+
+    def assert_conference_plan_purge(self) -> None:
+        self.connection.execute(
+            "INSERT INTO pricing (name, description, eligibility, downloads, posters, extent, "
+            "price, referred, referrals, scope, cid, begins) VALUES "
+            "('Meeting plan', 'Meeting', 'general', 0, 1, 'exactly', 5, 0, 0, 'conference', 1, now())",
+        )
+        self.connection.execute(
+            "INSERT INTO plan_purchase (uid, prid, amount, credits, transid) "
+            "SELECT 7, prid, price, posters, 'conference-checkout' FROM pricing WHERE scope = 'conference'",
+        )
+        self.connection.execute(
+            "INSERT INTO plan_purchase (uid, prid, amount, credits, transid) "
+            "SELECT 7, prid, price, posters, 'global-checkout' FROM pricing WHERE prid = 1",
+        )
+        self.connection.execute('UPDATE "user" SET printable = 2 WHERE uid = 7')
+        self.assertEqual(asyncio.run(self.store.purge()), {"posters": 1, "conferences": 1, "users": 0})
+        self.assertEqual(self.connection.execute(
+            "SELECT transid, prid, credits FROM plan_purchase ORDER BY transid",
+        ).fetchall(), [("conference-checkout", None, 1), ("global-checkout", 1, 1)])
+        self.assertEqual(self.connection.execute('SELECT printable FROM "user"').fetchone()[0], 2)
+
+        self.connection.execute(
+            "INSERT INTO conference (cid, name, description, starts, ends, location, administrator, "
+            "password, notify, created, updated, hideafter) "
+            "VALUES (1, 'Meeting', 'Research', now(), now(), 'Local', '', '', 'never', now(), now(), 0)",
+        )
+        self.connection.execute(
+            "INSERT INTO pricing (name, description, eligibility, downloads, posters, extent, "
+            "price, referred, referrals, scope, cid, begins) VALUES "
+            "('Meeting plan', 'Meeting', 'general', 0, 1, 'exactly', 5, 0, 0, 'conference', 1, now())",
+        )
+        self.connection.execute(
+            "INSERT INTO plan_purchase (uid, prid, amount, credits, transid) "
+            "SELECT 7, prid, price, posters, 'second-checkout' FROM pricing WHERE scope = 'conference'",
+        )
+        self.assertEqual(asyncio.run(self.store.purge(users=True)), {
+            "posters": 0, "conferences": 1, "users": 1,
+        })
+        self.assertEqual(self.connection.execute("SELECT count(*) FROM plan_purchase").fetchone()[0], 0)
+
+    def test_purge_with_purchased_conference_plan(self) -> None:
+        self.assert_conference_plan_purge()
+
+    def test_pricing_migration_purge_with_purchased_conference_plan(self) -> None:
+        self.connection.execute("DROP TABLE plan_purchase, coupon, campaign, pricing CASCADE")
+        self.connection.execute("DROP TYPE extent, eligibility")
+        self.connection.execute('ALTER TABLE "user" DROP COLUMN printable')
+        self.connection.execute((Path(__file__).resolve().parent.parent / "schema/pricing.sql").read_text())
+        self.assert_conference_plan_purge()
 
     def test_user_delete_failure_rolls_back_entire_purge(self) -> None:
         self.connection.execute('CREATE TABLE protected_user (uid integer REFERENCES "user"(uid))')
