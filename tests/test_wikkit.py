@@ -282,7 +282,9 @@ class WikkitPageTests(unittest.TestCase):
 
     def test_public_pages_include_overlay_assets_and_menu(self) -> None:
         for path in ("/wikkit/magic", "/wikkit/help", "/wikkit/pricing", "/account/signin"):
-            with self.subTest(path=path):
+            with self.subTest(path=path), patch.object(
+                wikkit.pricing_store, "plans", new=AsyncMock(return_value=[]),
+            ):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertNotIn("<iframe", response.text)
